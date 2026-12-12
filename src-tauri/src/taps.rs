@@ -26,6 +26,7 @@ fn host_now_ms() -> f64 {
         * 1000.0
 }
 
+const PING_TIMEOUT: Duration = Duration::from_millis(300);
 const HELPER_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn forwarded_ports(list: &str, serial: &str) -> Vec<u16> {
@@ -42,9 +43,10 @@ fn forwarded_ports(list: &str, serial: &str) -> Vec<u16> {
 
 fn helper_call(port: u16, method: &str) -> Option<serde_json::Value> {
     let address = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(300)).ok()?;
-    stream.set_read_timeout(Some(HELPER_TIMEOUT)).ok()?;
-    stream.set_write_timeout(Some(HELPER_TIMEOUT)).ok()?;
+    let mut stream = TcpStream::connect_timeout(&address, PING_TIMEOUT).ok()?;
+    let timeout = if method == "ping" { PING_TIMEOUT } else { HELPER_TIMEOUT };
+    stream.set_read_timeout(Some(timeout)).ok()?;
+    stream.set_write_timeout(Some(timeout)).ok()?;
     let request = serde_json::json!({ "id": 1, "method": method, "params": {} });
     writeln!(stream, "{request}").ok()?;
     let mut line = String::new();
@@ -76,7 +78,8 @@ impl ArgentHelper {
             if self.rejected.contains(&port) {
                 continue;
             }
-            if helper_call(port, "ping").is_some_and(|result| result.get("protocol").is_some()) {
+            let Some(reply) = helper_call(port, "ping") else { continue };
+            if reply.get("protocol").is_some() {
                 self.port = Some(port);
                 return helper_xml(port);
             }
@@ -142,6 +145,7 @@ pub struct Recorder<'a> {
     touched: Option<f64>,
     pending: Vec<Pending>,
     due: Option<f64>,
+    retry_helper: Option<f64>,
     last_flush: f64,
     idle: bool,
     setup_error: Option<String>,
@@ -173,6 +177,7 @@ impl<'a> Recorder<'a> {
             touched: None,
             pending: Vec::new(),
             due: None,
+            retry_helper: None,
             last_flush,
             idle: false,
             setup_error: None,
@@ -237,13 +242,20 @@ impl<'a> Recorder<'a> {
 
     pub fn snapshot(&mut self) {
         let started_at = (self.clock)();
-        let helped = self.helper.as_mut().and_then(|helper| helper()).and_then(|xml| ui::parse_dump(&xml));
-        let result = if let Some(dump) = helped {
+        self.retry_helper = None;
+        let result = if let Some(dump) = self.helper_dump() {
             Ok(dump)
         } else {
             self.uiautomator()
         };
+        if self.helper.is_some() && result.as_ref().is_err_and(|error| error == "Killed" || error.ends_with(": Killed")) {
+            self.retry_helper = Some((self.clock)() + SETTLE_MS);
+        }
         self.record(started_at, result);
+    }
+
+    fn helper_dump(&mut self) -> Option<Dump> {
+        self.helper.as_mut()?().and_then(|xml| ui::parse_dump(&xml))
     }
 
     fn uiautomator(&self) -> Result<Dump, String> {
@@ -367,6 +379,11 @@ impl<'a> Recorder<'a> {
         if self.due.is_some_and(|due| due <= now) {
             self.due = None;
             self.snapshot();
+        } else if self.due.is_none() && self.retry_helper.is_some_and(|due| due <= now) {
+            self.retry_helper = None;
+            if let Some(dump) = self.helper_dump() {
+                self.record(now, Ok(dump));
+            }
         }
         if now - self.last_flush >= FLUSH_MS {
             self.last_flush = now;
@@ -1048,6 +1065,48 @@ mod tests {
         recorder.poke(1_700_000_003_000.0);
         recorder.tick(1_700_000_003_000.0);
         assert_eq!(runner.calls.lock().unwrap().len(), before + 2);
+    }
+
+    #[test]
+    fn a_killed_dump_retries_the_helper_once_without_another_touch() {
+        let runner = FakeRunner::new();
+        runner.enqueue_ok("Killed \n");
+        let store = store("com.app");
+        let attempts = Cell::new(0);
+        let mut recorder = Recorder::new(&runner, store.clone(), "emulator-5554", || 0.0)
+            .with_helper(|| {
+                attempts.set(attempts.get() + 1);
+                (attempts.get() == 2).then(|| dump("com.app"))
+            });
+        recorder.snapshot();
+        assert!(store.screenmap_status(None).tap_error.is_some());
+        recorder.tick(SETTLE_MS);
+        assert_eq!(store.screenmap_status(None).tap_error, None);
+        assert_eq!(recorder.history.len(), 1);
+        recorder.tick(SETTLE_MS * 2.0);
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(runner.calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_missing_helper_does_not_keep_retrying_or_redump() {
+        let runner = FakeRunner::new();
+        runner.enqueue_ok("Killed");
+        let store = store("com.app");
+        let attempts = Cell::new(0);
+        let mut recorder = Recorder::new(&runner, store.clone(), "emulator-5554", || 0.0)
+            .with_helper(|| {
+                attempts.set(attempts.get() + 1);
+                None
+            });
+        recorder.snapshot();
+        recorder.tick(SETTLE_MS - 1.0);
+        assert_eq!(attempts.get(), 1);
+        recorder.tick(SETTLE_MS);
+        recorder.tick(SETTLE_MS * 2.0);
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(runner.calls.lock().unwrap().len(), 1);
+        assert!(store.screenmap_status(None).tap_error.is_some());
     }
 
     #[test]
