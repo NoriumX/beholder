@@ -121,7 +121,7 @@ version_name = "2.0.0"
 fresh_install = { avd = "Example_Lab", apk = "example-qa.apk", version_code = 42 }
 ```
 
-Choose **Run clean install**. Lab checks the local APK package, version name and build number, then starts a temporary read-only instance through Argent. A running instance of that profile, an existing installation or an active capture stops preparation. The selected device stays untouched. The APK is installed without replacement. To exercise features that require runtime permissions, list them in the optional `grant` array inside `fresh_install`. Leave it empty to test the permission dialogs.
+Choose **Run clean install**. Lab checks the local APK package, version name and build number. It uses Beholder's emulator launcher with a dedicated port, read-only storage and snapshots disabled. Lab waits for Android to finish booting, verifies the profile and starts Beholder capture before installing the APK. Argent drives the UI after setup. A running instance of that profile, an existing installation or an active capture stops preparation. The selected device stays untouched. The APK is installed without replacement. To exercise features that require runtime permissions, list them in the optional `grant` array inside `fresh_install`. Leave it empty to test the permission dialogs.
 
 For a map or route scenario, use a table in place of the inline `fresh_install` field. List the packages that must already be enabled in the emulator image. Lab checks each exact package before APK installation. Use a synthetic point for the emulator's location. The emulator must acknowledge the location command. Verify the app's response to the fix in your scenario.
 

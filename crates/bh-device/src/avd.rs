@@ -423,7 +423,7 @@ pub fn emulator_launch_args(name: &str) -> Vec<String> {
     vec!["-avd".to_string(), name.to_string()]
 }
 
-pub fn launch_emulator_detached(runner: &RealSdkRunner, avd_name: &str) -> Result<(), DeviceError> {
+fn emulator_command(runner: &RealSdkRunner, avd_name: &str) -> Command {
     let emulator = runner.tool_path(SdkTool::Emulator);
     let mut cmd = Command::new(emulator);
     cmd.args(&emulator_launch_args(avd_name))
@@ -435,9 +435,29 @@ pub fn launch_emulator_detached(runner: &RealSdkRunner, avd_name: &str) -> Resul
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
+    cmd
+}
+
+pub fn launch_emulator_detached(runner: &RealSdkRunner, avd_name: &str) -> Result<(), DeviceError> {
+    let mut cmd = emulator_command(runner, avd_name);
     spawn_reaped(&mut cmd)
         .map_err(|e| DeviceError::Other(format!("failed to launch emulator: {e}")))?;
     Ok(())
+}
+
+fn temporary_args(port: u16) -> [String; 4] {
+    ["-port".into(), port.to_string(), "-read-only".into(), "-no-snapshot".into()]
+}
+
+pub fn launch_temporary_emulator(
+    runner: &RealSdkRunner,
+    avd_name: &str,
+    port: u16,
+) -> Result<std::process::Child, DeviceError> {
+    emulator_command(runner, avd_name)
+        .args(temporary_args(port))
+        .spawn()
+        .map_err(|e| DeviceError::Other(format!("failed to launch emulator: {e}")))
 }
 
 fn spawn_reaped(cmd: &mut Command) -> std::io::Result<u32> {
@@ -649,6 +669,13 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(process_state(pid), "");
+    }
+
+    #[test]
+    fn temporary_instances_keep_the_avd_settings_and_discard_changes() {
+        let mut args = emulator_launch_args("Example");
+        args.extend(temporary_args(5554));
+        assert_eq!(args, ["-avd", "Example", "-port", "5554", "-read-only", "-no-snapshot"]);
     }
 
     #[test]

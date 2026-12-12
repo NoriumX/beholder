@@ -1,6 +1,6 @@
 use bh_agent::lab_catalog::FreshInstall;
 use bh_device::{find_aapt, AdbScanner, CommandRunner, DeviceScanner, RealSdkRunner};
-use serde_json::Value;
+use std::time::{Duration, Instant};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -109,7 +109,7 @@ impl Install {
         })
     }
 
-    fn install(&self, runner: &dyn CommandRunner, serial: &str) -> Result<(), String> {
+    pub(super) fn install(&self, runner: &dyn CommandRunner, serial: &str) -> Result<(), String> {
         verify_device(runner, serial, &self.spec.avd)?;
         for package in &self.spec.required_packages {
             let list = adb(runner, serial, &["shell", "pm", "list", "packages", "-e", package])?;
@@ -162,10 +162,10 @@ impl Install {
         Ok(())
     }
 
-    pub(super) fn run<T>(
+    pub(super) fn with_device<T>(
         &self,
         runner: &dyn CommandRunner,
-        program: &[String],
+        stopped: impl Fn() -> bool,
         run: impl FnOnce(&str) -> Result<T, String>,
     ) -> Result<T, String> {
         let devices = AdbScanner::new(runner).list().map_err(|e| e.to_string())?;
@@ -189,38 +189,42 @@ impl Install {
                     && TcpListener::bind(("127.0.0.1", *p + 1)).is_ok()
             })
             .ok_or("No free emulator port")?;
-        let output = Command::new(&program[0])
-            .args(&program[1..])
-            .args([
-                "run",
-                "boot-device",
-                "--avdName",
-                avd,
-                "--port",
-                &port.to_string(),
-                "--readOnly",
-                "--json",
-            ])
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            return Err(format!(
-                "Argent could not boot {avd}. {}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
-        let device: Value = serde_json::from_slice(&output.stdout)
-            .map_err(|e| format!("Invalid Argent boot response. {e}"))?;
+        let sdk = RealSdkRunner::discover().map_err(|e| e.to_string())?;
         let serial = format!("emulator-{port}");
-        if device["booted"] != true || device["serial"] != serial || device["avdName"] != *avd {
-            return Err(format!(
-                "Argent did not start a new instance of {avd} on {serial}"
-            ));
+        let mut child = bh_device::avd::launch_temporary_emulator(&sdk, avd, port)
+            .map_err(|e| e.to_string())?;
+        let mut owned = false;
+        let result = (|| {
+            let start = Instant::now();
+            loop {
+                if stopped() {
+                    return Err("stopped".into());
+                }
+                if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                    return Err(format!("Beholder could not start {avd} on {serial} ({status})"));
+                }
+                if bh_device::AdbDevice::new(runner, &serial).boot_completed().unwrap_or(false) {
+                    verify_device(runner, &serial, avd)?;
+                    owned = true;
+                    return run(&serial);
+                }
+                if start.elapsed() >= Duration::from_secs(240) {
+                    return Err(format!("{avd} did not finish booting within 4 minutes"));
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        })();
+        let close = if owned && matches!(child.try_wait(), Ok(None)) {
+            verify_device(runner, &serial, avd)
+                .and_then(|_| adb(runner, &serial, &["emu", "kill"]))
+                .map(|_| ())
+        } else {
+            Ok(())
+        };
+        if !owned || close.is_err() {
+            let _ = child.kill();
         }
-        let result = self.install(runner, &serial).and_then(|_| run(&serial));
-        let close = verify_device(runner, &serial, avd)
-            .and_then(|_| adb(runner, &serial, &["emu", "kill"]));
+        std::thread::spawn(move || { let _ = child.wait(); });
         match (result, close) {
             (Err(error), Err(cleanup)) => Err(format!("{error}. {cleanup}")),
             (result, Ok(_)) => result,

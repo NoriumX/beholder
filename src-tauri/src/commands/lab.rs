@@ -297,8 +297,8 @@ fn launch_jobs(
     std::thread::spawn(move || {
         let outcome = match (&base.fresh, &runner) {
             (Some(install), Some(adb)) => {
-                phase(&store, "Starting a clean emulator and checking the APK".into());
-                install.run(adb.as_ref(), &argent_program(), |target| {
+                phase(&store, "Booting a temporary emulator".into());
+                install.with_device(adb.as_ref(), || stopped(&store), |target| {
                     if stopped(&store) {
                         return Ok(());
                     }
@@ -306,7 +306,14 @@ fn launch_jobs(
                     phase(&store, "Starting local capture".into());
                     let port = tauri::async_runtime::block_on(super::capture::start_fresh(&app, target))?;
                     let _ = app.emit("lab-capture-started", json!({ "serial": target, "port": port }));
-                    let result = execute(&app, &store, &dir, runner.clone(), &jobs, Some(target.into()), &base);
+                    let result = (|| {
+                        if stopped(&store) {
+                            return Ok(());
+                        }
+                        phase(&store, "Checking the emulator and installing the APK".into());
+                        install.install(adb.as_ref(), target)?;
+                        execute(&app, &store, &dir, runner.clone(), &jobs, Some(target.into()), &base)
+                    })();
                     let cleanup = tauri::async_runtime::block_on(super::capture::stop_fresh(&app, target, port));
                     result.and(cleanup)
                 })
