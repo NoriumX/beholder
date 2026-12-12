@@ -232,12 +232,14 @@ impl Module {
         fixed_value(&case.name)?;
         fixed_value(&case.feature)?;
         let requires = fixed_value(&case.requires)?;
-        let mut body = format!("version: 2\nrequires:\n  platform: android\nexecutionPrerequisite: {requires}\nsteps:\n");
+        let mut body = String::from("version: 2\nrequires:\n  platform: android\n");
         if self.fresh_install.is_some() {
             if case.mode != Mode::Navigate {
                 return Err("A fresh install must run as a navigation scenario".into());
             }
-            body.push_str(&format!("  - launch: {}\n", fixed_value(&self.app)?));
+            body.push_str(&format!("steps:\n  - launch: {}\n", fixed_value(&self.app)?));
+        } else {
+            body.push_str(&format!("executionPrerequisite: {requires}\nsteps:\n"));
         }
         let mut state = None;
         let mut used = BTreeSet::new();
@@ -472,6 +474,7 @@ values = { amount = "50" }
         let plan = |src: &str| parse(src).unwrap().plan(Path::new("."), "catalog/shop.toml", "cart").unwrap();
         let cold = plan(&text);
         assert!(cold.yaml.contains("steps:\n  - launch: \"com.example.shop\"\n  - await:"));
+        assert!(!cold.yaml.contains("executionPrerequisite:"));
         assert_ne!(cold.out, plan(&text.replace("app.apk", "other.apk")).out);
         assert!(parse(&text.replace("version_code = 12", "version_code = 12, grant = [\"android.permission.CAMERA extra\"]")).is_err());
         for bad in ["../app.apk", "/app.apk", "https://example.invalid/app.apk", "app.aab"] {
@@ -491,6 +494,7 @@ values = { amount = "50" }
         assert!(plan.contains("equals: \"50\""));
         assert!(plan.ends_with("id: \"submit\" }, timeout: 25000 }\n"));
         assert!(!plan.contains("launch:"));
+        assert!(plan.contains("executionPrerequisite: \"An open cart\""));
         let typed = parse(&SAMPLE.replace("tap = true", "type_var = \"amount\"")).unwrap();
         assert!(typed.compile(&typed.scenarios[0]).unwrap().contains("text: \"50\", submit: false"));
     }
