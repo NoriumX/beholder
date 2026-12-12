@@ -1,4 +1,4 @@
-use crate::routes::parse_target;
+use crate::routes::{parse_target, Route};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
@@ -21,6 +21,21 @@ pub struct DiscoveryFile {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<Route>>,
+}
+
+impl DiscoveryFile {
+    pub fn matches_services(&self, routes: &[Route]) -> bool {
+        self.services.as_ref().is_some_and(|expected| {
+            expected.len() == routes.len()
+                && expected.iter().zip(routes).all(|(service, route)| {
+                    let mut local = route.clone();
+                    local.key.clear();
+                    service == &local
+                })
+        })
+    }
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -139,9 +154,30 @@ mod tests {
                 label: "Dev".into(),
                 path: "/abs/path/routes-dev.json".into(),
                 hint: Some("make dev".into()),
+                services: None,
             }
         );
         assert_eq!(discovery.files[1].hint, None);
+    }
+
+    #[test]
+    fn service_contract_matches_the_file_without_runtime_keys() {
+        let route = json!({
+            "id":"cart", "match":{"pathPrefix":"/cart"},
+            "target":"http://127.0.0.1:12000", "stripPrefix":true, "health":"/health"
+        });
+        let mut entry = file("br-s2", "/local/routes.json");
+        entry["services"] = json!([route]);
+        let text = document(vec![entry, file("legacy", "/local/old.json")]);
+        let discovery = parse_discovery(&text).unwrap();
+        let current = &discovery.files[0];
+        let mut local: Route = serde_json::from_value(route).unwrap();
+        local.key = "/local/routes.json::cart".into();
+        assert!(current.matches_services(&[local.clone()]));
+        assert!(!discovery.files[1].matches_services(&[local.clone()]));
+        assert!(!current.matches_services(&[]));
+        local.target = "http://127.0.0.1:10000".into();
+        assert!(!current.matches_services(&[local]));
     }
 
     #[test]

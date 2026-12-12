@@ -1,0 +1,54 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { invoke } from "../../lib/tauri";
+import { CatalogPanel } from "./CatalogPanel";
+import type { CatalogModule } from "./catalog";
+import type { Lab } from "./types";
+
+async function shop() {
+  return (await invoke<Lab>("lab_read")).catalog!.find((m) => m.file === "catalog/shop.toml")!;
+}
+
+function render(module: CatalogModule, serial: string | null) {
+  return renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <CatalogPanel module={module} serial={serial} running={null} runBar={null} renderResult={(run) => run.passed + " checks"} />
+    </QueryClientProvider>,
+  );
+}
+
+describe("Lab catalog", () => {
+  it("displays read-only checks, protected controls and current evidence before running", async () => {
+    const module = await shop();
+    module.scenarios[0].last = { ok: true, passed: 5, failed: 0, skipped: 0, errored: 0, durationMs: 1520, startedAt: 1 };
+    const view = render(module, null);
+    expect(view).toContain("Read only");
+    expect(view).toContain("Check only");
+    expect(view).toContain("$50.00");
+    expect(view).toContain("5 checks");
+    expect(view).toContain("Select an Android device");
+    expect(view).toMatch(/<button[^>]*disabled[^>]*>[^]*?Run checks/);
+    expect(view).not.toContain("Other traffic");
+  });
+
+  it("discloses navigation requirements and never simulates real execution", async () => {
+    const module = await shop();
+    module.scenarios.shift();
+    const view = render(module, "emulator");
+    expect(view).toContain("Check services");
+    expect(view).toContain("Run scenario");
+    expect(view).toContain("Other traffic");
+    expect(view).toContain("/orders*");
+    await expect(invoke("lab_catalog_run")).rejects.toThrow("desktop app");
+  });
+
+  it("keeps preview edits and refuses a stale editor", async () => {
+    const file = await invoke<string>("lab_catalog_create", { id: "inventory", name: "Inventory", package: "com.example.shop" });
+    const args = { file, revision: "1", addition: { action: (await shop()).actions[1] } };
+    await invoke("lab_catalog_save", args);
+    await expect(invoke("lab_catalog_save", args)).rejects.toThrow("Refresh");
+    const saved = (await invoke<Lab>("lab_read")).catalog!.find((m) => m.file === file)!;
+    expect(saved.actions).toEqual([args.addition.action]);
+  });
+});

@@ -125,6 +125,7 @@ dir = "~/path/to/lab"       # folder with your Argent e2e tests, their data, env
 
 The section is optional. The lab is a folder you keep outside Beholder, usually a private repository, so app data stays out of Beholder. Agents read it with `beholder_lab`:
 
+- `catalog/*.toml` defines [reusable actions and scenarios](/guide/lab-catalog) for an Android app
 - `.argent/e2e/**/*.yaml`: Argent e2e tests
 - `matrices/*.toml`: the variants of a test. Each names a `test`, an `app`, an optional `prerequisite`, and `[[rows]]`, one variant per run, with a `name` and the `vars` passed as `argent e2e run <test> --var NAME=value`. The Lab shows them on the test's page as Variants: a table of what each one changes, and a form for the one you pick. A value a variant does not set uses the test's default
 - A value in `vars` is fixed (`client = "C-1024"`) or live: a rule that Beholder resolves right before the run, after the environment has prepared and signed in the app. `{ live = "client with debt", db = "app.db", sql = "select id from clients where debt > 0 limit 1" }` pulls a fresh copy of the app database and takes the first cell of the query; `{ live = "first customer", request = "/v1/customers", pick = "items.0.id" }` reads the newest captured response of that path. `live` is the name the Lab shows. Live rules are written by you or your agent after looking at the data with `beholder_db_pull`, `beholder_db_query` and `beholder_requests`; a rule that finds nothing fails that variant with the reason. The run's report keeps the value it used

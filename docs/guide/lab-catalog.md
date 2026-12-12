@@ -1,0 +1,82 @@
+# Action catalog
+
+A catalog module groups reusable actions and scenarios for one Android app. A scenario defines which actions to run, the values to check and the starting conditions. The Lab compiles the selection into an Argent test and reports the result for that definition.
+
+## Start with a screen check
+
+1. Configure a [Lab folder](/config/#test-lab) outside Beholder. In **Lab**, click **+** beside **Action catalog**. Enter the module name and the Android package.
+2. Choose **New action**. Name a start state, such as Cart. Leave the end state blank when the action stays on that screen. Choose a testID recorded by [Screen map](./screen-map) or enter one you verified on the device.
+3. Choose **Check a value** and give the expected text a parameter name such as `amount`. End the action with a check. Save it.
+4. Open **Scenarios** and choose **Compose scenario**. Describe the feature and the required starting screen and data. Pick actions in order. Each subsequent choice starts where the previous action ends. Enter each named value once.
+5. Select the device and open the app on the required screen. Expand **Action path** to review the exact steps. **Run checks** waits for visible elements and compares text. It does not tap, type, reset app data, install anything or sign in.
+
+The foreground package is verified. The starting conditions are instructions for the tester. Declare explicit checks for the screen and data that must be present. A passing check on a prepared screen covers that screen alone.
+
+## Example definition
+
+Use **Open definition** to edit `catalog/shop.toml` inside your Lab. Use **Refresh catalog** after external edits. Keep credentials, private customer data and tokens out of catalog definitions. Values appear in the plan and the report.
+
+```toml
+version = 1
+name = "Checkout"
+app = "com.example.shop"
+inspect_only = ["submit_order"]
+block = ["/orders*"]
+cockpit = { environment = "br-s2", services = ["cart"] }
+
+[[actions]]
+id = "open"
+name = "Open the cart"
+from = "Catalog"
+to = "Cart"
+steps = [
+  { visible = "open_cart", equals = "Cart", tap = true },
+  { visible = "cart_title" },
+]
+
+[[actions]]
+id = "total"
+name = "Check the draft"
+from = "Cart"
+to = "Cart"
+steps = [
+  { visible = "cart_total", equals_var = "amount" },
+  { visible = "submit_order" },
+]
+
+[[scenarios]]
+id = "draft"
+name = "Review an open cart"
+feature = "Cart"
+requires = "Open a cart containing two sample items."
+mode = "inspect"
+actions = ["total"]
+values = { amount = "$50.00" }
+
+[[scenarios]]
+id = "open-draft"
+name = "Open and verify the cart"
+feature = "Cart"
+requires = "Start in the catalog with two sample items already selected."
+mode = "navigate"
+actions = ["open", "total"]
+values = { amount = "$50.00" }
+```
+
+Use letters, digits, underscores and dashes for file stems, IDs and parameter names. Each step checks a visible ID. Add `equals` for exact text or `equals_var` for a named expectation. A step can then tap its ID or type a named value with `type_var` and no keyboard submission. All parameters must be used and supplied. Invalid transitions, unknown fields, templates, conflicting options and interactions with an `inspect_only` ID are rejected before running.
+
+## Navigation and Cockpit
+
+Navigation requires a Cockpit file ID, at least one service ID and a nonempty list of blocked paths. Configure them at the top of the module. **Connect services** attaches the local route file. **Check services** verifies the following conditions again before navigation.
+
+- The local [discovery endpoint](./routes) advertises the requested file and a `services` array containing its expected routes. Older discovery documents still work for ordinary route discovery.
+- The local file matches the advertised routes, including order, prefixes, ports and health paths. Its required routes are connected. A shared stack cannot be active.
+- Declared health endpoints return HTTP 2xx. A service without a health path is checked for reachability at its root, where a 404 is also accepted.
+
+Lab temporarily enables the required routes and restores the previous selection afterward. Navigation uses the normal capture pipeline. A protected path matching any HTTP method fails the scenario even if every UI step passes. An asterisk in a path matches any string. These rules only apply to requests that pass through Beholder. Other traffic and server-side effects can still reach external services. Use isolated fixtures, exclude submission actions and end at a verified draft.
+
+## Results and limits
+
+Each compiled scenario keeps its plan and last result under `runs/_catalog/<module>/<scenario>/<revision>/`. A change to the compiled steps, package, request rules or Cockpit requirements creates a separate result. Refresh and review a changed file before saving or running again. The browser preview uses example data and cannot run device tests.
+
+See the [delivery plan](./lab-roadmap) for fixture isolation, wider coverage, performance and assisted authoring.

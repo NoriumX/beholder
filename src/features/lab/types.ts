@@ -86,6 +86,7 @@ export interface LabTest {
 }
 
 export interface LabRunning {
+  catalog?: string;
   matrix: string | null;
   test?: string | null;
   phase?: string;
@@ -154,6 +155,7 @@ export interface LabArgent {
 
 export interface Lab {
   dir: string;
+  catalog?: import("./catalog").CatalogModule[];
   tests: LabTest[];
   matrices: LabMatrix[];
   environments?: LabEnvironment[];

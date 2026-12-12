@@ -22,6 +22,8 @@ import { environmentTitle, missingSecrets, recordPrompt, scenarioName, toRecipe 
 import { RowsTable } from "./RowsTable";
 import { ValuesPanel } from "./ValuesPanel";
 import { StartingState, TestPlan } from "./TestPlan";
+import { CatalogPanel } from "./CatalogPanel";
+import { NewModule } from "./CatalogEditors";
 import { resolveApk, useRemoteBuilds } from "./RunSettings";
 import {
   failedStep,
@@ -55,7 +57,7 @@ const STATE_DOT: Record<RowState, string> = {
   never: "bg-line",
 };
 
-type Selection = { kind: "test" | "environment" | "suite"; id: string } | null;
+type Selection = { kind: "test" | "environment" | "suite" | "catalog"; id: string } | null;
 
 type Dialog =
   | { kind: "newEnvironment" }
@@ -249,7 +251,7 @@ function Verdict({ stats, last }: { stats: ReturnType<typeof matrixStats>; last:
 function RunBar({ running }: { running: LabRunning | null }) {
   const stop = useStopLab();
   if (!running) return null;
-  const what = running.matrix ? `${matrixName(running.matrix)}, variant ${running.row}` : testName(running.test ?? running.row);
+  const what = running.catalog ? running.row : running.matrix ? `${matrixName(running.matrix)}, variant ${running.row}` : testName(running.test ?? running.row);
   if (running.done) {
     if (!running.stopped && !running.error) return null;
     return (
@@ -610,6 +612,7 @@ export function LabView() {
     return id ? { kind: "test", id } : null;
   });
   const [search, setSearch] = useState("");
+  const [newModule, setNewModule] = useState(false);
   const [filter, setFilter] = useState<"all" | "fail" | "never">("all");
   const setView = useTraffic((s) => s.setActiveView);
   useEffect(() => { useLabSession.getState().selectTest(null); }, []);
@@ -650,6 +653,8 @@ export function LabView() {
   }
 
   const running = data.running;
+  const modules = data.catalog ?? [];
+  const catalog = selection?.kind === "catalog" ? modules.find((m) => m.file === selection.id) : undefined;
   const environments = data.environments ?? [];
   const suites = data.suites ?? [];
   const suite = selection?.kind === "suite" ? suites.find((x) => x.file === selection.id) : undefined;
@@ -681,6 +686,19 @@ export function LabView() {
           <Wand2 size={13} /> Set up Lab
         </button>
 
+        <SectionTitle onAdd={() => setNewModule(true)} addLabel="New module">Action catalog</SectionTitle>
+        {!modules.length && <button type="button" className="focus-ring w-full rounded-lg border border-dashed border-line p-2 text-left text-[12px] text-muted hover:bg-surface-2" onClick={() => setNewModule(true)}>Create a module to reuse actions across scenarios</button>}
+        {modules.map((m) => (
+          <button key={m.file} title={m.name} aria-current={catalog === m ? "page" : undefined}
+            className={clsx("focus-ring flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-surface-2", catalog === m && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]")}
+            onClick={() => setSelection({ kind: "catalog", id: m.file })}>
+            <Waypoints size={15} className="shrink-0 text-accent" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px]">{m.name}</span>
+              <span className="block text-[11px] text-muted">{m.actions.length} {m.actions.length === 1 ? "action" : "actions"} · {m.scenarios.length} {m.scenarios.length === 1 ? "scenario" : "scenarios"}</span>
+            </span>
+          </button>
+        ))}
         <SectionTitle onAdd={() => setDialog({ kind: "newEnvironment" })} addLabel="New environment">
           Environments
         </SectionTitle>
@@ -808,7 +826,11 @@ export function LabView() {
         ))}
       </aside>
 
-      {suite ? (
+      {newModule && <NewModule modules={modules} onClose={() => setNewModule(false)} onCreated={(id) => { setNewModule(false); setSelection({ kind: "catalog", id }); }} />}
+      {catalog ? (
+        <CatalogPanel key={catalog.file} module={catalog} serial={serial} running={running} runBar={<RunBar running={running} />}
+          renderResult={(last) => <StepsCard title="Run evidence" last={last} empty="Run a scenario to see the results." marked={[]} />} />
+      ) : suite ? (
         <SuitePanel
           key={suite.file}
           suite={suite}

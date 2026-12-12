@@ -169,9 +169,17 @@ pub async fn health(table: &SharedRoutes) -> BTreeMap<String, Health> {
 }
 
 pub async fn probe_all(routes: &[Route]) -> BTreeMap<String, Health> {
+    probe_routes(routes, false).await
+}
+
+pub async fn probe_required(routes: &[Route]) -> BTreeMap<String, Health> {
+    probe_routes(routes, true).await
+}
+
+async fn probe_routes(routes: &[Route], require_success: bool) -> BTreeMap<String, Health> {
     let mut probes = tokio::task::JoinSet::new();
     for route in routes.iter().cloned() {
-        probes.spawn(async move { (route.key.clone(), probe(&route).await) });
+        probes.spawn(async move { (route.key.clone(), probe_status(&route, require_success).await) });
     }
     let mut report = BTreeMap::new();
     while let Some(done) = probes.join_next().await {
@@ -205,7 +213,7 @@ fn health_client() -> Option<&'static reqwest::Client> {
         .as_ref()
 }
 
-async fn probe(route: &Route) -> Health {
+async fn probe_status(route: &Route, require_success: bool) -> Health {
     if bh_core::parse_target(&route.target).is_none() {
         return Health::Down;
     }
@@ -213,8 +221,9 @@ async fn probe(route: &Route) -> Health {
         return Health::Down;
     };
     match client.get(health_url(route)).send().await {
-        Ok(_) => Health::Up,
-        Err(_) => Health::Down,
+        Ok(response) if !require_success || response.status().is_success()
+            || (route.health.is_none() && response.status() == reqwest::StatusCode::NOT_FOUND) => Health::Up,
+        _ => Health::Down,
     }
 }
 
@@ -441,6 +450,22 @@ mod tests {
             .local_addr()
             .unwrap()
             .port()
+    }
+
+    #[tokio::test]
+    async fn required_services_need_success_not_just_an_http_response() {
+        let mut services = Vec::new();
+        for (key, status) in [("cart", "200 OK"), ("offline", "503 Unavailable"), ("missing", "404 Not Found")] {
+            let (port, _) = answering(status).await;
+            services.push(route(key, &format!("http://127.0.0.1:{port}"), Some("/health")));
+        }
+        let (port, _) = answering("404 Not Found").await;
+        services.push(route("no-endpoint", &format!("http://127.0.0.1:{port}"), None));
+        let report = probe_required(&services).await;
+        assert_eq!(report["no-endpoint"], Health::Up);
+        assert_eq!(report["cart"], Health::Up);
+        assert_eq!(report["offline"], Health::Down);
+        assert_eq!(report["missing"], Health::Down);
     }
 
     #[tokio::test]

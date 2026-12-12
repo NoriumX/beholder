@@ -47,7 +47,7 @@ pub struct RouteFilesUpdate {
     pub reset: Vec<String>,
 }
 
-pub async fn discover(address: &str) -> Result<DiscoveryResult, DiscoverFailure> {
+pub async fn document(address: &str) -> Result<(String, bh_core::Discovery), DiscoverFailure> {
     let Some(base) = bh_core::discovery_base(address) else {
         return Err(DiscoverFailure::InvalidAddress {
             message: format!("`{address}` is not a local address"),
@@ -60,6 +60,11 @@ pub async fn discover(address: &str) -> Result<DiscoveryResult, DiscoverFailure>
         bh_core::parse_discovery(text).map_err(|e| DiscoverFailure::InvalidResponse {
             message: e.to_string(),
         })?;
+    Ok((base, document))
+}
+
+pub async fn discover(address: &str) -> Result<DiscoveryResult, DiscoverFailure> {
+    let (base, document) = document(address).await?;
     let mut files = Vec::with_capacity(document.files.len());
     for file in document.files {
         let loaded = routes::load_file(&file.path).await;

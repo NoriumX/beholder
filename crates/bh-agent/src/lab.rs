@@ -288,6 +288,8 @@ pub fn read(dir: &Path) -> Value {
     }
     let (suites, suite_problems) = crate::lab_suite::list(dir);
     problems.extend(suite_problems);
+    let (catalog, catalog_problems) = crate::lab_catalog::list(dir);
+    problems.extend(catalog_problems);
     let home = std::env::var_os("HOME").map(PathBuf::from);
     json!({
         "dir": dir.display().to_string(),
@@ -295,6 +297,7 @@ pub fn read(dir: &Path) -> Value {
         "matrices": matrices,
         "environments": environments,
         "suites": suites,
+        "catalog": catalog,
         "secretsSet": crate::lab_env::secrets_set(dir, home.as_deref()),
         "problems": problems,
     })
@@ -330,6 +333,11 @@ fn run_summary(last: &Value) -> Value {
 }
 
 pub fn summarize(lab: &mut Value) {
+    for module in lab.get_mut("catalog").and_then(Value::as_array_mut).into_iter().flatten() {
+        for scenario in module["scenarios"].as_array_mut().into_iter().flatten() {
+            scenario["last"] = run_summary(&scenario["last"]);
+        }
+    }
     for test in lab["tests"].as_array_mut().into_iter().flatten() {
         test["last"] = run_summary(&test["last"]);
     }
@@ -480,7 +488,7 @@ pub struct Checkpoint {
     pub equals: Option<String>,
 }
 
-fn fixed_value(value: &str) -> Result<String, String> {
+pub(crate) fn fixed_value(value: &str) -> Result<String, String> {
     if value.trim().is_empty() || value.contains("{{") || value.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
         return Err("Use a nonempty single line without template expressions".into());
     }

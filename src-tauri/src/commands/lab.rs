@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
 
+pub mod catalog;
+
 fn argent_program() -> Vec<String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
     vec![shell, "-lic".into(), "exec argent \"$@\"".into(), "argent".into()]
@@ -272,12 +274,29 @@ pub async fn lab_run(
     }
     let runner = state.get_runner().await.ok();
     let previous = use_routes(&state.routes, &base.routes);
+    launch_jobs(app, store, dir, runner, jobs, serial, base, previous);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn launch_jobs(
+    app: tauri::AppHandle,
+    store: Arc<AgentStore>,
+    dir: PathBuf,
+    runner: Option<Arc<RealRunner>>,
+    jobs: Vec<Job>,
+    serial: Option<String>,
+    base: RunOptions,
+    previous: Option<std::collections::HashSet<String>>,
+) {
     std::thread::spawn(move || {
         let outcome = execute(&app, &store, &dir, runner, &jobs, serial, &base);
         if let Some(state) = app.try_state::<AppState>() {
-            state.host_stats.guard.clear();
             if let Some(previous) = previous {
                 state.routes.write().unwrap_or_else(|e| e.into_inner()).enabled = previous;
+            }
+            if !base.guard.requests.is_empty() || base.wait_updates {
+                state.host_stats.guard.clear();
             }
         }
         if let Err(error) = outcome {
@@ -289,7 +308,6 @@ pub async fn lab_run(
         }
         store.finish_lab_run();
     });
-    Ok(())
 }
 
 fn scenario_jobs(dir: &Path, scenario: &str, rows: Option<&[String]>, env_vars: &Value, options: RunOptions) -> Result<Vec<Job>, String> {
@@ -388,8 +406,10 @@ fn execute(
         }
     }
     let stats = app.try_state::<AppState>().map(|s| s.host_stats.clone());
-    if let Some(stats) = &stats {
-        stats.guard.set(guard);
+    if !jobs.first().is_some_and(|job| job.scenario.starts_with("catalog/")) {
+        if let Some(stats) = &stats {
+            stats.guard.set(guard);
+        }
     }
     let program = argent_program();
     let mut installed: Option<String> = None;
@@ -511,8 +531,16 @@ fn run_job(
             *signed_in = Some(app_id.unwrap_or("").to_string());
         }
     }
+    let catalog = job.scenario.starts_with("catalog/");
     if let Some(stats) = stats {
-        stats.guard.take_hits();
+        if catalog && options.capture {
+            let hits = stats.guard.take_hits();
+            if !hits.is_empty() {
+                return Err(JobError::Failed("A protected request was attempted during preparation. Navigation stopped.".into()));
+            }
+        } else if !catalog {
+            stats.guard.take_hits();
+        }
     }
     let vars = if bh_agent::lab_data::has_live(&job.vars) {
         phase(store, "Looking up live data".into());
@@ -523,9 +551,17 @@ fn run_job(
     phase(store, "Running".into());
     let started = now_ms() as f64;
     let result = argent(store, dir, program, &job.test, &vars, &job.out, serial);
+    if catalog && !options.capture {
+        return result.map(|report| report["ok"] == true).map_err(JobError::Fatal);
+    }
     let hits = stats.map(|s| s.guard.take_hits()).unwrap_or_default();
-    annotate_run(&job.out, &hits, &bh_agent::lab_data::requests_since(store, started));
     let result = result.map_err(JobError::Fatal)?;
+    if catalog && !hits.is_empty() {
+        let report = catalog::blocked_report(result, &hits);
+        std::fs::write(job.out.join("run.json"), report.to_string()).map_err(|e| JobError::Fatal(e.to_string()))?;
+        return Err(JobError::Fatal(catalog::BLOCKED.into()));
+    }
+    annotate_run(&job.out, &hits, &bh_agent::lab_data::requests_since(store, started));
     Ok(result["ok"] == true)
 }
 

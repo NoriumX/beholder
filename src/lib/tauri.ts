@@ -1,5 +1,6 @@
 import { createRoutesMock, ROUTE_MOCK_COMMANDS } from "./mock";
 import type { LabTest } from "../features/lab/types";
+import type { CatalogAction, CatalogModule, CatalogScenario } from "../features/lab/catalog";
 import type { MapTestStep } from "../features/screenmap/testPath";
 
 export const isTauri =
@@ -83,6 +84,21 @@ function hostRulesSnapshot() {
 }
 
 const createdTests: LabTest[] = [];
+const catalog: CatalogModule[] = [{
+  name: "Order entry", file: "catalog/shop.toml", app: "com.example.shop", revision: "1",
+  block: ["/orders*"], inspect_only: ["submit_order"], cockpit: { environment: "demo", services: ["products", "cart"] },
+  actions: [
+    { id: "open", name: "Open cart", from: "Catalog", to: "Cart", steps: [{ visible: "open_cart", tap: true }, { visible: "cart_title" }] },
+    { id: "total", name: "Verify cart total", from: "Cart", to: "Cart", steps: [{ visible: "cart_total", equals_var: "amount" }] },
+    { id: "review", name: "Check the order button", from: "Cart", to: "Cart", steps: [{ visible: "submit_order" }] },
+  ],
+  scenarios: [
+    { id: "review", name: "Review a draft", feature: "Cart", requires: "Open a cart with two items.", mode: "inspect",
+      actions: ["total", "review"], values: { amount: "$50.00" } },
+    { id: "from-products", name: "Check total from catalog", feature: "Products", requires: "Start in the catalog with two items selected.",
+      mode: "navigate", actions: ["open", "total", "review"], values: { amount: "$50.00" } },
+  ],
+}];
 
 function mockLab() {
   const step = (index: number, kind: string, target: string, durationMs: number, shutdown = false) => ({
@@ -107,6 +123,7 @@ function mockLab() {
   });
   return {
     dir: "/Users/me/e2e-lab",
+    catalog: structuredClone(catalog),
     tests: [
       ...createdTests,
       { path: ".argent/e2e/shop/auth/sign-in.yaml", last: null, vars: [{ name: "user", default: "", secret: true }, { name: "password", default: "", secret: true }], app: "com.example.shop" },
@@ -190,6 +207,27 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       } as T;
     case "lab_read":
       return mockLab() as T;
+    case "lab_catalog_create": {
+      const file = `catalog/${args?.id}.toml`;
+      if (catalog.some((m) => m.file === file)) throw new Error("This module already exists.");
+      catalog.push({ file, revision: "1", name: String(args?.name), app: String(args?.package),
+        actions: [], scenarios: [], block: [], inspect_only: [], cockpit: null });
+      return file as T;
+    }
+    case "lab_catalog_save": {
+      const module = catalog.find((m) => m.file === args?.file);
+      if (!module || module.revision !== args?.revision) throw new Error("Refresh the catalog before saving.");
+      const addition = args?.addition as { action: CatalogAction } | { scenario: CatalogScenario };
+      if ("action" in addition) module.actions.push(addition.action);
+      else module.scenarios.push(addition.scenario);
+      module.revision = String(Number(module.revision) + 1);
+      return undefined as T;
+    }
+    case "lab_catalog_run":
+    case "lab_catalog_check":
+      throw new Error("Open the desktop app to check services or run a scenario.");
+    case "lab_open":
+      throw new Error("Open the desktop app to edit Lab files.");
     case "lab_create_map_test": {
       const path = `.argent/e2e/${args?.name}.yaml`;
       if (mockLab().tests.some((t) => t.path === path)) throw new Error(`${path} already exists`);
