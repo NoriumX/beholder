@@ -128,13 +128,13 @@ pub fn lab_set_rows(agent: State<'_, AgentState>, file: String, rows: Vec<Value>
 }
 
 #[tauri::command]
-pub fn lab_set_run_options(agent: State<'_, AgentState>, file: String, options: Value) -> Result<(), String> {
-    bh_agent::lab::set_run_options(&lab_dir(&agent.store)?, &file, &options)
+pub fn lab_create_test(agent: State<'_, AgentState>, name: String, app: Option<String>) -> Result<String, String> {
+    bh_agent::lab::create_test(&lab_dir(&agent.store)?, &name, app.as_deref())
 }
 
 #[tauri::command]
-pub fn lab_create_test(agent: State<'_, AgentState>, name: String, app: Option<String>) -> Result<String, String> {
-    bh_agent::lab::create_test(&lab_dir(&agent.store)?, &name, app.as_deref())
+pub fn lab_make_value(agent: State<'_, AgentState>, test: String, literal: String, name: String) -> Result<(), String> {
+    bh_agent::lab::make_value(&lab_dir(&agent.store)?, &test, &literal, &name)
 }
 
 #[tauri::command]
@@ -209,7 +209,8 @@ pub async fn lab_run(
     let env = env_file.map(|f| bh_agent::lab_env::load(&dir, &f)).transpose()?;
     let request = options.unwrap_or(Value::Null);
     let resolve = |scenario: Option<&str>| -> Result<RunOptions, String> {
-        let matrix_run = scenario.filter(|s| s.starts_with("matrices/")).map(|m| bh_agent::lab::matrix_run(&dir, m)).unwrap_or(Value::Null);
+        let env_app = env.as_ref().is_some_and(|e| e["app"].is_string());
+        let matrix_run = scenario.filter(|s| !env_app && s.starts_with("matrices/")).and_then(|m| bh_agent::lab::matrix_app(&dir, m)).map_or(Value::Null, |app| json!({ "app": app }));
         let merged = bh_agent::lab_env::run_options(env.as_ref(), &[&matrix_run, &request], allow_writes.filter(|a| *a));
         let options: RunOptions = serde_json::from_value(merged).map_err(|e| format!("invalid run options: {e}"))?;
         if let Some(setup) = some(&options.setup) {
@@ -398,6 +399,7 @@ fn execute(
             r["step"] = json!(0);
             r["startedAt"] = json!(now_ms());
         });
+        let began = now_ms();
         let outcome = run_job(store, dir, &program, runner.as_ref(), serial.as_deref(), stats.as_deref(), job, &mut installed, &mut signed_in);
         if stopped(store) {
             return Ok(());
@@ -408,7 +410,10 @@ fn execute(
                 record(store, job, false, Some(&error));
                 return Err(error);
             }
-            Err(JobError::Failed(error)) => (false, Some(error)),
+            Err(JobError::Failed(error)) => {
+                write_unrun(&job.out, &error, began);
+                (false, Some(error))
+            }
         };
         record(store, job, ok, error.as_deref());
     }
@@ -486,7 +491,7 @@ fn run_job(
         if signed_in.as_deref() != app_id.or(Some("")) {
             phase(store, "Signing in".into());
             let out = bh_agent::lab::test_run_dir(dir, setup);
-            let result = argent(store, dir, program, setup, &job.vars, &out, serial).map_err(JobError::Fatal)?;
+            let result = argent(store, dir, program, setup, &fixed_vars(&job.vars), &out, serial).map_err(JobError::Fatal)?;
             if stopped(store) {
                 return Ok(false);
             }
@@ -499,12 +504,17 @@ fn run_job(
     if let Some(stats) = stats {
         stats.guard.take_hits();
     }
+    let vars = if bh_agent::lab_data::has_live(&job.vars) {
+        phase(store, "Looking up live data".into());
+        bh_agent::lab_data::resolve(store, serial.unwrap_or_default(), app_id.unwrap_or_default(), &job.vars).map_err(JobError::Failed)?
+    } else {
+        job.vars.clone()
+    };
     phase(store, "Running".into());
-    let result = argent(store, dir, program, &job.test, &job.vars, &job.out, serial);
+    let started = now_ms() as f64;
+    let result = argent(store, dir, program, &job.test, &vars, &job.out, serial);
     let hits = stats.map(|s| s.guard.take_hits()).unwrap_or_default();
-    if !hits.is_empty() {
-        annotate_guard(&job.out, &hits);
-    }
+    annotate_run(&job.out, &hits, &bh_agent::lab_data::requests_since(store, started));
     let result = result.map_err(JobError::Fatal)?;
     Ok(result["ok"] == true)
 }
@@ -559,12 +569,42 @@ fn wait_for_updates(store: &AgentStore, runner: &Arc<RealRunner>, serial: &str, 
     store.update_lab_run(|r| r["update"] = json!(outcome));
 }
 
-fn annotate_guard(out: &Path, hits: &[String]) {
+fn fixed_vars(vars: &Value) -> Value {
+    match vars.as_object() {
+        Some(vars) => Value::Object(vars.iter().filter(|(_, v)| !v.is_object()).map(|(k, v)| (k.clone(), v.clone())).collect()),
+        None => Value::Null,
+    }
+}
+
+fn write_unrun(out: &Path, error: &str, began: u64) {
+    let run = unrun_report(error, began as f64, now_ms() as f64);
+    if std::fs::create_dir_all(out).is_ok() {
+        let _ = std::fs::write(out.join("run.json"), serde_json::to_string_pretty(&run).unwrap_or_default());
+    }
+}
+
+fn unrun_report(error: &str, began: f64, ended: f64) -> Value {
+    json!({
+        "ok": false,
+        "passed": 0,
+        "failed": 0,
+        "errored": 1,
+        "skipped": 0,
+        "startedAt": began,
+        "durationMs": ended - began,
+        "steps": [{ "index": 0, "kind": "prepare", "target": "before the test", "status": "error", "reason": error, "startedAt": began }],
+    })
+}
+
+fn annotate_run(out: &Path, hits: &[String], requests: &[(f64, String)]) {
     let path = out.join("run.json");
     let Ok(mut run) = std::fs::read_to_string(&path).map_err(|_| ()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| ())) else {
         return;
     };
-    run["guard"] = json!(hits);
+    if !hits.is_empty() {
+        run["guard"] = json!(hits);
+    }
+    bh_agent::lab_data::attach_requests(&mut run, requests);
     if let Ok(text) = serde_json::to_string_pretty(&run) {
         let _ = std::fs::write(path, text);
     }
@@ -863,7 +903,7 @@ fn readiness(dir: &Path, env: &Value, lab: &Value, runner: Option<Arc<RealRunner
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_version, strip_escapes};
+    use super::{parse_version, strip_escapes, write_unrun};
 
     #[test]
     fn reads_argent_versions() {
@@ -873,5 +913,17 @@ mod tests {
         let noisy = "\u{1b}]633;P;PromptType=oh-my-zsh\u{7}\u{1b}]633;P;HasRichCommandDetection=True\u{7}\u{1b}[0m0.38.0\n";
         assert_eq!(strip_escapes(noisy), "0.38.0\n");
         assert_eq!(parse_version(&strip_escapes(noisy)), Some((0, 38, 0)));
+    }
+
+    #[test]
+    fn a_data_set_that_cannot_start_reports_why() {
+        let out = std::env::temp_dir().join(format!("bh-unrun-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        write_unrun(&out, "binary_range (CodePush): no captured response", 1000);
+        let run: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("run.json")).unwrap()).unwrap();
+        assert_eq!(run["ok"], false);
+        assert_eq!(run["steps"][0]["status"], "error");
+        assert_eq!(run["steps"][0]["reason"], "binary_range (CodePush): no captured response");
+        let _ = std::fs::remove_dir_all(&out);
     }
 }
