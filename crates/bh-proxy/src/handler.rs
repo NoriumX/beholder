@@ -39,6 +39,7 @@ pub struct RecordingHttpHandler {
     current: Option<u64>,
     start: Option<Instant>,
     bypassing: bool,
+    simulation: Option<Arc<std::sync::OnceLock<u16>>>,
 }
 
 impl RecordingHttpHandler {
@@ -63,6 +64,7 @@ impl RecordingHttpHandler {
             current: None,
             start: None,
             bypassing: false,
+            simulation: None,
         }
     }
 }
@@ -380,6 +382,14 @@ impl HttpHandler for RecordingHttpHandler {
             return blocked().into();
         }
         if req.method() == hudsucker::hyper::Method::CONNECT {
+            if self.shared.host_stats.guard.local_only() {
+                let rules = self.shared.host_rules.read().unwrap_or_else(|e| e.into_inner());
+                if bypasses_intercept(req.uri(), self.shared.metro, &rules.bypass)
+                    || matching_pattern(req.uri().host(), &rules.skip).is_some() {
+                    self.bypassing = true;
+                    return guarded().into();
+                }
+            }
             let (mut parts, body) = req.into_parts();
             parts.uri = rewrite_emulator_host(&parts.uri);
             return Request::from_parts(parts, body).into();
@@ -387,6 +397,9 @@ impl HttpHandler for RecordingHttpHandler {
         let bypass = is_metro_destination(req.uri(), self.shared.metro);
         self.bypassing = bypass;
         if bypass {
+            if self.shared.host_stats.guard.local_only() {
+                return guarded().into();
+            }
             let (mut parts, body) = req.into_parts();
             apply_emulator_rewrite(&mut parts.uri, &mut parts.headers);
             return Request::from_parts(parts, body).into();
@@ -396,6 +409,7 @@ impl HttpHandler for RecordingHttpHandler {
         }
         let id = self.shared.next_exchange.fetch_add(1, Ordering::SeqCst);
         self.current = Some(id);
+        self.simulation = None;
         self.start = Some(Instant::now());
 
         let (mut parts, body) = req.into_parts();
@@ -437,26 +451,27 @@ impl HttpHandler for RecordingHttpHandler {
         };
 
         let forward = resolve_forward(&self.shared.routes, &uri, &parts.headers);
+        let destination = self.shared.host_stats.guard.destination(
+            parts.method.as_str(), &guard_host(&uri, &parts.headers), uri.path(), forward.as_ref().map(|f| &f.routed),
+        );
+        let simulation = matches!(destination, Ok(crate::guard::Destination::Simulation));
+        let redact = simulation || (destination.is_err() && self.shared.host_stats.guard.local_only());
 
         self.shared.sink.emit(TrafficEvent::ExchangeStarted {
             id,
             request: HttpRequest {
                 method,
-                url,
+                url: if redact { url.split('?').next().unwrap_or_default().to_string() } else { url },
                 host,
                 path,
-                headers: hdrs,
-                body: body_capture,
+                headers: if redact { Vec::new() } else { hdrs },
+                body: if redact { None } else { body_capture },
                 started_at: now_ms(),
                 routed: forward.as_ref().map(|f| f.routed.clone()),
             },
         });
 
-        let guarded_line = match forward {
-            None => self.shared.host_stats.guard.check(&parts.method.to_string(), &guard_host(&uri, &parts.headers), uri.path()),
-            Some(_) => None,
-        };
-        if let Some(line) = guarded_line {
+        if let Err(line) = destination {
             self.shared.sink.emit(TrafficEvent::ExchangeFailed {
                 id,
                 error: format!("blocked by the Lab guard: {line}"),
@@ -466,7 +481,7 @@ impl HttpHandler for RecordingHttpHandler {
         }
 
         let route_failure = forward.as_ref().and_then(|f| f.failure);
-        if !request_failed && route_failure.is_none() && is_websocket_upgrade(&parts.headers) {
+        if !simulation && !request_failed && route_failure.is_none() && is_websocket_upgrade(&parts.headers) {
             let elapsed = self.start.map(|s| s.elapsed().as_millis() as u64);
             self.shared.sink.emit(TrafficEvent::ExchangeCompleted {
                 id,
@@ -510,6 +525,30 @@ impl HttpHandler for RecordingHttpHandler {
             return bad_gateway().into();
         }
 
+        if simulation {
+            let Some(route) = forward else { return guarded().into() };
+            let base = route.routed.target.trim_end_matches('/');
+            let Ok(target) = format!("{base}{}", bh_core::routes::SIMULATION_PATH).parse::<hudsucker::hyper::Uri>() else {
+                return guarded().into();
+            };
+            let Some(authority) = target.authority().and_then(|a| HeaderValue::from_str(a.as_str()).ok()) else {
+                return guarded().into();
+            };
+            self.simulation = self.shared.host_stats.guard.start_simulation(uri.path());
+            if self.simulation.is_none() {
+                self.shared.sink.emit(TrafficEvent::ExchangeFailed {
+                    id,
+                    error: "The local simulation allows one submission per run".into(),
+                });
+                self.bypassing = true;
+                return guarded().into();
+            }
+            parts.uri = target;
+            parts.headers.clear();
+            parts.headers.insert("host", authority);
+            parts.headers.insert("content-type", HeaderValue::from_static("application/json"));
+            return Request::from_parts(parts, rebuilt_body).into();
+        }
         match forward {
             Some(forward) => {
                 parts.uri = forward.uri;
@@ -557,6 +596,9 @@ impl HttpHandler for RecordingHttpHandler {
     async fn handle_response(&mut self, _ctx: &HttpContext, res: Response<Body>) -> Response<Body> {
         if self.bypassing {
             return res;
+        }
+        if let Some(response) = self.simulation.take() {
+            let _ = response.set(res.status().as_u16());
         }
         let id = self.current.unwrap_or(0);
         let start = self.start;

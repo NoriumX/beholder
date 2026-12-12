@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
 
+pub mod catalog;
+mod fresh;
+
 fn argent_program() -> Vec<String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
     vec![shell, "-lic".into(), "exec argent \"$@\"".into(), "argent".into()]
@@ -47,6 +50,10 @@ pub struct RunOptions {
     guard: GuardOptions,
     #[serde(default)]
     routes: Vec<String>,
+    #[serde(skip)]
+    baseline: Option<catalog::Baseline>,
+    #[serde(skip)]
+    fresh: Option<fresh::Install>,
 }
 
 impl RunOptions {
@@ -128,13 +135,23 @@ pub fn lab_set_rows(agent: State<'_, AgentState>, file: String, rows: Vec<Value>
 }
 
 #[tauri::command]
-pub fn lab_set_run_options(agent: State<'_, AgentState>, file: String, options: Value) -> Result<(), String> {
-    bh_agent::lab::set_run_options(&lab_dir(&agent.store)?, &file, &options)
+pub fn lab_create_test(agent: State<'_, AgentState>, name: String, app: Option<String>) -> Result<String, String> {
+    bh_agent::lab::create_test(&lab_dir(&agent.store)?, &name, app.as_deref())
 }
 
 #[tauri::command]
-pub fn lab_create_test(agent: State<'_, AgentState>, name: String, app: Option<String>) -> Result<String, String> {
-    bh_agent::lab::create_test(&lab_dir(&agent.store)?, &name, app.as_deref())
+pub fn lab_create_map_test(
+    agent: State<'_, AgentState>,
+    name: String,
+    app: String,
+    path: Vec<bh_agent::lab::Checkpoint>,
+) -> Result<String, String> {
+    bh_agent::lab::create_map_test(&lab_dir(&agent.store)?, &name, &app, &path)
+}
+
+#[tauri::command]
+pub fn lab_make_value(agent: State<'_, AgentState>, test: String, literal: String, name: String) -> Result<(), String> {
+    bh_agent::lab::make_value(&lab_dir(&agent.store)?, &test, &literal, &name)
 }
 
 #[tauri::command]
@@ -209,7 +226,8 @@ pub async fn lab_run(
     let env = env_file.map(|f| bh_agent::lab_env::load(&dir, &f)).transpose()?;
     let request = options.unwrap_or(Value::Null);
     let resolve = |scenario: Option<&str>| -> Result<RunOptions, String> {
-        let matrix_run = scenario.filter(|s| s.starts_with("matrices/")).map(|m| bh_agent::lab::matrix_run(&dir, m)).unwrap_or(Value::Null);
+        let env_app = env.as_ref().is_some_and(|e| e["app"].is_string());
+        let matrix_run = scenario.filter(|s| !env_app && s.starts_with("matrices/")).and_then(|m| bh_agent::lab::matrix_app(&dir, m)).map_or(Value::Null, |app| json!({ "app": app }));
         let merged = bh_agent::lab_env::run_options(env.as_ref(), &[&matrix_run, &request], allow_writes.filter(|a| *a));
         let options: RunOptions = serde_json::from_value(merged).map_err(|e| format!("invalid run options: {e}"))?;
         if let Some(setup) = some(&options.setup) {
@@ -261,12 +279,58 @@ pub async fn lab_run(
     }
     let runner = state.get_runner().await.ok();
     let previous = use_routes(&state.routes, &base.routes);
+    launch_jobs(app, store, dir, runner, jobs, serial, base, previous);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn launch_jobs(
+    app: tauri::AppHandle,
+    store: Arc<AgentStore>,
+    dir: PathBuf,
+    runner: Option<Arc<RealRunner>>,
+    jobs: Vec<Job>,
+    serial: Option<String>,
+    base: RunOptions,
+    previous: Option<std::collections::HashSet<String>>,
+) {
     std::thread::spawn(move || {
-        let outcome = execute(&app, &store, &dir, runner, &jobs, serial, &base);
+        let outcome = match (&base.fresh, &runner) {
+            (Some(install), Some(adb)) => {
+                phase(&store, "Booting a temporary emulator".into());
+                install.with_device(adb.as_ref(), || stopped(&store), |target| {
+                    if stopped(&store) {
+                        return Ok(());
+                    }
+                    store.update_lab_run(|r| r["device"] = json!(target));
+                    phase(&store, "Starting local capture".into());
+                    let port = tauri::async_runtime::block_on(super::capture::start_fresh(&app, target))?;
+                    let _ = app.emit("lab-capture-started", json!({ "serial": target, "port": port }));
+                    let result = (|| {
+                        if stopped(&store) {
+                            return Ok(());
+                        }
+                        phase(&store, "Checking the emulator and installing the APK".into());
+                        install.install(adb.as_ref(), target)?;
+                        if let Some(url) = base.baseline.as_ref().and_then(|b| b.connectivity.as_deref()) {
+                            phase(&store, "Verifying simulated Android connectivity".into());
+                            install.simulate_connectivity(adb.as_ref(), target, port, url, || stopped(&store))?;
+                        }
+                        execute(&app, &store, &dir, runner.clone(), &jobs, Some(target.into()), &base)
+                    })();
+                    let cleanup = tauri::async_runtime::block_on(super::capture::stop_fresh(&app, target, port));
+                    result.and(cleanup)
+                })
+            }
+            (Some(_), None) => Err("Missing Android tools for fresh install".into()),
+            (None, _) => execute(&app, &store, &dir, runner, &jobs, serial, &base),
+        };
         if let Some(state) = app.try_state::<AppState>() {
-            state.host_stats.guard.clear();
             if let Some(previous) = previous {
                 state.routes.write().unwrap_or_else(|e| e.into_inner()).enabled = previous;
+            }
+            if !base.guard.requests.is_empty() || base.wait_updates || state.host_stats.guard.local_only() {
+                state.host_stats.guard.clear();
             }
         }
         if let Err(error) = outcome {
@@ -278,7 +342,6 @@ pub async fn lab_run(
         }
         store.finish_lab_run();
     });
-    Ok(())
 }
 
 fn scenario_jobs(dir: &Path, scenario: &str, rows: Option<&[String]>, env_vars: &Value, options: RunOptions) -> Result<Vec<Job>, String> {
@@ -368,7 +431,7 @@ fn execute(
             sync_clock(runner, target)?;
         }
     }
-    if base.capture || !guard.is_empty() || !base.routes.is_empty() || jobs.iter().any(|j| j.options.wait_updates) {
+    if base.fresh.is_none() && (base.capture || !guard.is_empty() || !base.routes.is_empty() || jobs.iter().any(|j| j.options.wait_updates)) {
         let target = serial.clone().ok_or("choose a device or an emulator to capture its traffic")?;
         phase(store, "Starting capture".into());
         let port = tauri::async_runtime::block_on(crate::commands::capture::ensure_capture(app, &target))?;
@@ -377,8 +440,10 @@ fn execute(
         }
     }
     let stats = app.try_state::<AppState>().map(|s| s.host_stats.clone());
-    if let Some(stats) = &stats {
-        stats.guard.set(guard);
+    if !jobs.first().is_some_and(|job| job.scenario.starts_with("catalog/")) {
+        if let Some(stats) = &stats {
+            stats.guard.set(guard);
+        }
     }
     let program = argent_program();
     let mut installed: Option<String> = None;
@@ -398,6 +463,7 @@ fn execute(
             r["step"] = json!(0);
             r["startedAt"] = json!(now_ms());
         });
+        let began = now_ms();
         let outcome = run_job(store, dir, &program, runner.as_ref(), serial.as_deref(), stats.as_deref(), job, &mut installed, &mut signed_in);
         if stopped(store) {
             return Ok(());
@@ -408,7 +474,10 @@ fn execute(
                 record(store, job, false, Some(&error));
                 return Err(error);
             }
-            Err(JobError::Failed(error)) => (false, Some(error)),
+            Err(JobError::Failed(error)) => {
+                write_unrun(&job.out, &error, began);
+                (false, Some(error))
+            }
         };
         record(store, job, ok, error.as_deref());
     }
@@ -477,7 +546,7 @@ fn run_job(
         }
     }
     if let (true, Some(app_id), Some(runner), Some(target), Some(stats)) = (options.wait_updates, app_id, runner, serial, stats) {
-        wait_for_updates(store, runner, target, app_id, &stats.guard);
+        wait_for_updates(store, runner, target, app_id, &stats.guard).map_err(JobError::Failed)?;
     }
     if stopped(store) {
         return Ok(false);
@@ -486,7 +555,7 @@ fn run_job(
         if signed_in.as_deref() != app_id.or(Some("")) {
             phase(store, "Signing in".into());
             let out = bh_agent::lab::test_run_dir(dir, setup);
-            let result = argent(store, dir, program, setup, &job.vars, &out, serial).map_err(JobError::Fatal)?;
+            let result = argent(store, dir, program, setup, &fixed_vars(&job.vars), &out, serial).map_err(JobError::Fatal)?;
             if stopped(store) {
                 return Ok(false);
             }
@@ -496,23 +565,112 @@ fn run_job(
             *signed_in = Some(app_id.unwrap_or("").to_string());
         }
     }
+    let catalog = job.scenario.starts_with("catalog/");
     if let Some(stats) = stats {
-        stats.guard.take_hits();
+        if catalog && options.capture {
+            let hits = stats.guard.take_hits();
+            if !hits.is_empty() {
+                return Err(JobError::Failed("A protected request was attempted during preparation. Navigation stopped.".into()));
+            }
+        } else if !catalog {
+            stats.guard.take_hits();
+        }
     }
+    let vars = if bh_agent::lab_data::has_live(&job.vars) {
+        phase(store, "Looking up live data".into());
+        bh_agent::lab_data::resolve(store, serial.unwrap_or_default(), app_id.unwrap_or_default(), &job.vars).map_err(JobError::Failed)?
+    } else {
+        job.vars.clone()
+    };
     phase(store, "Running".into());
-    let result = argent(store, dir, program, &job.test, &job.vars, &job.out, serial);
-    let hits = stats.map(|s| s.guard.take_hits()).unwrap_or_default();
-    if !hits.is_empty() {
-        annotate_guard(&job.out, &hits);
+    let started = now_ms() as f64;
+    let result = argent(store, dir, program, &job.test, &vars, &job.out, serial);
+    if catalog && !options.capture {
+        return result.map(|report| report["ok"] == true).map_err(JobError::Fatal);
     }
-    let result = result.map_err(JobError::Fatal)?;
+    let mut result = result.map_err(JobError::Fatal)?;
+    let verification = if let Some(baseline) = &options.baseline {
+        phase(store, "Verifying local data".into());
+        tauri::async_runtime::block_on(baseline.check(stats.map(|s| &s.guard)))
+    } else {
+        Ok(())
+    };
+    let hits = stats.map(|s| s.guard.take_hits()).unwrap_or_default();
+    if catalog && !hits.is_empty() {
+        result = catalog::blocked_report(result, &hits);
+    }
+    if let Some(baseline) = &options.baseline {
+        baseline.annotate(&mut result, &verification);
+    }
+    if catalog && (!hits.is_empty() || options.baseline.is_some()) {
+        std::fs::write(job.out.join("run.json"), result.to_string()).map_err(|e| JobError::Fatal(e.to_string()))?;
+    }
+    if catalog && !hits.is_empty() {
+        return Err(JobError::Fatal(catalog::BLOCKED.into()));
+    }
+    verification.map_err(JobError::Fatal)?;
+    annotate_run(&job.out, &hits, &bh_agent::lab_data::requests_since(store, started));
     Ok(result["ok"] == true)
 }
 
-fn wait_for_updates(store: &AgentStore, runner: &Arc<RealRunner>, serial: &str, app_id: &str, guard: &bh_proxy::RequestGuard) {
+#[derive(Debug, PartialEq)]
+enum UpdateState {
+    Checking,
+    Downloading,
+    Downloaded,
+    Applied,
+    Current,
+    Absent,
+    Unknown,
+}
+
+fn update_available(body: &str) -> Option<bool> {
+    let data: Value = serde_json::from_str(body).ok()?;
+    data.pointer("/update_info/is_available")?.as_bool()
+}
+
+fn update_state(paths: &[String], offered: Option<bool>, elapsed: u64, since_check: Option<u64>) -> UpdateState {
+    let first = paths.iter().position(|p| p.ends_with("/codepush/update_check") || p.ends_with("/codepush/report_status/download"));
+    let Some(first) = first else {
+        return if elapsed >= 30 { UpdateState::Absent } else { UpdateState::Checking };
+    };
+    let current = &paths[first..];
+    if current.iter().any(|p| p.ends_with("/codepush/report_status/deploy")) {
+        UpdateState::Applied
+    } else if current.iter().any(|p| p.ends_with("/codepush/report_status/download")) {
+        UpdateState::Downloaded
+    } else {
+        match offered {
+            Some(true) => UpdateState::Downloading,
+            Some(false) => UpdateState::Current,
+            None if since_check.is_some_and(|s| s >= 30) => UpdateState::Unknown,
+            None => UpdateState::Checking,
+        }
+    }
+}
+
+fn latest_offer(store: &AgentStore, began: u64) -> Option<bool> {
+    use bh_agent::store::{ReqQuery, StatusFilter};
+    let query = ReqQuery {
+        status: StatusFilter::All,
+        search: Some("/codepush/update_check".into()),
+        limit: 1,
+        ..Default::default()
+    };
+    let exchange = store.query_requests(&query).pop()?;
+    if exchange.request.started_at < began as f64 {
+        return None;
+    }
+    let response = exchange.response.filter(|r| r.status == 200)?;
+    let body = response.body.filter(|b| !b.truncated && !b.is_binary)?;
+    update_available(&body.text)
+}
+
+fn wait_for_updates(store: &AgentStore, runner: &Arc<RealRunner>, serial: &str, app_id: &str, guard: &bh_proxy::RequestGuard) -> Result<(), String> {
     let launch = |runner: &Arc<RealRunner>| {
         let _ = runner.run(&["-s", serial, "shell", "monkey", "-p", app_id, "-c", "android.intent.category.LAUNCHER", "1"]);
     };
+    let began = now_ms();
     guard.watch();
     phase(store, "Checking for app updates".into());
     launch(runner);
@@ -520,51 +678,93 @@ fn wait_for_updates(store: &AgentStore, runner: &Arc<RealRunner>, serial: &str, 
     let mut checked_at = None;
     let mut downloaded_at = None;
     let mut relaunched = false;
+    let mut offered = None;
     let outcome = loop {
         if stopped(store) {
-            break None;
+            break Ok(None);
         }
-        let elapsed = start.elapsed();
+        let elapsed = start.elapsed().as_secs();
         let seen = guard.seen();
-        let any = |needle: &str| seen.iter().any(|p| p.contains(needle));
-        if any("codepush/report_status/deploy") {
-            phase(store, "App update applied; waiting for the restart".into());
-            std::thread::sleep(std::time::Duration::from_secs(3));
-            break Some("applied");
-        }
-        if checked_at.is_none() && any("codepush/update_check") {
-            checked_at = Some(elapsed);
-        }
-        if downloaded_at.is_none() && any("codepush/report_status/download") {
-            downloaded_at = Some(elapsed);
-            phase(store, "Downloading an app update".into());
-        }
-        match (checked_at, downloaded_at) {
-            (None, _) if elapsed.as_secs() >= 20 => break Some("no CodePush requests"),
-            (Some(at), None) if (elapsed - at).as_secs() >= 10 => break Some("no update"),
-            (_, Some(at)) if !relaunched && (elapsed - at).as_secs() >= 20 => {
-                let _ = runner.run(&["-s", serial, "shell", "am", "force-stop", app_id]);
-                launch(runner);
-                relaunched = true;
+        if seen.iter().any(|p| p.ends_with("/codepush/update_check")) {
+            checked_at.get_or_insert(elapsed);
+            if offered.is_none() {
+                offered = latest_offer(store, began);
+                if offered == Some(true) {
+                    phase(store, "Downloading an app update".into());
+                }
             }
-            _ => {}
         }
-        if elapsed.as_secs() >= 120 {
-            warn(store, format!("{app_id} downloaded an update but never reported it applied within 2 minutes"));
-            break None;
+        match update_state(&seen, offered, elapsed, checked_at.map(|at| elapsed - at)) {
+            UpdateState::Applied => {
+                phase(store, "Waiting for the updated app to restart".into());
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                break Ok(Some("applied"));
+            }
+            UpdateState::Current => break Ok(Some("no update")),
+            UpdateState::Absent => break Ok(Some("no CodePush requests")),
+            UpdateState::Unknown => {
+                warn(store, "Could not read the app update check. Continuing after 30 seconds.".into());
+                break Ok(Some("unknown"));
+            }
+            UpdateState::Downloaded => {
+                if downloaded_at.is_none() {
+                    phase(store, "Waiting for the app to apply the update".into());
+                }
+                let at = downloaded_at.get_or_insert(elapsed);
+                if !relaunched && elapsed - *at >= 20 {
+                    let _ = runner.run(&["-s", serial, "shell", "am", "force-stop", app_id]);
+                    launch(runner);
+                    relaunched = true;
+                }
+            }
+            UpdateState::Checking | UpdateState::Downloading => {}
+        }
+        if elapsed >= 120 {
+            break Err(format!("{app_id} did not finish its update within 2 minutes. No test steps ran."));
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
     };
     guard.unwatch();
-    store.update_lab_run(|r| r["update"] = json!(outcome));
+    store.update_lab_run(|r| r["update"] = json!(outcome.as_ref().ok().copied().flatten()));
+    outcome.map(|_| ())
 }
 
-fn annotate_guard(out: &Path, hits: &[String]) {
+fn fixed_vars(vars: &Value) -> Value {
+    match vars.as_object() {
+        Some(vars) => Value::Object(vars.iter().filter(|(_, v)| !v.is_object()).map(|(k, v)| (k.clone(), v.clone())).collect()),
+        None => Value::Null,
+    }
+}
+
+fn write_unrun(out: &Path, error: &str, began: u64) {
+    let run = unrun_report(error, began as f64, now_ms() as f64);
+    if std::fs::create_dir_all(out).is_ok() {
+        let _ = std::fs::write(out.join("run.json"), serde_json::to_string_pretty(&run).unwrap_or_default());
+    }
+}
+
+fn unrun_report(error: &str, began: f64, ended: f64) -> Value {
+    json!({
+        "ok": false,
+        "passed": 0,
+        "failed": 0,
+        "errored": 1,
+        "skipped": 0,
+        "startedAt": began,
+        "durationMs": ended - began,
+        "steps": [{ "index": 0, "kind": "prepare", "target": "before the test", "status": "error", "reason": error, "startedAt": began }],
+    })
+}
+
+fn annotate_run(out: &Path, hits: &[String], requests: &[(f64, String)]) {
     let path = out.join("run.json");
     let Ok(mut run) = std::fs::read_to_string(&path).map_err(|_| ()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| ())) else {
         return;
     };
-    run["guard"] = json!(hits);
+    if !hits.is_empty() {
+        run["guard"] = json!(hits);
+    }
+    bh_agent::lab_data::attach_requests(&mut run, requests);
     if let Ok(text) = serde_json::to_string_pretty(&run) {
         let _ = std::fs::write(path, text);
     }
@@ -830,7 +1030,9 @@ fn readiness(dir: &Path, env: &Value, lab: &Value, runner: Option<Arc<RealRunner
         "account",
         "Test account",
         missing.is_empty(),
-        if needed.is_empty() {
+        if needed.iter().any(|name| !bh_agent::lab_env::valid_secret_name(name)) {
+            "An unsupported key name needs attention in Test account".into()
+        } else if needed.is_empty() {
             "No secrets needed".into()
         } else if missing.is_empty() {
             format!("{} set", needed.join(", "))
@@ -863,7 +1065,32 @@ fn readiness(dir: &Path, env: &Value, lab: &Value, runner: Option<Arc<RealRunner
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_version, strip_escapes};
+    use super::{UpdateState, parse_version, strip_escapes, update_available, update_state, write_unrun};
+
+    #[test]
+    fn a_slow_update_keeps_the_test_waiting_past_the_old_deadline() {
+        let check = "/v0.1/public/codepush/update_check".to_string();
+        let deploy = "/v0.1/public/codepush/report_status/deploy".to_string();
+        let download = "/v0.1/public/codepush/report_status/download".to_string();
+        let mut paths = vec![deploy.clone(), check.clone()];
+        let available = update_available(r#"{"update_info":{"is_available":true}}"#);
+        assert_eq!(update_state(&paths, available, 24, Some(13)), UpdateState::Downloading);
+        paths.push(download);
+        assert_eq!(update_state(&paths, available, 25, Some(14)), UpdateState::Downloaded);
+        paths.extend([deploy, check]);
+        assert_eq!(update_state(&paths, available, 27, Some(16)), UpdateState::Applied);
+    }
+
+    #[test]
+    fn only_an_explicit_negative_check_skips_the_grace_period() {
+        let paths = vec!["/codepush/update_check".to_string()];
+        let no = update_available(r#"{"update_info":{"is_available":false}}"#);
+        assert_eq!(update_state(&paths, no, 5, Some(1)), UpdateState::Current);
+        assert_eq!(update_state(&paths, update_available("truncated"), 5, Some(1)), UpdateState::Checking);
+        assert_eq!(update_state(&paths, None, 39, Some(30)), UpdateState::Unknown);
+        assert_eq!(update_state(&[], None, 30, None), UpdateState::Absent);
+        assert_eq!(update_state(&["/codepush/report_status/download".into()], None, 40, None), UpdateState::Downloaded);
+    }
 
     #[test]
     fn reads_argent_versions() {
@@ -873,5 +1100,17 @@ mod tests {
         let noisy = "\u{1b}]633;P;PromptType=oh-my-zsh\u{7}\u{1b}]633;P;HasRichCommandDetection=True\u{7}\u{1b}[0m0.38.0\n";
         assert_eq!(strip_escapes(noisy), "0.38.0\n");
         assert_eq!(parse_version(&strip_escapes(noisy)), Some((0, 38, 0)));
+    }
+
+    #[test]
+    fn a_data_set_that_cannot_start_reports_why() {
+        let out = std::env::temp_dir().join(format!("bh-unrun-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        write_unrun(&out, "binary_range (CodePush): no captured response", 1000);
+        let run: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("run.json")).unwrap()).unwrap();
+        assert_eq!(run["ok"], false);
+        assert_eq!(run["steps"][0]["status"], "error");
+        assert_eq!(run["steps"][0]["reason"], "binary_range (CodePush): no captured response");
+        let _ = std::fs::remove_dir_all(&out);
     }
 }

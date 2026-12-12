@@ -30,6 +30,8 @@ The view opens on a dashboard: one card per mapped app with screenshot thumbnail
 
 The header shows plain counts and a **Recording taps** indicator while a capture is live. The filter dims screens you do not need: **All**, **Not visited** or **New this session**.
 
+Search by screen, navigator or element. Press Enter to jump to the next match or Shift+Enter to go back. Use **Fit map** for an overview and **Actual size** to reset the zoom. If there is no screenshot, the map draws the recorded element positions and tap counts. Dashed outlines mark untouched elements.
+
 Arrows follow the direction of travel and carry the tapped element as a label. Dots flow along transitions seen on a device; dashed arrows are transitions that exist in the source but were not seen.
 
 Selecting a screen opens its detail panel:
@@ -40,6 +42,22 @@ Selecting a screen opens its detail panel:
 - **Taps with no element**: taps that landed where no element could be named, marked on the screenshot. Add a `testID` to the control under each mark
 - **Steps to reach** the screen, with **Copy**
 - **Open N requests made here**, which filters the Requests view to the calls made while that screen was current
+
+## Create a test in Lab
+
+1. Select a visited destination. The numbered screens trace the shortest recorded path from the inferred entry screen. Choose **Create test from map**.
+2. Review each screen in the list. Pick an outline on the screenshot or enter a stable `testID` in **Wait until visible**. Choose an element that identifies this screen. **Expected text** adds an optional exact match on that element.
+3. Review **Tap to continue**. Use a stable testID or choose **Text** and type a label if the IDs depend on list order. Use **Add step** to follow a recorded destination or add a check on the current screen. **Remove last step** shortens the path.
+4. Review the Android package and test name. Choose a Lab folder if prompted. **Create in Lab** saves an Argent v2 file under `.argent/e2e/` without overwriting an existing test. Saving does not run it.
+5. In Lab, check the plan, device and environment before choosing **Run test**. After a run, inspect the steps and their requests. Search tests by folder, name, package, variant or recognized testID. **Failed** includes tests with failing variants. Use **Rerun N failed** to repeat just those variants.
+
+When a test declares `executionPrerequisite`, Lab shows its required starting state alongside any variant prerequisites. If the test needs the open screen, choose **Without environment** in **Run in**. Lab warns when the selected environment would clear app data. After a run, expand **Test plan** to compare the planned checks with the recorded steps.
+
+To test a language picker without leaving the screen, start with the title's testID. Choose **Add step** and **Tap, then check**. On the first step, select **Text** and enter the country label. On the second, check the title's testID again and enter its translated text. Choose **Check another element** to verify the translated button without tapping again.
+
+When a button changes its label at each stage, enter its testID and current label. Choose **Add step** and **Tap and check new text**. The next step reuses the same testID and requires the expected label. Repeat for each stage. The path shows each label under the testID so you can review the sequence. Leave the final step as a check to stop before an action such as placing an order.
+
+The map can combine observations from different sessions. It does not reconstruct typing, scrolling or other setup. Edit the test in Lab with **Open test** if those steps are required. Each check waits for a visible ID and then for the UI to settle. Recorded text and accessibility descriptions are never substituted for IDs. Keep private data out of names, labels and expected text.
 
 ## Screenshots
 
@@ -73,7 +91,8 @@ The screenshots show whatever was on screen, real data included: keep that folde
 - A tap is never resolved to an element that covers more than half the screen. It is kept as a tap with no element, up to the 20 most recent per screen, and names no transition
 - A snapshot taken within 10 seconds after a tap belongs to the screen that tap opened, when its screen view arrives in that time
 - A snapshot takes a few seconds. A tap that lands before the snapshot of the previous touch is ready counts only when the next snapshot still shows the same element under it; otherwise it is kept as a tap with no element
-- Only touches on the touch screen are seen. Argent on an emulator touches the screen like a finger and is recorded; taps injected with `adb shell input tap` are not
+- Screen map reads touch events from the emulator. It can see Argent taps but misses taps injected with `adb shell input tap`
+- Android can omit unchanged coordinates. If capture starts between taps in the same spot, the map may miss the first taps until it has seen both axes. Tap a different point inside the same control to refresh both coordinates. Use Lab's assertions to verify the result
 - A new app session id in the analytics events means the app restarted: the screen before it gets no transition to the screen after it
 - When the content changes and no screen view arrives, Beholder compares the `testID` elements with the ones known for the current screen. If most are new and they match a saved screen, it enters that screen and names the tap that opened it. If they match nothing, it treats them as a dialog or sheet: its elements and taps are not added to the screen below
 - Analytics names that are states of a screen, not screens, create false screens and transitions. List them in `ignore` under `[screenmap]`

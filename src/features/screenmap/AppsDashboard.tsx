@@ -1,9 +1,11 @@
 import clsx from "clsx";
-import { Waypoints } from "lucide-react";
+import { ArrowUpRight, FlaskConical, Waypoints } from "lucide-react";
+import { Button } from "../../components/ui/Button";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 import { EmptyState } from "../../components/ui/primitives";
 import { qError } from "../../lib/query";
 import { useScreenMapApps, useScreenshot } from "../../queries/screenmap";
+import { useTraffic } from "../../store/traffic";
 import { appLabel, appsLabel, formatSpan, formatWhen, relativeTime } from "./summary";
 import type { AppSummary, SessionRow } from "./types";
 
@@ -18,9 +20,16 @@ function Thumb({ app, name, version }: { app: string; name: string; version: num
   return (
     <span
       title={name}
-      className="block h-full aspect-[9/19.5] shrink-0 overflow-hidden rounded-[6px] bg-surface shadow-[inset_0_0_0_1px_var(--line)]"
+      className="map-thumb relative block aspect-[9/19.5] h-full shrink-0 overflow-hidden rounded-[6px] bg-surface shadow-[inset_0_0_0_1px_var(--line)]"
     >
-      {shot != null && <img src={shot} alt="" className="h-full w-full object-cover object-top" />}
+      {shot != null ? (
+        <img src={shot} alt="" className="h-full w-full object-cover object-top" />
+      ) : (
+        <span className="flex h-full flex-col items-center justify-center gap-2 px-1">
+          <span className="text-[18px] font-medium text-accent">{name.slice(0, 1)}</span>
+          <span className="max-w-full truncate text-[9px] text-muted">{name}</span>
+        </span>
+      )}
     </span>
   );
 }
@@ -44,11 +53,11 @@ function AppCard({ app, now, onOpen }: { app: AppSummary; now: number; onOpen: (
       aria-label={`Open map of ${name}`}
       onClick={() => onOpen(app.app)}
       className={clsx(
-        "press focus-ring flex min-w-0 flex-col gap-3 rounded-[12px] bg-surface-2 p-3 text-left hover:brightness-110",
+        "map-app press focus-ring flex min-w-0 flex-col gap-3 rounded-[12px] bg-surface-2 p-3 text-left hover:brightness-110",
         app.live ? "ring-2 ring-accent" : "ring-1 ring-line",
       )}
     >
-      <span className="flex h-[104px] w-full gap-1.5 overflow-hidden">
+      <span className="map-canvas flex h-[132px] w-full items-center justify-center gap-1.5 overflow-hidden rounded-lg py-3">
         {shots.length === 0 ? (
           <span className="flex h-full w-full items-center justify-center rounded-[6px] bg-surface text-muted shadow-[inset_0_0_0_1px_var(--line)]">
             <Waypoints size={18} aria-hidden="true" />
@@ -77,8 +86,9 @@ function AppCard({ app, now, onOpen }: { app: AppSummary; now: number; onOpen: (
         <Stat label="Elements" value={app.elements} />
         <Stat label="Sessions" value={app.sessions} />
       </span>
-      <span className="text-[11px] text-muted">
+      <span className="flex w-full items-center justify-between text-[11px] text-muted">
         {app.lastSeen > 0 ? `Last mapped ${relativeTime(app.lastSeen, now)}` : "Not mapped yet"}
+        <span className="flex items-center gap-1 font-medium text-accent">Open map <ArrowUpRight size={13} /></span>
       </span>
     </button>
   );
@@ -138,6 +148,7 @@ function SessionsTable({ sessions, now }: { sessions: SessionRow[]; now: number 
 
 export function AppsDashboard({ onOpen, now = Date.now() }: { onOpen: (app: string) => void; now?: number }) {
   const query = useScreenMapApps();
+  const setView = useTraffic((s) => s.setActiveView);
   const apps = query.data?.apps ?? [];
   const sessions = query.data?.sessions ?? [];
   return (
@@ -145,6 +156,7 @@ export function AppsDashboard({ onOpen, now = Date.now() }: { onOpen: (app: stri
       <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line pl-4 pr-2">
         <h1 className="text-[13px] font-semibold text-txt">Screen map</h1>
         {apps.length > 0 && <span className="min-w-0 truncate text-[12px] text-muted">{appsLabel(apps)}</span>}
+        <Button className="ml-auto" icon={FlaskConical} onClick={() => setView("lab")}>Open Lab</Button>
       </div>
       {query.error != null && <ErrorBox message={qError(query.error) ?? ""} className="m-2" />}
       {apps.length === 0 ? (
@@ -155,6 +167,7 @@ export function AppsDashboard({ onOpen, now = Date.now() }: { onOpen: (app: stri
         />
       ) : (
         <div className="min-h-0 flex-1 overflow-auto p-4">
+          <p className="mb-3 text-[12px] text-muted">Open a map and select a destination to build a test from a recorded path.</p>
           <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}>
             {apps.map((app) => (
               <AppCard key={app.app} app={app} now={now} onOpen={onOpen} />

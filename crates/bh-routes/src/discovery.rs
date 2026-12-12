@@ -47,7 +47,7 @@ pub struct RouteFilesUpdate {
     pub reset: Vec<String>,
 }
 
-pub async fn discover(address: &str) -> Result<DiscoveryResult, DiscoverFailure> {
+pub async fn document(address: &str) -> Result<(String, bh_core::Discovery), DiscoverFailure> {
     let Some(base) = bh_core::discovery_base(address) else {
         return Err(DiscoverFailure::InvalidAddress {
             message: format!("`{address}` is not a local address"),
@@ -60,6 +60,49 @@ pub async fn discover(address: &str) -> Result<DiscoveryResult, DiscoverFailure>
         bh_core::parse_discovery(text).map_err(|e| DiscoverFailure::InvalidResponse {
             message: e.to_string(),
         })?;
+    Ok((base, document))
+}
+
+pub async fn check_fixture(target: &str, environment: &str, fixture: &str) -> Result<(), String> {
+    check_fixture_reads(target, environment, fixture, &[]).await
+}
+
+pub async fn check_fixture_reads(target: &str, environment: &str, fixture: &str, reads: &[bh_core::routes::PostRead]) -> Result<(), String> {
+    let base = bh_core::discovery_base(target).ok_or("Expected a loopback fixture provider")?;
+    let body = fetch(&format!("{base}/.well-known/beholder-lab")).await
+        .map_err(|_| "Local data is unavailable or has changed. Check the Lab environment before running.")?;
+    let data: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "Invalid Lab inventory")?;
+    if data["version"] != 1 || data["environment"] != environment || data["fixture"] != fixture || data["ready"] != true {
+        return Err(format!("Expected a ready {fixture} fixture in {environment}"));
+    }
+    for read in reads {
+        let expected = serde_json::json!(read);
+        if !data["postReads"].as_array().is_some_and(|allowed| allowed.contains(&expected)) {
+            return Err(format!("The fixture does not declare POST {} on {} as a read", read.path, read.service));
+        }
+    }
+    Ok(())
+}
+
+pub async fn simulation_count(
+    target: &str,
+    environment: &str,
+    fixture: &str,
+    endpoint: &bh_core::routes::PostEndpoint,
+) -> Result<u64, String> {
+    let base = bh_core::discovery_base(target).ok_or("Expected a loopback simulation receiver")?;
+    let body = fetch(&format!("{base}{}", bh_core::routes::SIMULATION_PATH)).await
+        .map_err(|_| "Local simulation receiver unavailable")?;
+    let data: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "Invalid simulation response")?;
+    if data["version"] != 1 || data["ready"] != true || data["environment"] != environment ||
+        data["fixture"] != fixture || data["service"] != endpoint.service || data["path"] != endpoint.path {
+        return Err("The local simulation receiver does not match this fixture and POST path".into());
+    }
+    data["accepted"].as_u64().ok_or_else(|| "Missing simulation receipt count".into())
+}
+
+pub async fn discover(address: &str) -> Result<DiscoveryResult, DiscoverFailure> {
+    let (base, document) = document(address).await?;
     let mut files = Vec::with_capacity(document.files.len());
     for file in document.files {
         let loaded = routes::load_file(&file.path).await;
@@ -229,6 +272,38 @@ mod tests {
 
     fn ok(body: &str) -> Vec<u8> {
         http("200 OK", "content-type: application/json\r\n", body)
+    }
+
+    #[tokio::test]
+    async fn simulation_requires_a_matching_local_receiver_and_receipt_count() {
+        let server = serve(ok(r#"{"version":1,"ready":true,"environment":"demo","fixture":"v1","service":"shop","path":"/shop/submit","accepted":2}"#)).await;
+        let mut endpoint = bh_core::routes::PostEndpoint { service: "shop".into(), path: "/shop/submit".into() };
+        assert_eq!(simulation_count(&server.address, "demo", "v1", &endpoint).await.unwrap(), 2);
+        assert!(simulation_count(&server.address, "other", "v1", &endpoint).await.is_err());
+        endpoint.path.push_str("/extra");
+        assert!(simulation_count(&server.address, "demo", "v1", &endpoint).await.is_err());
+        assert!(simulation_count("http://example.invalid", "demo", "v1", &endpoint).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn post_reads_must_be_advertised_by_the_live_fixture() {
+        let server = serve(ok(r#"{"version":1,"environment":"demo","fixture":"v1","ready":true,"postReads":[{"service":"catalog","path":"/query"}]}"#)).await;
+        let mut read = bh_core::routes::PostRead { service: "catalog".into(), path: "/query".into() };
+        assert!(check_fixture_reads(&server.address, "demo", "v1", &[read.clone()]).await.is_ok());
+        read.service = "orders".into();
+        assert!(check_fixture_reads(&server.address, "demo", "v1", &[read]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn requires_a_live_matching_fixture_and_environment() {
+        let server = serve(ok(r#"{"version":1,"environment":"br-s4","fixture":"cart-v1","ready":true}"#)).await;
+        assert!(check_fixture(&server.address, "br-s4", "cart-v1").await.is_ok());
+        assert!(server.requests.lock().unwrap()[0].starts_with("GET /.well-known/beholder-lab "));
+        assert!(check_fixture(&server.address, "br", "cart-v1").await.is_err());
+        assert!(check_fixture(&server.address, "br-s4", "cart-v2").await.is_err());
+        let dirty = serve(ok(r#"{"version":1,"environment":"br-s4","fixture":"cart-v1","ready":false}"#)).await;
+        assert!(check_fixture(&dirty.address, "br-s4", "cart-v1").await.is_err());
+        assert!(check_fixture("http://other.invalid:8222", "br", "cart").await.is_err());
     }
 
     fn document(files: serde_json::Value) -> String {

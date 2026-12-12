@@ -33,6 +33,15 @@ function details(screenName: string, steps: string[] | undefined, shot?: string)
 }
 
 describe("AppMap", () => {
+  it("offers search, zoom and a map of element bounds when the screenshot is missing", () => {
+    const html = render(status);
+    expect(html).toContain('aria-label="Find screen or element"');
+    expect(html).toContain('aria-label="Fit map"');
+    expect(html).toContain('data-location="btn_next"');
+    expect(html).not.toContain('data-location="btn_help"');
+    expect(render(status, { HOME: "data:image/png;base64,AAAA" })).not.toContain("data-location");
+  });
+
   it("shows plain counts without totals or percentages", () => {
     const html = render(status);
     expect(html).toContain("2 screens · 1 transition · 2 elements tapped");

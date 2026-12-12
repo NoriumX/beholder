@@ -37,6 +37,8 @@ export default defineConfig({
             { text: "Capturing traffic", link: "/guide/capture" },
             { text: "Local routes", link: "/guide/routes" },
             { text: "Screen map", link: "/guide/screen-map" },
+            { text: "Action catalog", link: "/guide/lab-catalog" },
+            { text: "Lab roadmap", link: "/guide/lab-roadmap" },
             { text: "Emulator management", link: "/guide/emulators" },
             { text: "Doctor", link: "/guide/doctor" },
             { text: "Physical devices", link: "/guide/physical-devices" },

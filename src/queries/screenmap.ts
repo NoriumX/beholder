@@ -20,11 +20,11 @@ export function useScreenMapApps() {
   });
 }
 
-export function useScreenMap(app: string | null) {
+export function useScreenMap(app: string | null, poll = true) {
   return useQuery({
     queryKey: screenmapQueryKey(app),
     queryFn: () => invoke<ScreenMapStatus>("screenmap_current", { app }),
-    refetchInterval: SCREENMAP_INTERVAL_MS,
+    refetchInterval: poll ? SCREENMAP_INTERVAL_MS : false,
     placeholderData: keepPreviousData,
     retry: 0,
   });

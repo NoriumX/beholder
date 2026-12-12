@@ -1,13 +1,14 @@
 import { useState } from "react";
 import clsx from "clsx";
-import { Check, Eraser, ListChecks, LogIn, Package, Search, Smartphone } from "lucide-react";
+import { Check, Eraser, KeyRound, ListChecks, LogIn, Package, Search } from "lucide-react";
+import { Checkbox } from "../../components/ui/Checkbox";
+import { permissionLabel } from "./BeforeEach";
+import { PERMISSIONS } from "./environment";
 import { Input } from "../../components/ui/Input";
 import { Toggle } from "../../components/ui/Toggle";
 import { DEFAULT_CONFIG } from "../../lib/theme/config-types";
 import { invoke, pickApk } from "../../lib/tauri";
 import { useApksQuery, useLocalApksQuery } from "../../queries/apks";
-import { useDeviceAppsQuery } from "../../queries/deviceProbe";
-import { useAvdsQuery } from "../../queries/emulators";
 import { useTraffic } from "../../store/traffic";
 import type { ApkEntry } from "../../store/types";
 import { testName } from "./summary";
@@ -36,7 +37,7 @@ function fileName(path: string): string {
   return path.split("/").pop() ?? path;
 }
 
-type StepKey = "device" | "version" | "clean" | "signin";
+type StepKey = "version" | "clean" | "grant" | "signin";
 
 function Option({
   selected,
@@ -78,31 +79,6 @@ function Option({
         )}
       </span>
     </button>
-  );
-}
-
-function DevicePicker({ value, serial, onPick }: { value?: string; serial: string | null; onPick: (avd?: string) => void }) {
-  const avds = useAvdsQuery().data ?? [];
-  return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2">
-      <Option
-        selected={!value}
-        onClick={() => onPick(undefined)}
-        title="The device picked in the top bar"
-        detail={serial ?? "None picked yet"}
-        tone={serial ? "live" : "muted"}
-      />
-      {avds.map((avd) => (
-        <Option
-          key={avd.name}
-          selected={value === avd.name}
-          onClick={() => onPick(avd.name)}
-          title={avd.name.replace(/_/g, " ")}
-          detail={`${avd.api_level ? `Android API ${avd.api_level}, ` : ""}${avd.running ? "running" : "boots when the run starts"}`}
-          tone={avd.running ? "live" : "muted"}
-        />
-      ))}
-    </div>
   );
 }
 
@@ -185,54 +161,27 @@ function VersionPicker({ value, onPick }: { value?: string; onPick: (apk?: strin
   );
 }
 
-function CleanPicker({
-  value,
-  serial,
-  appHint,
-  onChange,
-}: {
-  value: LabRunOptions;
-  serial: string | null;
-  appHint?: string | null;
-  onChange: (patch: Partial<LabRunOptions>) => void;
-}) {
-  const apps = useDeviceAppsQuery(serial ?? "", Boolean(serial)).data ?? [];
-  const listId = "lab-app-packages";
+function CleanPicker({ value, appHint, onChange }: { value: LabRunOptions; appHint?: string | null; onChange: (patch: Partial<LabRunOptions>) => void }) {
   const app = value.app ?? appHint ?? "";
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-4 rounded-[8px] bg-surface-2 px-3 py-2.5">
-        <span className="text-[12px]">
-          <span className="block font-semibold">Clear the app data before every row</span>
-          <span className="text-muted">Each row starts like a fresh install, signed out and without cached data.</span>
-        </span>
-        <Toggle
-          checked={Boolean(value.clear_data)}
-          disabled={!app}
-          onChange={(on) => onChange({ clear_data: on || undefined, app: value.app ?? appHint ?? undefined })}
-          label="Clear the app data before every row"
-        />
-      </div>
-      <div className="w-[320px]">
-        <Input
-          label="App to clear"
-          mono
-          list={listId}
-          placeholder="com.example.app"
-          defaultValue={app}
-          key={app}
-          onBlur={(e) => {
-            const next = e.target.value.trim() || undefined;
-            if (next !== value.app) onChange({ app: next });
-          }}
-        />
-        <datalist id={listId}>
-          {appHint && <option value={appHint} />}
-          {apps.map((a) => (
-            <option key={a.package} value={a.package} />
-          ))}
-        </datalist>
-        {!app && <p className="mt-1 text-[11px] text-warn">Pick the app before turning this on.</p>}
+    <div className="flex items-center justify-between gap-4 rounded-[8px] bg-surface-2 px-3 py-2.5">
+      <span className="text-[12px]">
+        <span className="block font-semibold">Clear the app data before each test</span>
+        <span className="text-muted">{app ? `Each test starts with ${app} like a fresh install: signed out, without cached data.` : "Set the app package in Details first."}</span>
+      </span>
+      <Toggle checked={Boolean(value.clear_data)} disabled={!app} onChange={(on) => onChange({ clear_data: on || undefined })} label="Clear the app data before each test" />
+    </div>
+  );
+}
+
+function GrantPicker({ value, onChange }: { value: string[]; onChange: (grant: string[]) => void }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-[11px] text-muted">Granted after the data is cleared, so the app never shows the permission dialog.</p>
+      <div className="flex flex-wrap gap-x-5 gap-y-2">
+        {PERMISSIONS.map((p) => (
+          <Checkbox key={p.id} label={p.label} checked={value.includes(p.id)} onChange={(e) => onChange(e.target.checked ? [...value, p.id] : value.filter((g) => g !== p.id))} />
+        ))}
       </div>
     </div>
   );
@@ -241,9 +190,9 @@ function CleanPicker({
 function SignInPicker({ value, tests, onPick }: { value?: string; tests: LabTest[]; onPick: (setup?: string) => void }) {
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-[11px] text-muted">The chosen test runs before every row, after the app data is cleared.</p>
+      <p className="text-[11px] text-muted">Clearing data signs the app out. Pick the test that signs it back in; it runs again only after the next clear.</p>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2">
-        <Option selected={!value} onClick={() => onPick(undefined)} title="Don't sign in" detail="Rows start where the app is" />
+        <Option selected={!value} onClick={() => onPick(undefined)} title="Don't sign in" detail="Tests start where the app is" />
         {tests.map((t) => (
           <Option key={t.path} selected={value === t.path} onClick={() => onPick(t.path)} title={testName(t.path).split("/").pop() ?? t.path} detail={testName(t.path)} />
         ))}
@@ -307,14 +256,12 @@ export function RunRecipe({
   value,
   onChange,
   tests,
-  serial,
   appHint,
   rowsLabel,
 }: {
   value: LabRunOptions;
   onChange: (next: LabRunOptions) => void;
   tests: LabTest[];
-  serial: string | null;
   appHint?: string | null;
   rowsLabel: string;
 }) {
@@ -333,11 +280,18 @@ export function RunRecipe({
   return (
     <div>
       <div className="flex items-center px-1.5 py-1.5" role="group" aria-label="What a run does">
-        <Step icon={Smartphone} title="Device" value={value.avd ? value.avd.replace(/_/g, " ") : (serial ?? "Pick a device")} on open={open === "device"} onClick={() => toggle("device")} />
-        <Link />
         <Step icon={Package} title="App version" value={version} on={Boolean(value.apk)} open={open === "version"} onClick={() => toggle("version")} />
         <Link />
         <Step icon={Eraser} title="Clean start" value={value.clear_data ? "Clear data" : "Off"} on={Boolean(value.clear_data)} open={open === "clean"} onClick={() => toggle("clean")} />
+        <Link />
+        <Step
+          icon={KeyRound}
+          title="Permissions"
+          value={value.grant?.length ? value.grant.map(permissionLabel).join(", ") : "None"}
+          on={Boolean(value.grant?.length)}
+          open={open === "grant"}
+          onClick={() => toggle("grant")}
+        />
         <Link />
         <Step
           icon={LogIn}
@@ -352,9 +306,9 @@ export function RunRecipe({
       </div>
       {open && (
         <div className="anim-pop-in border-t border-line px-3.5 py-3.5">
-          {open === "device" && <DevicePicker value={value.avd} serial={serial} onPick={(avd) => set({ avd })} />}
           {open === "version" && <VersionPicker value={value.apk} onPick={(apk) => set({ apk })} />}
-          {open === "clean" && <CleanPicker value={value} serial={serial} appHint={appHint} onChange={set} />}
+          {open === "clean" && <CleanPicker value={value} appHint={appHint} onChange={set} />}
+          {open === "grant" && <GrantPicker value={value.grant ?? []} onChange={(grant) => set({ grant })} />}
           {open === "signin" && <SignInPicker value={value.setup} tests={tests} onPick={(setup) => set({ setup })} />}
         </div>
       )}

@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss" source("../");
 
 @theme inline {
   --color-bg: var(--bg);
@@ -289,6 +289,26 @@ body {
 
 .live-pulse {
   animation: live-pulse 1.8s ease-out infinite;
+}
+
+.map-canvas {
+  background-color: var(--bg);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 23%, transparent) 0.8px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .map-thumb {
+    transition: transform var(--dur-slow) var(--ease-out);
+  }
+
+  .map-app:is(:hover, :focus-visible) .map-thumb {
+    transform: translateY(-3px);
+  }
+
+  .map-app:is(:hover, :focus-visible) .map-thumb:nth-child(even) {
+    transform: translateY(3px);
+  }
 }
 
 @keyframes screen-flow {

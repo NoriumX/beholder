@@ -161,6 +161,11 @@ pub fn run_row(
 }
 
 fn unquote(value: &str) -> String {
+    if value.trim().starts_with('"') {
+        if let Ok(decoded) = serde_json::from_str::<String>(value.trim()) {
+            return decoded;
+        }
+    }
     value.trim().trim_matches('"').trim_matches('\'').to_string()
 }
 
@@ -220,14 +225,31 @@ pub fn test_info(text: &str) -> Value {
     })
 }
 
+fn execution_prerequisite(text: &str) -> Option<String> {
+    let mut lines = text.lines();
+    let first = lines.find_map(|line| line.strip_prefix("executionPrerequisite:"))?.trim();
+    let mut parts = Vec::new();
+    if !matches!(first, ">" | ">-" | "|" | "|-" | "") {
+        parts.push(first);
+    }
+    parts.extend(lines.take_while(|line| line.starts_with(' ') || line.is_empty()).map(str::trim).filter(|s| !s.is_empty() && !s.starts_with('#')));
+    let value = unquote(&parts.join(" "));
+    (!value.is_empty() && !value.contains("{{secret:")).then_some(value)
+}
+
 pub fn read(dir: &Path) -> Value {
     let mut paths = Vec::new();
     tests_under(dir, &dir.join(".argent").join("e2e"), &mut paths);
     let tests: Vec<Value> = paths
         .iter()
         .map(|path| {
-            let info = std::fs::read_to_string(dir.join(path)).map(|text| test_info(&text)).unwrap_or_else(|_| test_info(""));
-            json!({ "path": path, "last": last_run(&test_run_dir(dir, path)), "vars": info["vars"], "app": info["app"], "steps": info["steps"] })
+            let text = std::fs::read_to_string(dir.join(path)).unwrap_or_default();
+            let info = test_info(&text);
+            json!({
+                "path": path, "last": last_run(&test_run_dir(dir, path)), "vars": info["vars"], "app": info["app"],
+                "steps": info["steps"], "values": test_values(&text), "plan": test_plan(&text),
+                "prerequisite": execution_prerequisite(&text),
+            })
         })
         .collect();
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("matrices"))
@@ -250,6 +272,9 @@ pub fn read(dir: &Path) -> Value {
                         row["last"] = last;
                     }
                 }
+                if matrix.get("run").is_some() {
+                    problems.push(json!({ "file": name, "error": "[run] settings are no longer read; set them in an environment" }));
+                }
                 matrix["file"] = Value::from(name);
                 matrices.push(matrix);
             }
@@ -263,6 +288,8 @@ pub fn read(dir: &Path) -> Value {
     }
     let (suites, suite_problems) = crate::lab_suite::list(dir);
     problems.extend(suite_problems);
+    let (catalog, catalog_problems) = crate::lab_catalog::list(dir);
+    problems.extend(catalog_problems);
     let home = std::env::var_os("HOME").map(PathBuf::from);
     json!({
         "dir": dir.display().to_string(),
@@ -270,6 +297,7 @@ pub fn read(dir: &Path) -> Value {
         "matrices": matrices,
         "environments": environments,
         "suites": suites,
+        "catalog": catalog,
         "secretsSet": crate::lab_env::secrets_set(dir, home.as_deref()),
         "problems": problems,
     })
@@ -305,6 +333,11 @@ fn run_summary(last: &Value) -> Value {
 }
 
 pub fn summarize(lab: &mut Value) {
+    for module in lab.get_mut("catalog").and_then(Value::as_array_mut).into_iter().flatten() {
+        for scenario in module["scenarios"].as_array_mut().into_iter().flatten() {
+            scenario["last"] = run_summary(&scenario["last"]);
+        }
+    }
     for test in lab["tests"].as_array_mut().into_iter().flatten() {
         test["last"] = run_summary(&test["last"]);
     }
@@ -387,8 +420,18 @@ pub fn set_rows(dir: &Path, file: &str, rows: &[Value]) -> Result<(), String> {
         table["name"] = value(name);
         let mut vars = InlineTable::new();
         for (key, val) in row["vars"].as_object().into_iter().flatten() {
-            let val = val.as_str().map(str::to_owned).unwrap_or_else(|| val.to_string());
-            vars.insert(key, val.into());
+            match val.as_object() {
+                Some(rule) => {
+                    let mut inline = InlineTable::new();
+                    for (k, v) in rule {
+                        inline.insert(k, v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string()).into());
+                    }
+                    vars.insert(key, inline.into());
+                }
+                None => {
+                    vars.insert(key, val.as_str().map(str::to_owned).unwrap_or_else(|| val.to_string()).into());
+                }
+            }
         }
         if !vars.is_empty() {
             table["vars"] = value(vars);
@@ -401,43 +444,82 @@ pub fn set_rows(dir: &Path, file: &str, rows: &[Value]) -> Result<(), String> {
     })
 }
 
-pub fn set_run_options(dir: &Path, file: &str, options: &Value) -> Result<(), String> {
-    let mut table = Table::new();
-    for (key, val) in options.as_object().into_iter().flatten() {
-        match val {
-            Value::String(s) => table[key] = value(s.as_str()),
-            Value::Bool(b) => table[key] = value(*b),
-            _ => {}
-        }
-    }
-    edit_matrix(dir, file, |doc| {
-        if table.is_empty() {
-            doc.remove("run");
-        } else {
-            doc["run"] = Item::Table(table);
-        }
-        Ok(())
-    })
-}
 
 fn valid_package(app: &str) -> bool {
     !app.is_empty() && app.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
 }
 
 pub fn create_test(dir: &Path, name: &str, app: Option<&str>) -> Result<String, String> {
-    let rel = format!("{E2E}{}.yaml", name.trim_matches('/').trim_end_matches(".yaml"));
-    let path = test_path(dir, &rel)?;
-    if path.exists() {
-        return Err(format!("{rel} already exists"));
-    }
     let body = match app.filter(|a| !a.is_empty()) {
         Some(app) if valid_package(app) => format!("version: 2\nsteps:\n  - launch: {app}\n"),
         Some(app) => return Err(format!("invalid package name: {app}")),
         None => "version: 2\nsteps: []\n".to_string(),
     };
+    write_test(dir, name, &body)
+}
+
+fn write_test(dir: &Path, name: &str, body: &str) -> Result<String, String> {
+    use std::io::Write;
+    let rel = format!("{E2E}{}.yaml", name.trim_matches('/').trim_end_matches(".yaml"));
+    let path = test_path(dir, &rel)?;
+    if path.file_name().is_some_and(|n| n == "suite.config.yaml") {
+        return Err("suite.config.yaml is reserved for suites".into());
+    }
     std::fs::create_dir_all(path.parent().unwrap_or(dir)).map_err(|e| e.to_string())?;
-    std::fs::write(&path, body).map_err(|e| format!("{rel}: {e}"))?;
+    let mut file = std::fs::File::create_new(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => format!("{rel} already exists"),
+        _ => format!("{rel}: {e}"),
+    })?;
+    file.write_all(body.as_bytes()).map_err(|e| format!("{rel}: {e}"))?;
     Ok(rel)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub enum TapTarget {
+    Id(String),
+    Text { text: String },
+}
+
+#[derive(serde::Deserialize)]
+pub struct Checkpoint {
+    pub visible: String,
+    pub tap: Option<TapTarget>,
+    pub equals: Option<String>,
+}
+
+pub(crate) fn fixed_value(value: &str) -> Result<String, String> {
+    if value.trim().is_empty() || value.contains("{{") || value.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
+        return Err("Use a nonempty single line without template expressions".into());
+    }
+    Ok(quoted(value))
+}
+
+pub fn create_map_test(dir: &Path, name: &str, app: &str, path: &[Checkpoint]) -> Result<String, String> {
+    valid_app(app)?;
+    if !app.contains('.') || !app.split('.').all(|part| part.starts_with(|c: char| c.is_ascii_alphabetic())) {
+        return Err("Enter the Android app package".into());
+    }
+    if path.is_empty() || path.last().is_some_and(|step| step.tap.is_some()) {
+        return Err("End the path with a visible element check".into());
+    }
+    let mut body = format!("version: 2\nsteps:\n  - launch: {app}\n");
+    for step in path {
+        let id = fixed_value(&step.visible)?;
+        body.push_str(&format!("  - await: {{ visible: {{ id: {id} }} }}\n  - await: {{ idle: true }}\n"));
+        if let Some(expected) = &step.equals {
+            let expected = fixed_value(expected)?;
+            body.push_str(&format!("  - assert: {{ text: {{ in: {{ id: {id} }}, equals: {expected} }} }}\n"));
+        }
+        if let Some(tap) = &step.tap {
+            let (key, value) = match tap {
+                TapTarget::Id(id) => ("id", id),
+                TapTarget::Text { text } => ("text", text),
+            };
+            body.push_str(&format!("  - tap: {{ {key}: {} }}\n", fixed_value(value)?));
+        }
+    }
+    write_test(dir, name, &body)
 }
 
 pub fn delete_test(dir: &Path, test: &str) -> Result<(), String> {
@@ -453,6 +535,218 @@ pub fn delete_test(dir: &Path, test: &str) -> Result<(), String> {
         return Err(format!("{test} is used by {}", users.join(", ")));
     }
     std::fs::remove_file(path).map_err(|e| format!("{test}: {e}"))
+}
+
+fn literal_spans(text: &str) -> Vec<(usize, usize, String, bool)> {
+    let mut spans = Vec::new();
+    let mut offset = 0;
+    let mut in_steps = false;
+    let mut typing = false;
+    for line in text.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        let trimmed = line.trim_start();
+        if !line.starts_with(' ') && !line.starts_with('-') && !trimmed.is_empty() {
+            in_steps = trimmed.starts_with("steps:");
+            continue;
+        }
+        if !in_steps || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(step) = trimmed.strip_prefix("- ") {
+            typing = step.trim_start().starts_with("type:");
+        }
+        let mut from = 0;
+        while let Some((at, key)) = ["text:", "equals:"].iter().filter_map(|k| line[from..].find(k).map(|f| (from + f, k.len()))).min() {
+            from = at + key;
+            if at > 0 && !matches!(line.as_bytes()[at - 1], b' ' | b'{' | b'\t') {
+                continue;
+            }
+            let rest = &line[from..];
+            let begin = from + rest.len() - rest.trim_start_matches(' ').len();
+            let rest = &line[begin..];
+            let len = match rest.chars().next() {
+                Some('{' | '[') => continue,
+                Some('"') => {
+                    let mut values = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+                    if !matches!(values.next(), Some(Ok(_))) {
+                        continue;
+                    }
+                    values.byte_offset()
+                }
+                Some('\'') => rest[1..].find('\'').map_or(rest.len(), |end| end + 2),
+                _ => rest.find([',', '}', '\n']).unwrap_or(rest.len()),
+            };
+            from = begin + len;
+            let raw = rest[..len].trim_end();
+            let literal = unquote(raw);
+            if !literal.is_empty() && !literal.contains("{{") {
+                spans.push((start + begin, start + begin + raw.len(), literal, typing));
+            }
+        }
+    }
+    spans
+}
+
+const DIRECTIVES: [&str; 19] = [
+    "launch", "tap", "long-press", "swipe", "type", "scroll-to", "pinch", "rotate", "fold", "system-settings", "await", "assert", "wait", "snapshot", "run", "script", "when", "echo",
+    "tool",
+];
+
+struct StepLine<'a> {
+    start: usize,
+    kind: &'a str,
+}
+
+fn step_lines(text: &str) -> (Vec<StepLine<'_>>, usize) {
+    let mut steps = Vec::new();
+    let mut offset = 0;
+    let mut in_steps = false;
+    for line in text.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        let trimmed = line.trim_start();
+        if !line.starts_with(' ') && !line.starts_with('-') && !trimmed.is_empty() && !trimmed.starts_with('#') {
+            if in_steps {
+                return (steps, start);
+            }
+            in_steps = trimmed.starts_with("steps:");
+            continue;
+        }
+        let kind = trimmed.strip_prefix("- ").and_then(|step| step.split_once(':')).map(|(kind, _)| kind.trim());
+        if let Some(kind) = kind.filter(|k| in_steps && DIRECTIVES.contains(k)) {
+            steps.push(StepLine { start, kind });
+        }
+    }
+    (steps, offset)
+}
+
+fn plan_id(line: &str) -> Option<String> {
+    let (_, rest) = line.split_once("{ id: ")?;
+    let id = if rest.starts_with('"') {
+        serde_json::Deserializer::from_str(rest).into_iter::<String>().next()?.ok()?
+    } else if let Some(quoted) = rest.strip_prefix('\'') {
+        quoted.split_once('\'')?.0.to_string()
+    } else {
+        rest.split([',', '}']).next()?.trim().to_string()
+    };
+    (!id.is_empty() && !id.contains("{{") && !id.starts_with(['{', '['])).then_some(id)
+}
+
+fn test_plan(text: &str) -> Vec<Value> {
+    let (steps, _) = step_lines(text);
+    steps.into_iter().map(|step| {
+        let line = text[step.start..].lines().next().unwrap_or_default().trim();
+        let kind = match line {
+            "- await: { idle: true }" => "idle",
+            s if s.starts_with("- await: { visible:") => "visible",
+            s if s.starts_with("- assert: { text:") => "text",
+            _ => step.kind,
+        };
+        json!({ "kind": kind, "id": plan_id(line) })
+    }).collect()
+}
+
+fn role(kind: &str) -> &'static str {
+    match kind {
+        "type" => "typed",
+        "tap" | "long-press" | "scroll-to" | "swipe" | "pinch" | "rotate" => "picked",
+        "await" | "assert" | "when" => "checked",
+        _ => "passed",
+    }
+}
+
+fn may_change(literal: &str) -> bool {
+    literal.chars().any(|c| c.is_ascii_digit()) && literal.chars().filter(|c| c.is_alphabetic()).count() <= 3
+}
+
+type ValueUse<'a> = (String, &'a str, String, Vec<(usize, &'a str)>);
+
+pub fn test_values(text: &str) -> Vec<Value> {
+    let (steps, end) = step_lines(text);
+    let mut values: Vec<ValueUse> = test_info(text)["vars"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|v| {
+            let kind = if v["secret"] == true { "secret" } else { "var" };
+            (v["name"].as_str().unwrap_or_default().to_string(), kind, v["default"].as_str().unwrap_or_default().to_string(), Vec::new())
+        })
+        .collect();
+    let mut add = |at: usize, name: &str, kind: &'static str| {
+        let Some(step) = steps.iter().rposition(|s| s.start <= at) else { return };
+        let found = values.iter().position(|(n, k, _, _)| n == name && (*k == kind || (kind == "var" && *k == "secret")));
+        let index = found.unwrap_or_else(|| {
+            values.push((name.to_string(), kind, String::new(), Vec::new()));
+            values.len() - 1
+        });
+        let usage = (step, role(steps[step].kind));
+        if !values[index].3.contains(&usage) {
+            values[index].3.push(usage);
+        }
+    };
+    let mut offset = 0;
+    for line in text[..end].split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        for (open, kind) in [("{{var:", "var"), ("{{secret:", "secret"), ("{{output:", "output")] {
+            for (at, _) in line.match_indices(open) {
+                let inner = &line[at + open.len()..];
+                let name = inner[..inner.find("}}").unwrap_or(inner.len())].split("??").next().unwrap_or_default().trim();
+                if !name.is_empty() {
+                    add(start + at, name, kind);
+                }
+            }
+        }
+    }
+    for (begin, _, literal, _) in literal_spans(text) {
+        if begin < end {
+            add(begin, &literal, "text");
+        }
+    }
+    values
+        .into_iter()
+        .map(|(name, kind, default, uses)| {
+            let moving = kind == "text" && uses.iter().all(|(_, role)| *role == "checked") && may_change(&name);
+            let uses: Vec<Value> = uses.into_iter().map(|(step, role)| json!({ "step": step, "role": role })).collect();
+            json!({ "name": name, "kind": kind, "default": default, "moving": moving, "uses": uses })
+        })
+        .collect()
+}
+
+fn quoted(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+pub fn make_value(dir: &Path, test: &str, literal: &str, name: &str) -> Result<(), String> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(format!("value names use letters, numbers and underscores: {name:?}"));
+    }
+    let path = test_path(dir, test)?;
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{test}: {e}"))?;
+    if test_info(&text)["vars"].as_array().into_iter().flatten().any(|v| v["name"] == name) {
+        return Err(format!("{test} already has a value called {name}"));
+    }
+    let spans: Vec<_> = literal_spans(&text).into_iter().filter(|(_, _, l, _)| l == literal).collect();
+    if spans.is_empty() {
+        return Err(format!("{literal:?} is not in {test}"));
+    }
+    let mut next = text.clone();
+    for (begin, end, _, _) in spans.iter().rev() {
+        next.replace_range(begin..end, &quoted(&format!("{{{{var:{name}}}}}")));
+    }
+    let entry = format!("  {name}: {}\n", quoted(literal));
+    next = match next.find("\nvars:\n").map(|at| at + 7).or_else(|| next.starts_with("vars:\n").then_some(6)) {
+        Some(at) => format!("{}{entry}{}", &next[..at], &next[at..]),
+        None => {
+            let at = next.find("\nsteps:").map_or(0, |at| at + 1);
+            format!("{}vars:\n{entry}{}", &next[..at], &next[at..])
+        }
+    };
+    std::fs::write(&path, next).map_err(|e| format!("{test}: {e}"))
 }
 
 pub fn set_matrix_environment(dir: &Path, file: &str, environment: Option<&str>) -> Result<(), String> {
@@ -474,14 +768,10 @@ pub fn matrix_rows(dir: &Path, file: &str) -> Result<Vec<String>, String> {
     Ok(matrix["rows"].as_array().into_iter().flatten().filter_map(|r| r["name"].as_str().map(str::to_owned)).collect())
 }
 
-pub fn matrix_run(dir: &Path, file: &str) -> Value {
-    let Some((_, path)) = matrix_path(dir, file).ok() else { return Value::Null };
-    let Some(matrix) = std::fs::read_to_string(path).ok().and_then(|t| toml::from_str::<Value>(&t).ok()) else { return Value::Null };
-    let mut run = matrix["run"].as_object().cloned().unwrap_or_default();
-    if let Some(app) = matrix["app"].as_str() {
-        run.entry("app").or_insert(json!(app));
-    }
-    Value::Object(run)
+pub fn matrix_app(dir: &Path, file: &str) -> Option<String> {
+    let (_, path) = matrix_path(dir, file).ok()?;
+    let matrix: Value = toml::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    matrix["app"].as_str().map(str::to_owned)
 }
 
 pub fn matrix_environment(dir: &Path, file: &str) -> Option<String> {
@@ -602,6 +892,20 @@ mod tests {
     }
 
     #[test]
+    fn lab_shows_the_required_starting_state_of_recorded_fragments() {
+        let dir = std::env::temp_dir().join(format!("bh-lab-prerequisite-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".argent/e2e")).unwrap();
+        let path = dir.join(".argent/e2e/review.yaml");
+        std::fs::write(&path, "version: 2\nsteps: []\nexecutionPrerequisite: Open the cart\n  at the last step.\n").unwrap();
+        assert_eq!(read(&dir)["tests"][0]["prerequisite"], "Open the cart at the last step.");
+        std::fs::write(&path, "executionPrerequisite: \"Choose a customer\"\nsteps: []\n").unwrap();
+        assert_eq!(read(&dir)["tests"][0]["prerequisite"], "Choose a customer");
+        std::fs::write(&path, "steps: []\n").unwrap();
+        assert_eq!(read(&dir)["tests"][0]["prerequisite"], Value::Null);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_test_declares_its_vars_defaults_and_app() {
         let text = "version: 2\nvars:\n  category: \"1\"\n  password: \"{{secret:PW}}\"\nrequires:\n  platform: android\nsteps:\n  - launch: com.example.app\n  - tap: { id: \"cat_{{var:category}}\" }\n  - tap: { id: \"p_{{var:product ?? 0}}\" }\n  - type: { text: \"{{var:category}}\" }\n";
         let info = test_info(text);
@@ -617,6 +921,126 @@ mod tests {
         assert_eq!(info["steps"], 4);
         assert_eq!(test_info("version: 2\nsteps: []\n"), json!({ "vars": [], "app": null, "steps": 0 }));
         assert_eq!(test_info("steps:\n- launch: a.b\n- tap: { id: x }\n")["steps"], 2);
+    }
+
+    #[test]
+    fn a_test_lists_its_values_with_the_steps_that_use_them() {
+        let text = "version: 2\nvars:\n  client: \"16\"\n  password: \"{{secret:PW}}\"\n  spare: \"x\"\nsteps:\n  - launch: a.b\n  - when: { visible: { id: login } }\n    steps:\n      - type:\n          into: { id: pass }\n          text: \"{{var:password}}\"\n  - type: { into: { id: search }, text: \"{{var:client}}\" }\n  # tap: { text: \"{{var:client}}\" }\n  - assert: { text: { in: { id: row }, equals: \"{{var:client}}\" } }\n  - tap: { text: \"Save\" }\n  - assert: { text: { in: { id: visits }, equals: \"1 de 64\" } }\n  - tap: { id: \"{{output:order.id ?? none}}\" }\nshutdown:\n  - tap: { text: \"Close\" }\n";
+        let use_of = |step: usize, role: &str| json!({ "step": step, "role": role });
+        assert_eq!(
+            test_values(text),
+            vec![
+                json!({ "name": "client", "kind": "var", "default": "16", "moving": false, "uses": [use_of(3, "typed"), use_of(4, "checked")] }),
+                json!({ "name": "password", "kind": "secret", "default": "", "moving": false, "uses": [use_of(2, "typed")] }),
+                json!({ "name": "spare", "kind": "var", "default": "x", "moving": false, "uses": [] }),
+                json!({ "name": "order.id", "kind": "output", "default": "", "moving": false, "uses": [use_of(7, "picked")] }),
+                json!({ "name": "Save", "kind": "text", "default": "", "moving": false, "uses": [use_of(5, "picked")] }),
+                json!({ "name": "1 de 64", "kind": "text", "default": "", "moving": true, "uses": [use_of(6, "checked")] }),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_text_in_a_test_becomes_a_value_every_step_uses() {
+        let dir = std::env::temp_dir().join(format!("bh-lab-value-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".argent/e2e")).unwrap();
+        let test = ".argent/e2e/order.yaml";
+        let text = "version: 2\nsteps:\n  - launch: com.example.app\n  - tap: { id: txt_client }\n  # tap: { text: \"Skip\" }\n  - await: { visible: { text: \"Ana, Perez\" } }\n  - tap: { text: \"Ana, Perez\" }\n  - type: { into: { id: qty }, text: \"12\" }\n  - type:\n      into: { id: note }\n      text: urgent\n  - type: { text: \"{{var:qty}}\" }\n  - assert: { text: { in: { id: total }, equals: \"12\" } }\n  - assert: { text: { in: { id: name }, matches: '^A' } }\n";
+        std::fs::write(dir.join(test), text).unwrap();
+        make_value(&dir, test, "Ana, Perez", "client").unwrap();
+        let next = std::fs::read_to_string(dir.join(test)).unwrap();
+        assert_eq!(next, "version: 2\nvars:\n  client: \"Ana, Perez\"\nsteps:\n  - launch: com.example.app\n  - tap: { id: txt_client }\n  # tap: { text: \"Skip\" }\n  - await: { visible: { text: \"{{var:client}}\" } }\n  - tap: { text: \"{{var:client}}\" }\n  - type: { into: { id: qty }, text: \"12\" }\n  - type:\n      into: { id: note }\n      text: urgent\n  - type: { text: \"{{var:qty}}\" }\n  - assert: { text: { in: { id: total }, equals: \"12\" } }\n  - assert: { text: { in: { id: name }, matches: '^A' } }\n");
+        assert_eq!(test_info(&next)["vars"][0], json!({ "name": "client", "default": "Ana, Perez", "secret": false }));
+        make_value(&dir, test, "urgent", "note").unwrap();
+        let next = std::fs::read_to_string(dir.join(test)).unwrap();
+        assert!(next.starts_with("version: 2\nvars:\n  note: \"urgent\"\n  client: \"Ana, Perez\"\nsteps:"));
+        assert!(next.contains("      text: \"{{var:note}}\"\n"));
+        make_value(&dir, test, "12", "qty_total").unwrap();
+        let next = std::fs::read_to_string(dir.join(test)).unwrap();
+        assert!(next.contains("text: \"{{var:qty_total}}\" }\n  - type:\n      into: { id: note }\n      text: \"{{var:note}}\"\n  - type: { text: \"{{var:qty}}\" }\n  - assert: { text: { in: { id: total }, equals: \"{{var:qty_total}}\" } }"));
+        assert!(make_value(&dir, test, "txt_client", "other").is_err());
+        assert!(make_value(&dir, test, "12", "client").is_err());
+        assert!(make_value(&dir, test, "12", "bad name").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plan_lists_static_selectors_without_typed_values_or_template_expressions() {
+        let plan = test_plan(concat!(
+            "steps:\n  - tap: { id: cart }\n",
+            "  - await: { visible: { id: 'order' } }\n",
+            "  - type: { into: { id: \"input\" }, text: \"example\" }\n",
+            "  - tap: { id: \"row_{{var:item}}\" }\n",
+        ));
+        assert_eq!(plan[0]["id"], "cart");
+        assert_eq!(plan[1]["id"], "order");
+        assert_eq!(plan[2], json!({ "kind": "type", "id": "input" }));
+        assert_eq!(plan[3]["id"], Value::Null);
+    }
+
+    #[test]
+    fn map_tests_check_each_screen_and_preserve_the_expected_text() {
+        let dir = std::env::temp_dir().join(format!("bh-map-test-{}", std::process::id()));
+        let path = [
+            Checkpoint { visible: "home".into(), tap: Some(TapTarget::Id("go: #1".into())), equals: None },
+            Checkpoint { visible: "cart".into(), tap: None, equals: Some("Size \"M\"".into()) },
+        ];
+        let test = create_map_test(&dir, "shop/cart", "com.example.shop", &path).unwrap();
+        assert!(create_map_test(&dir, "shop/cart", "com.example.shop", &path[..1]).is_err());
+        assert!(create_map_test(&dir, "shop/cart", "com.example.shop", &path[1..]).is_err());
+        let body = std::fs::read_to_string(dir.join(&test)).unwrap();
+        assert_eq!(body, concat!(
+            "version: 2\nsteps:\n  - launch: com.example.shop\n",
+            "  - await: { visible: { id: \"home\" } }\n  - await: { idle: true }\n",
+            "  - tap: { id: \"go: #1\" }\n",
+            "  - await: { visible: { id: \"cart\" } }\n  - await: { idle: true }\n",
+            "  - assert: { text: { in: { id: \"cart\" }, equals: \"Size \\\"M\\\"\" } }\n"
+        ));
+        let lab = read(&dir);
+        let stored = &lab["tests"][0];
+        assert_eq!(stored["path"], test);
+        assert_eq!(stored["steps"], 7);
+        assert_eq!(stored["plan"][3], json!({"kind": "tap", "id": "go: #1"}));
+        assert_eq!(stored["plan"][4], json!({"kind": "visible", "id": "cart"}));
+        assert_eq!(stored["values"][0]["name"], "Size \"M\"");
+        make_value(&dir, &test, "Size \"M\"", "size").unwrap();
+        assert!(std::fs::read_to_string(dir.join(&test)).unwrap().contains("equals: \"{{var:size}}\" } }"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn map_tests_tap_a_literal_label_between_checks() {
+        let dir = std::env::temp_dir().join(format!("bh-map-label-{}", std::process::id()));
+        let path: Vec<Checkpoint> = serde_json::from_value(json!([
+            { "visible": "title", "tap": { "text": "Brasil" } },
+            { "visible": "title", "equals": "Selecione seu país" }
+        ])).unwrap();
+        let test = create_map_test(&dir, "language", "com.example.shop", &path).unwrap();
+        let body = std::fs::read_to_string(dir.join(&test)).unwrap();
+        assert!(body.contains("  - tap: { text: \"Brasil\" }\n  - await: { visible: { id: \"title\" } }"));
+        assert_eq!(test_values(&body)[0]["uses"][0], json!({"step": 3, "role": "picked"}));
+        let bad: Vec<Checkpoint> = serde_json::from_value(json!([
+            { "visible": "title", "tap": { "text": "{{var:label}}" } },
+            { "visible": "title" }
+        ])).unwrap();
+        assert!(create_map_test(&dir, "bad", "com.example.shop", &bad).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn map_tests_require_a_package_and_literal_checkpoints() {
+        let dir = std::env::temp_dir().join(format!("bh-bad-map-test-{}", std::process::id()));
+        let check = |value: &str| Checkpoint { visible: value.into(), tap: None, equals: None };
+        assert!(create_map_test(&dir, "test", "a.b", &[]).is_err());
+        assert!(create_map_test(&dir, "test", "", &[check("home")]).is_err());
+        for id in [" ", "line\nbreak", "{{var:x}}"] {
+            assert!(create_map_test(&dir, "test", "a.b", &[check(id)]).is_err());
+        }
+        for name in ["../test", "app/suite.config"] {
+            assert!(create_map_test(&dir, name, "a.b", &[check("home")]).is_err());
+        }
+        assert!(!dir.exists());
     }
 
     #[test]
@@ -637,13 +1061,16 @@ mod tests {
         assert!(create_matrix(&dir, "../x", &test).is_err());
         assert_eq!(read(&dir)["matrices"][0]["rows"][0]["name"], "default");
 
-        set_rows(&dir, &file, &[json!({ "name": "es", "vars": { "lang": "es" } }), json!({ "name": "en" })]).unwrap();
-        set_run_options(&dir, &file, &json!({ "avd": "Pixel_9", "clear_data": true, "apk": "" })).unwrap();
+        let live = json!({ "live": "with debt", "db": "app.db", "sql": "select id from clients" });
+        set_rows(&dir, &file, &[json!({ "name": "es", "vars": { "lang": "es", "client": live } }), json!({ "name": "en" })]).unwrap();
         let lab = read(&dir);
         let matrix = &lab["matrices"][0];
         assert_eq!(matrix["rows"][0]["vars"]["lang"], "es");
+        assert_eq!(matrix["rows"][0]["vars"]["client"], live);
         assert_eq!(matrix["rows"][1]["name"], "en");
-        assert_eq!(matrix["run"], json!({ "avd": "Pixel_9", "clear_data": true, "apk": "" }));
+        assert_eq!(lab["problems"], json!([]));
+        std::fs::write(dir.join(&file), format!("{}\n[run]\nclear_data = true\n", std::fs::read_to_string(dir.join(&file)).unwrap())).unwrap();
+        assert!(read(&dir)["problems"][0]["error"].as_str().unwrap().contains("[run]"));
         assert!(set_rows(&dir, &file, &[json!({ "name": "a" }), json!({ "name": "a" })]).is_err());
         assert!(set_rows(&dir, &file, &[json!({ "name": "a b" })]).is_err());
 

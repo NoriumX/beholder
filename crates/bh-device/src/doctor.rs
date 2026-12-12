@@ -43,6 +43,23 @@ fn getprop(runner: &dyn CommandRunner, serial: &str, prop: &str) -> String {
         .to_string()
 }
 
+fn probe_trust_warning(runner: &dyn CommandRunner, serial: &str) -> Option<String> {
+    let networks = sh(runner, serial, "dumpsys connectivity | grep 'NetworkAgentInfo{'");
+    if !networks.success || !networks.stdout.lines().any(|line| line.contains("PARTIAL_CONNECTIVITY")) {
+        return None;
+    }
+    let probes = sh(runner, serial, "dumpsys network_stack | grep PROBE_HTTPS");
+    if !probes.success {
+        return None;
+    }
+    let latest = probes.stdout.lines().filter(|line| line.contains("PROBE_HTTPS"))
+        .max_by_key(|line| line.split_whitespace().next())?;
+    let error = "Trust anchor for certification path not found";
+    latest.contains(error).then(|| format!(
+        "The CA is installed, but Android reports partial connectivity. Latest HTTPS probe: {error}. Check network validation before signing in."
+    ))
+}
+
 pub fn parse_proxy_value(raw: &str) -> Option<(String, u16)> {
     let v = raw.trim();
     if v.is_empty() || v == "null" || v == ":0" {
@@ -399,12 +416,23 @@ pub fn run_checks_at(
         },
     });
 
+    let clock = clock_check(runner, serial, host_epoch_secs);
     if let Some(installed) = ca_installed {
+        let captured = parsed.as_ref().is_some_and(|(host, port)| {
+            host == "10.0.2.2" && Some(*port) == active_proxy_port
+        });
+        let warning = if installed && is_emulator && captured {
+            probe_trust_warning(runner, serial)
+        } else {
+            None
+        };
         checks.push(DoctorCheck {
             id: "ca".into(),
             title: "Beholder CA".into(),
-            status: if installed { CheckStatus::Ok } else { CheckStatus::Warn },
-            detail: if installed {
+            status: if installed && warning.is_none() { CheckStatus::Ok } else { CheckStatus::Warn },
+            detail: if let Some(detail) = warning {
+                detail
+            } else if installed {
                 "CA trusted by the system store".into()
             } else {
                 "CA not installed — HTTPS bodies won't be visible (reinstalled on next capture start)".into()
@@ -413,7 +441,7 @@ pub fn run_checks_at(
         });
     }
 
-    checks.push(clock_check(runner, serial, host_epoch_secs));
+    checks.push(clock);
 
     checks
 }

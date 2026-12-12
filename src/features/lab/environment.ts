@@ -25,11 +25,11 @@ export function belongsTo(matrix: LabMatrix, env: LabEnvironment): boolean {
 }
 
 export function toRecipe(env: LabEnvironment): LabRunOptions {
-  return { app: env.app, apk: env.apk, avd: env.avd, clear_data: env.clear_data, setup: env.sign_in };
+  return { app: env.app, apk: env.apk, avd: env.avd, clear_data: env.clear_data, grant: env.grant, setup: env.sign_in };
 }
 
 export function fromRecipe(env: LabEnvironment, recipe: LabRunOptions): LabEnvironment {
-  return { ...env, app: recipe.app || env.app, apk: recipe.apk, avd: recipe.avd, clear_data: recipe.clear_data, sign_in: recipe.setup };
+  return { ...env, app: recipe.app || env.app, apk: recipe.apk, avd: recipe.avd, clear_data: recipe.clear_data, grant: recipe.grant, sign_in: recipe.setup };
 }
 
 export function stored(env: LabEnvironment): Omit<LabEnvironment, "file" | "secretsNeeded"> {
@@ -44,11 +44,29 @@ export function missingSecrets(env: LabEnvironment, set: string[] = []): string[
 }
 
 export function isSecretName(name: string): boolean {
-  return /^[A-Z0-9_]+$/.test(name);
+  return /^[A-Z_][A-Z0-9_]*$/.test(name);
 }
 
-export function looksSecret(name: string): boolean {
-  return /PASS|TOKEN|KEY|SECRET/.test(name);
+export function accountFields(env: Pick<LabEnvironment, "file" | "secrets" | "secretsNeeded">): string[] {
+  const existing = [...(env.secretsNeeded ?? []), ...(env.secrets ?? [])].filter(isSecretName);
+  const login = existing.find((s) => /_(USER|PASSWORD)$/.test(s));
+  const fallback = environmentName(env.file).toUpperCase().replace(/-/g, "_");
+  const prefix = login?.replace(/_(USER|PASSWORD)$/, "") ?? (isSecretName(fallback) ? fallback : `APP_${fallback}`);
+  return [...new Set([`${prefix}_USER`, `${prefix}_PASSWORD`, ...existing])];
+}
+
+export function secretLabel(name: string): string {
+  if (!isSecretName(name)) return "Custom secret";
+  if (name.endsWith("_USER")) return `User ID · ${name}`;
+  if (name.endsWith("_PASSWORD")) return `Password · ${name}`;
+  return name;
+}
+
+export function accountState(env: Pick<LabEnvironment, "file" | "secrets" | "secretsNeeded">, saved: string[]) {
+  const names = accountFields(env);
+  const unsupported = !!env.secrets?.some((name) => !isSecretName(name));
+  const isSaved = (name: string) => saved.includes(name);
+  return { names, unsupported, canUnlink: unsupported && names.slice(0, 2).every(isSaved), complete: !unsupported && names.every(isSaved) };
 }
 
 export function guardPath(path: string): string {
@@ -56,14 +74,6 @@ export function guardPath(path: string): string {
   const last = parts[parts.length - 1];
   if (parts.length > 2 && /\d|^[0-9a-f-]{16,}$/i.test(last)) parts[parts.length - 1] = "*";
   return parts.join("/") || "/";
-}
-
-export function overrides(next: LabRunOptions, inherited: LabRunOptions): LabRunOptions {
-  const out: LabRunOptions = {};
-  for (const key of Object.keys(next) as (keyof LabRunOptions)[]) {
-    if (next[key] !== inherited[key]) Object.assign(out, { [key]: next[key] ?? (typeof inherited[key] === "boolean" ? false : "") });
-  }
-  return out;
 }
 
 export function scenarioName(test: string, taken: string[]): string {
@@ -75,7 +85,7 @@ export function scenarioName(test: string, taken: string[]): string {
 
 export function recordPrompt(dir: string, test: string, env?: LabEnvironment): string {
   const app = env?.app ? ` of ${env.app}` : "";
-  const secrets = (env?.secrets ?? []).map((s) => `{{secret:${s}}}`).join(", ");
+  const secrets = (env?.secrets ?? []).filter(isSecretName).map((s) => `{{secret:${s}}}`).join(", ");
   const signIn = env?.sign_in && env.sign_in !== test ? ` It starts already signed in (${env.sign_in} runs first).` : secrets ? ` Use ${secrets} for the account.` : "";
   return `Use Argent to record the e2e test ${test} in ${dir} on the running Android emulator: walk the flow${app} once while recording, check each screen as it appears, and save it to that file.${signIn}`;
 }

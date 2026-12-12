@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { belongsTo, environmentTitle, fromRecipe, guardPath, missingSecrets, overrides, recordPrompt, scenarioName, stored, toRecipe } from "./environment";
+import { accountFields, accountState, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, recordPrompt, scenarioName, stored, toRecipe } from "./environment";
 import type { LabEnvironment } from "./types";
 
 const env: LabEnvironment = {
@@ -13,8 +13,33 @@ const env: LabEnvironment = {
 };
 
 describe("environment helpers", () => {
+  it("suggests separate login fields and keeps existing account references", () => {
+    expect(accountFields({ file: "environments/shop-qa.toml" })).toEqual(["SHOP_QA_USER", "SHOP_QA_PASSWORD"]);
+    expect(accountFields({ ...env, secrets: ["SALES_USER", "SALES_PASSWORD", "API_KEY"] })).toEqual(["SALES_USER", "SALES_PASSWORD", "U", "P", "API_KEY"]);
+    expect(accountFields({ ...env, secretsNeeded: ["WORK_PASSWORD"] })).toEqual(["WORK_USER", "WORK_PASSWORD"]);
+  });
+
+  it("does not treat employee numbers as new key names or include them in recording prompts", () => {
+    expect(isSecretName("123456")).toBe(false);
+    expect(isSecretName("1USER")).toBe(false);
+    expect(accountFields({ file: "qa", secrets: ["123456"] })).toEqual(["QA_USER", "QA_PASSWORD"]);
+    expect(isSecretName("QA_LOGIN_2")).toBe(true);
+    expect(recordPrompt("/lab", "test", { ...env, sign_in: undefined, secrets: ["123456"] })).not.toContain("123456");
+  });
+
   it("titles an environment from its file name", () => {
     expect(environmentTitle(env.file)).toBe("Advisor QA MX");
+  });
+
+  it("keeps setup incomplete until numeric references are explicitly unlinked", () => {
+    const legacy = { file: "qa", secrets: ["123456", "QA_PIN"] };
+    const saved = ["QA_USER", "QA_PASSWORD", "QA_PIN"];
+    expect(accountState(legacy, ["QA_USER"])).toMatchObject({ canUnlink: false, complete: false });
+    const state = accountState(legacy, saved);
+    expect(state).toMatchObject({ unsupported: true, canUnlink: true, complete: false, names: saved });
+    const fixed = { ...legacy, secrets: state.names };
+    expect(accountState(fixed, saved.slice(0, 2)).complete).toBe(false);
+    expect(accountState(fixed, saved).complete).toBe(true);
   });
 
   it("maps the sign-in scenario to the run recipe and back", () => {
@@ -44,13 +69,6 @@ describe("environment helpers", () => {
     expect(guardPath("/orders/58213?x=1")).toBe("/orders/*");
     expect(guardPath("/api/orders")).toBe("/api/orders");
     expect(guardPath("/")).toBe("/");
-  });
-
-  it("keeps only the settings that differ from the environment", () => {
-    const inherited = toRecipe(env);
-    expect(overrides({ ...inherited, apk: "/apks/b.apk" }, inherited)).toEqual({ apk: "/apks/b.apk" });
-    expect(overrides({ ...inherited, setup: undefined, clear_data: false }, inherited)).toEqual({ setup: "", clear_data: false });
-    expect(overrides(inherited, inherited)).toEqual({});
   });
 
   it("names a scenario after its test without clashing", () => {

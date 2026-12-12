@@ -2,9 +2,6 @@ import { useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
-import { Select } from "../../components/ui/Select";
-import { testName } from "./summary";
-import type { LabTest } from "./types";
 
 function DialogShell({
   title,
@@ -46,36 +43,6 @@ function DialogShell({
 
 const NAME = /^[A-Za-z0-9._-]+$/;
 
-export function NewMatrixDialog({
-  tests,
-  initialTest,
-  onClose,
-  onCreate,
-}: {
-  tests: LabTest[];
-  initialTest?: string;
-  onClose: () => void;
-  onCreate: (name: string, test: string) => void;
-}) {
-  const [name, setName] = useState(initialTest ? testName(initialTest).split("/").pop() ?? "" : "");
-  const [test, setTest] = useState(initialTest ?? tests[0]?.path ?? "");
-  const valid = NAME.test(name) && test !== "";
-  return (
-    <DialogShell title="New variants" submitLabel="Create" onClose={onClose} onSubmit={() => onCreate(name, test)} disabled={!valid}>
-      <Input label="Name" mono autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="checkout-languages" />
-      <Select label="Scenario it runs" value={test} onChange={(e) => setTest(e.target.value)}>
-        {tests.length === 0 && <option value="">Create a scenario first</option>}
-        {tests.map((t) => (
-          <option key={t.path} value={t.path}>
-            {testName(t.path)}
-          </option>
-        ))}
-      </Select>
-      <p className="text-[11px] text-muted">Saved as matrices/{name || "name"}.toml with one variant named default.</p>
-    </DialogShell>
-  );
-}
-
 export function NewTestDialog({
   folder,
   onClose,
@@ -89,10 +56,13 @@ export function NewTestDialog({
   const [app, setApp] = useState("");
   const valid = name.split("/").every((part) => NAME.test(part)) && (app === "" || /^[A-Za-z0-9._]+$/.test(app));
   return (
-    <DialogShell title="New scenario" submitLabel="Create" onClose={onClose} onSubmit={() => onCreate(name, app)} disabled={!valid}>
-      <Input label="Path under .argent/e2e" mono autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="app/auth/login" />
-      <Input label="App package it launches (optional)" mono value={app} onChange={(e) => setApp(e.target.value)} placeholder="com.example.app" />
-      <p className="text-[11px] text-muted">Creates an empty Argent e2e file. Record its steps with Argent, or edit it in your editor.</p>
+    <DialogShell title="New test" submitLabel="Create" onClose={onClose} onSubmit={() => onCreate(name, app)} disabled={!valid}>
+      <p className="rounded-[8px] bg-surface-2 px-3 py-2 text-[12px] text-txt/90">
+        Start with a blank file and record steps with Argent, or edit the YAML by hand. To reuse a captured path, choose Create from screen map in Lab.
+      </p>
+      <Input label="Name, folders allowed" mono autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="orders/create-order" />
+      <Input label="App package it opens (optional)" mono value={app} onChange={(e) => setApp(e.target.value)} placeholder="com.example.app" />
+      <p className="text-[11px] text-muted">Saved as .argent/e2e/{name || "name"}.yaml in the lab folder.</p>
     </DialogShell>
   );
 }
@@ -113,7 +83,7 @@ export function NewEnvironmentDialog({
     <DialogShell title="New environment" submitLabel="Create" onClose={onClose} onSubmit={() => onCreate(name, app)} disabled={!valid}>
       <Input label="Name" mono autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="shop-qa-mx" />
       <Input label="App package" mono value={app} onChange={(e) => setApp(e.target.value)} placeholder="com.example.app" />
-      <p className="text-[11px] text-muted">Saved as environments/{name || "name"}.toml. Set the version, account and guard on the next screen.</p>
+      <p className="text-[11px] text-muted">Saved as environments/{name || "name"}.toml. Set the version, account and protection on the next screen.</p>
     </DialogShell>
   );
 }
@@ -124,7 +94,7 @@ export function NewSuiteDialog({ onClose, onCreate }: { onClose: () => void; onC
   return (
     <DialogShell title="New suite" submitLabel="Create" onClose={onClose} onSubmit={() => onCreate(name)} disabled={!valid}>
       <Input label="Name" mono autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="orders-regression" />
-      <p className="text-[11px] text-muted">Saved as suites/{name || "name"}.toml. Add scenarios on the next screen; pick where it runs in Run in.</p>
+      <p className="text-[11px] text-muted">Saved as suites/{name || "name"}.toml. Add its tests on the next screen.</p>
     </DialogShell>
   );
 }

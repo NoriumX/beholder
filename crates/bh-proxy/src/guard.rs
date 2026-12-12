@@ -1,5 +1,5 @@
 use crate::host_matches;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GuardRule {
@@ -13,6 +13,16 @@ struct State {
     rules: Vec<GuardRule>,
     hits: Vec<String>,
     seen: Option<Vec<String>>,
+    catalog: bool,
+    local: Option<Vec<(String, String)>>,
+    reads: Vec<bh_core::routes::PostRead>,
+    simulation: Option<bh_core::routes::PostEndpoint>,
+    response: Option<Arc<OnceLock<u16>>>,
+}
+
+pub(crate) enum Destination {
+    Normal,
+    Simulation,
 }
 
 #[derive(Debug, Default)]
@@ -45,7 +55,53 @@ impl RequestGuard {
     }
 
     pub fn set(&self, rules: Vec<GuardRule>) {
-        *self.lock() = State { rules, hits: Vec::new(), seen: None };
+        *self.lock() = State { rules, ..Default::default() };
+    }
+
+    pub fn catalog(&self, rules: Vec<GuardRule>, local: Option<&[bh_core::Route]>) {
+        self.catalog_reads(rules, local, &[]);
+    }
+
+    pub fn catalog_reads(&self, rules: Vec<GuardRule>, local: Option<&[bh_core::Route]>, reads: &[bh_core::routes::PostRead]) {
+        self.catalog_fixture(rules, local, reads, None);
+    }
+
+    pub fn catalog_fixture(
+        &self,
+        rules: Vec<GuardRule>,
+        local: Option<&[bh_core::Route]>,
+        reads: &[bh_core::routes::PostRead],
+        simulation: Option<&bh_core::routes::PostEndpoint>,
+    ) {
+        let local = local.or_else(|| simulation.map(|_| &[][..]));
+        let local = local.map(|routes| routes.iter().map(|r| (r.id.clone(), r.target.clone())).collect());
+        *self.lock() = State { rules, local, reads: reads.to_vec(), simulation: simulation.cloned(), catalog: true, ..Default::default() };
+    }
+
+    pub fn local_only(&self) -> bool {
+        self.lock().local.is_some()
+    }
+
+    pub(crate) fn start_simulation(&self, path: &str) -> Option<Arc<OnceLock<u16>>> {
+        let mut state = self.lock();
+        if state.simulation.as_ref()?.path != path {
+            return None;
+        }
+        if state.response.is_some() {
+            state.hits.push(format!("POST {path}"));
+            return None;
+        }
+        let response = Arc::new(OnceLock::new());
+        state.response = Some(response.clone());
+        Some(response)
+    }
+
+    pub fn simulation_status(&self) -> Option<u16> {
+        self.lock().response.as_ref()?.get().copied()
+    }
+
+    pub fn simulating(&self) -> bool {
+        self.lock().simulation.is_some()
     }
 
     pub fn clear(&self) {
@@ -53,7 +109,22 @@ impl RequestGuard {
     }
 
     pub fn check(&self, method: &str, host: &str, path: &str) -> Option<String> {
+        self.check_route(method, host, path, None)
+    }
+
+    pub fn check_route(&self, method: &str, host: &str, path: &str, route: Option<&bh_core::types::RoutedTo>) -> Option<String> {
+        match self.destination(method, host, path, route) {
+            Ok(Destination::Normal) => None,
+            Ok(Destination::Simulation) => Some("requires the local simulation receiver".into()),
+            Err(reason) => Some(reason),
+        }
+    }
+
+    pub(crate) fn destination(&self, method: &str, host: &str, path: &str, route: Option<&bh_core::types::RoutedTo>) -> Result<Destination, String> {
         let mut state = self.lock();
+        if route.is_some() && !state.catalog {
+            return Ok(Destination::Normal);
+        }
         if let Some(seen) = state.seen.as_mut() {
             seen.push(path.to_string());
         }
@@ -63,11 +134,26 @@ impl RequestGuard {
                 && rule.host.as_deref().is_none_or(|h| host_matches(h, host))
         });
         if !hit {
-            return None;
+            if let Some(local) = &state.local {
+                let allowed = route.is_some_and(|r| local.iter().any(|(id, target)| id == &r.route_id && target == &r.target));
+                if let Some(sim) = state.simulation.as_ref().filter(|s| s.path == path) {
+                    if allowed && method == "POST" && route.is_some_and(|r| r.route_id == sim.service && bh_core::parse_target(&r.target).is_some()) {
+                        return Ok(Destination::Simulation);
+                    }
+                    return Err("simulation route mismatch".into());
+                }
+                let query = method == "POST" && route.is_some_and(|r| {
+                    state.reads.iter().any(|read| read.service == r.route_id && read.path == path)
+                });
+                if !allowed || !(method == "GET" || query) {
+                    return Err("outside the local read set".into());
+                }
+            }
+            return Ok(Destination::Normal);
         }
         let line = format!("{} {}", method.to_ascii_uppercase(), path);
         state.hits.push(line.clone());
-        Some(line)
+        Err(line)
     }
 
     pub fn watch(&self) {

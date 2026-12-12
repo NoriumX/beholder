@@ -2,23 +2,21 @@ import { useState } from "react";
 import clsx from "clsx";
 import { Check, CircleCheck, CircleAlert, FileText, Plus, Shield, Trash2, User, X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
-import { Checkbox } from "../../components/ui/Checkbox";
 import { Input } from "../../components/ui/Input";
+import { Select } from "../../components/ui/Select";
 import { Toggle } from "../../components/ui/Toggle";
+import { useAvdsQuery } from "../../queries/emulators";
 import { toast } from "../../components/ui/toast";
 import { qError } from "../../lib/query";
 import { useLabCommand, useLabReady } from "../../queries/lab";
 import { useRoutesStatus } from "../../queries/routes";
 import type { RouteStatus } from "../../store/types";
+import { TestAccount } from "./TestAccount";
 import { RunRecipe } from "./RunSettings";
 import { useLabSession } from "./setupStore";
 import {
-  PERMISSIONS,
-
   environmentTitle,
   fromRecipe,
-  isSecretName,
-  looksSecret,
   stored,
   toRecipe,
 } from "./environment";
@@ -42,89 +40,37 @@ function Section({ title, icon: Icon, hint, actions, children }: { title: string
 
 function Readiness({ env, serial, version }: { env: LabEnvironment; serial: string | null; version: unknown }) {
   const ready = useLabReady(env.file, serial, version);
+  const [open, setOpen] = useState(false);
   const checks = ready.data ?? [];
-  const passing = checks.filter((c) => c.ok).length;
-  const allOk = checks.length > 0 && passing === checks.length;
+  const failing = checks.filter((c) => !c.ok);
+  const allOk = checks.length > 0 && failing.length === 0;
+  const shown = open ? checks : failing;
   return (
-    <div className="mb-4 rounded-[10px] bg-surface-2 px-4 py-3" role="status" aria-label="Ready to run">
-      <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold">
+    <div className="mb-4 rounded-[10px] bg-surface-2 px-4 py-2.5" role="status" aria-label="Ready to run">
+      <div className="flex items-center gap-2 text-[13px] font-semibold">
         {allOk ? <CircleCheck size={15} className="text-ok" /> : <CircleAlert size={15} className={checks.length ? "text-danger" : "text-muted"} />}
-        {ready.isLoading ? "Checking" : allOk ? "Ready to run" : `Ready to run? ${passing} of ${checks.length}`}
+        {ready.isLoading ? "Checking" : allOk ? "Ready to run" : `${failing.length} ${failing.length === 1 ? "thing" : "things"} to fix before running`}
         {ready.error && <span className="font-normal text-danger">{qError(ready.error)}</span>}
+        {checks.length > 0 && (
+          <button type="button" onClick={() => setOpen((o) => !o)} className="focus-ring ml-auto rounded px-1 text-[12px] font-normal text-muted hover:text-txt">
+            {open ? "Hide checks" : `Show all ${checks.length} checks`}
+          </button>
+        )}
       </div>
-      <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-x-4 gap-y-1">
-        {checks.map((c) => (
-          <li key={c.id} className="flex min-w-0 items-start gap-1.5 text-[12px]" title={c.detail}>
-            {c.ok ? <Check size={13} className="mt-[2px] shrink-0 text-ok" /> : <X size={13} className="mt-[2px] shrink-0 text-danger" />}
-            <span className="min-w-0">
-              <span className="font-medium">{c.title}</span>
-              <span className={clsx("block truncate", c.ok ? "text-muted" : "text-danger")}>{c.detail}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
+      {shown.length > 0 && (
+        <ul className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-x-4 gap-y-1">
+          {shown.map((c) => (
+            <li key={c.id} className="flex min-w-0 items-start gap-1.5 text-[12px]" title={c.detail}>
+              {c.ok ? <Check size={13} className="mt-[2px] shrink-0 text-ok" /> : <X size={13} className="mt-[2px] shrink-0 text-danger" />}
+              <span className="min-w-0">
+                <span className="font-medium">{c.title}</span>
+                <span className={clsx("block truncate", c.ok ? "text-muted" : "text-danger")}>{c.detail}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
-  );
-}
-
-function SecretRow({ name, isSet }: { name: string; isSet: boolean }) {
-  const [value, setValue] = useState("");
-  const save = useLabCommand<{ name: string; value: string }>("lab_set_secret");
-  return (
-    <form
-      className="flex items-end gap-2 px-3.5 py-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!value) return;
-        save.mutate({ name, value }, { onSuccess: () => setValue(""), onError: fail(`Could not save ${name}`) });
-      }}
-    >
-      <div className="min-w-0 flex-1">
-        <Input
-          label={`${name} ${isSet ? "(set)" : "(missing)"}`}
-          mono
-          type={looksSecret(name) ? "password" : "text"}
-          autoComplete="off"
-          value={value}
-          placeholder={isSet ? "Saved. Type to replace" : "Not set"}
-          onChange={(e) => setValue(e.target.value)}
-        />
-      </div>
-      <Button type="submit" size="sm" disabled={!value || save.isPending}>
-        Save
-      </Button>
-    </form>
-  );
-}
-
-function AccountCard({ env, lab, save }: { env: LabEnvironment; lab: Lab; save: (next: LabEnvironment) => void }) {
-  const [adding, setAdding] = useState("");
-  const names = [...new Set([...(env.secrets ?? []), ...(env.secretsNeeded ?? [])])];
-  const set = lab.secretsSet ?? [];
-  const valid = isSecretName(adding) && !names.includes(adding);
-  return (
-    <Section title="Test account" icon={User} hint="stays on this Mac, ignored by git">
-      {names.length === 0 && <p className="px-3.5 pt-3 text-[12px] text-muted">Add the names your scenarios type with {"{{secret:NAME}}"}.</p>}
-      {names.map((name) => (
-        <SecretRow key={name} name={name} isSet={set.includes(name)} />
-      ))}
-      <form
-        className="flex items-end gap-2 border-t border-line px-3.5 py-2.5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!valid) return;
-          save({ ...env, secrets: [...(env.secrets ?? []), adding] });
-          setAdding("");
-        }}
-      >
-        <div className="min-w-0 flex-1">
-          <Input mono aria-label="New secret name" placeholder="APP_USER" value={adding} onChange={(e) => setAdding(e.target.value.toUpperCase())} />
-        </div>
-        <Button type="submit" size="sm" icon={Plus} disabled={!valid}>
-          Add
-        </Button>
-      </form>
-    </Section>
   );
 }
 
@@ -164,7 +110,7 @@ function RoutesList({ env, save }: { env: LabEnvironment; save: (next: LabEnviro
             {(
               [
                 ["off", "Off"],
-                ["use", "Use"],
+                ["use", "Local"],
                 ["block", "Block"],
               ] as const
             ).map(([value, label]) => (
@@ -205,7 +151,7 @@ function GuardCard({ env, save }: { env: LabEnvironment; save: (next: LabEnviron
       <p className="px-3.5 pt-3 text-[11px] font-medium text-muted">Your routes</p>
       <RoutesList env={env} save={save} />
       <p className="mt-2 border-t border-line px-3.5 pt-3 text-[11px] font-medium text-muted">Blocked requests</p>
-      {requests.length === 0 && <p className="px-3.5 pt-1 text-[12px] text-muted">None. Add one here or with Guard in Lab from Requests.</p>}
+      {requests.length === 0 && <p className="px-3.5 pt-1 text-[12px] text-muted">None. Add one here, or with Block in Lab on a request in Requests.</p>}
       <ul className="px-3.5 pt-1">
         {requests.map((r, i) => (
           <li key={`${r.method} ${r.path}`} className="flex items-center gap-2 py-1 font-mono text-[12px]">
@@ -253,12 +199,22 @@ function GuardCard({ env, save }: { env: LabEnvironment; save: (next: LabEnviron
 function DetailsCard({ env, save }: { env: LabEnvironment; save: (next: LabEnvironment) => void }) {
   const commit = (patch: Partial<LabEnvironment>) => save({ ...env, ...patch });
   const vars = env.vars ?? {};
+  const avds = useAvdsQuery().data ?? [];
   return (
     <Section title="Details">
-      <div className="grid grid-cols-3 gap-3 px-3.5 py-3">
+      <div className="grid grid-cols-4 gap-3 px-3.5 py-3">
         <Input label="App package" mono defaultValue={env.app} onBlur={(e) => e.target.value !== env.app && commit({ app: e.target.value })} />
         <Input label="Country" defaultValue={vars.country ?? ""} onBlur={(e) => e.target.value !== (vars.country ?? "") && commit({ vars: { ...vars, country: e.target.value } })} />
         <Input label="Role" defaultValue={env.role ?? ""} onBlur={(e) => e.target.value !== (env.role ?? "") && commit({ role: e.target.value })} />
+        <Select label="Emulator to start" value={env.avd ?? ""} onChange={(e) => commit({ avd: e.target.value || undefined })}>
+          <option value="">The device in the top bar</option>
+          {avds.map((a) => (
+            <option key={a.name} value={a.name}>
+              {a.name.replace(/_/g, " ")}
+            </option>
+          ))}
+          {env.avd && !avds.some((a) => a.name === env.avd) && <option value={env.avd}>{env.avd}</option>}
+        </Select>
       </div>
     </Section>
   );
@@ -282,7 +238,6 @@ export function EnvironmentPanel({
   const saveEnv = useLabCommand<{ file: string; environment: unknown }, string>("lab_save_environment");
   const open = useLabCommand<{ path: string }>("lab_open");
   const save = (next: LabEnvironment) => saveEnv.mutate({ file: env.file, environment: stored(next) }, { onError: fail("Could not save the environment") });
-  const grant = env.grant ?? [];
   const apk = env.apk?.split("/").pop();
   const subtitle = [env.app, apk, env.vars?.country, env.role].filter(Boolean).join(" · ");
 
@@ -306,44 +261,32 @@ export function EnvironmentPanel({
 
       <Readiness env={env} serial={serial} version={lab} />
 
-      <div className="grid grid-cols-2 gap-4">
-        <AccountCard env={env} lab={lab} save={save} />
-        <GuardCard env={env} save={save} />
-      </div>
-
-      <Section title="Each run" hint="before every scenario run in this environment; variants can override it">
-        <RunRecipe
-          value={toRecipe(env)}
-          tests={lab.tests}
-          serial={serial}
-          appHint={env.app}
-          rowsLabel="Your scenario"
-          onChange={(next) => save(fromRecipe(env, next))}
-        />
+      <Section title="Before each test" hint="what happens to the app before every test that runs in this environment">
+        <RunRecipe value={toRecipe(env)} tests={lab.tests} appHint={env.app} rowsLabel="The test" onChange={(next) => save(fromRecipe(env, next))} />
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line px-3.5 py-2.5 text-[12px]">
-          <label className="flex items-center gap-2">
-            <Toggle checked={Boolean(env.sync_clock)} onChange={(v) => save({ ...env, sync_clock: v })} label="Sync clock" />
-            Sync clock
-          </label>
           <label className="flex items-center gap-2" title="After clearing data, open the app and wait until a CodePush update is downloaded, applied and the app has restarted">
-            <Toggle checked={Boolean(env.wait_updates)} onChange={(v) => save({ ...env, wait_updates: v })} label="Wait for app updates" />
-            Wait for app updates
+            <Toggle checked={Boolean(env.wait_updates)} onChange={(v) => save({ ...env, wait_updates: v })} label="Wait for the app update" />
+            Wait for the app update
+          </label>
+          <label className="flex items-center gap-2">
+            <Toggle checked={Boolean(env.sync_clock)} onChange={(v) => save({ ...env, sync_clock: v })} label="Sync the device clock" />
+            Sync the device clock
           </label>
           <label className="flex items-center gap-2">
             <Toggle checked={Boolean(env.capture)} onChange={(v) => save({ ...env, capture: v })} label="Capture traffic" />
             Capture traffic
           </label>
-          <span className="text-muted">Grant:</span>
-          {PERMISSIONS.map((p) => (
-            <Checkbox
-              key={p.id}
-              label={p.label}
-              checked={grant.includes(p.id)}
-              onChange={(e) => save({ ...env, grant: e.target.checked ? [...grant, p.id] : grant.filter((g) => g !== p.id) })}
-            />
-          ))}
         </div>
       </Section>
+
+      <div className="grid grid-cols-2 gap-4">
+        <Section title="Test account" icon={User}>
+          <div className="p-3.5">
+            <TestAccount key={env.file} env={env} saved={lab.secretsSet ?? []} />
+          </div>
+        </Section>
+        <GuardCard env={env} save={save} />
+      </div>
 
       <DetailsCard key={env.file} env={env} save={save} />
 

@@ -1,4 +1,7 @@
 import { createRoutesMock, ROUTE_MOCK_COMMANDS } from "./mock";
+import type { LabTest } from "../features/lab/types";
+import type { CatalogAction, CatalogModule, CatalogScenario } from "../features/lab/catalog";
+import type { MapTestStep } from "../features/screenmap/testPath";
 
 export const isTauri =
   typeof window !== "undefined" &&
@@ -80,6 +83,23 @@ function hostRulesSnapshot() {
   };
 }
 
+const createdTests: LabTest[] = [];
+const catalog: CatalogModule[] = [{
+  name: "Order entry", file: "catalog/shop.toml", app: "com.example.shop", revision: "1",
+  block: ["/orders*"], inspect_only: ["submit_order"], cockpit: { environment: "demo", services: ["products", "cart"] },
+  actions: [
+    { id: "open", name: "Open cart", from: "Catalog", to: "Cart", steps: [{ visible: "open_cart", tap: true }, { visible: "cart_title" }] },
+    { id: "total", name: "Verify cart total", from: "Cart", to: "Cart", steps: [{ visible: "cart_total", equals_var: "amount" }] },
+    { id: "review", name: "Check the order button", from: "Cart", to: "Cart", steps: [{ visible: "submit_order" }] },
+  ],
+  scenarios: [
+    { id: "review", name: "Review a draft", feature: "Cart", requires: "Open a cart with two items.", mode: "inspect",
+      actions: ["total", "review"], values: { amount: "$50.00" } },
+    { id: "from-products", name: "Check total from catalog", feature: "Products", requires: "Start in the catalog with two items selected.",
+      mode: "navigate", actions: ["open", "total", "review"], values: { amount: "$50.00" } },
+  ],
+}];
+
 function mockLab() {
   const step = (index: number, kind: string, target: string, durationMs: number, shutdown = false) => ({
     index,
@@ -92,9 +112,9 @@ function mockLab() {
   const steps = [
     step(0, "await", "visible id=btn_nav_to_shopping_cart_home_360", 1900),
     step(2, "tap", "id=btn_nav_to_shopping_cart_home_360", 3500),
-    step(6, "tap", "id=txt_Ver productos", 400),
-    step(10, "tap", "id=category_1_image_category", 600),
-    step(15, "tap", "id=btn_order_entry_product_0_counter_counter_initial", 900),
+    { ...step(6, "tap", "id=txt_Ver productos", 400), requests: ["GET /v1/catalog/categories 200"] },
+    { ...step(10, "tap", "id=category_1_image_category", 600), requests: ["GET /v1/catalog/products?category=1 200", "GET /v1/stock 200"] },
+    { ...step(15, "tap", "id=btn_order_entry_product_0_counter_counter_initial", 900), requests: ["POST /orders/draft 403"] },
     step(16, "await", "visible id=btn_order_entry_product_0_counter_counter_solid", 5000),
     step(23, "tap", "id=txt_shopping_cart_product_0_delete_text", 600, true),
   ];
@@ -103,9 +123,19 @@ function mockLab() {
   });
   return {
     dir: "/Users/me/e2e-lab",
+    catalog: structuredClone(catalog),
     tests: [
+      ...createdTests,
       { path: ".argent/e2e/shop/auth/sign-in.yaml", last: null, vars: [{ name: "user", default: "", secret: true }, { name: "password", default: "", secret: true }], app: "com.example.shop" },
-      { path: ".argent/e2e/shop/checkout/add-to-cart.yaml", last: null, vars: [{ name: "category", default: "1", secret: false }, { name: "product", default: "0", secret: false }], app: "com.example.shop" },
+      { path: ".argent/e2e/shop/checkout/add-to-cart.yaml", last: null, vars: [{ name: "category", default: "1", secret: false }, { name: "product", default: "0", secret: false }], app: "com.example.shop", values: [
+        { name: "category", kind: "var", default: "1", moving: false, uses: [{ step: 2, role: "picked" }] },
+        { name: "product", kind: "var", default: "0", moving: false, uses: [{ step: 3, role: "picked" }, { step: 4, role: "checked" }] },
+        { name: "12 items", kind: "text", default: "", moving: true, uses: [{ step: 4, role: "checked" }] },
+      ] },
+      { path: ".argent/e2e/shop/open-app.yaml", last: null, vars: [], app: "com.example.shop", steps: 6, values: [
+        { name: "MX", kind: "text", default: "", moving: false, uses: [{ step: 1, role: "typed" }] },
+        { name: "Conoce a tus clientes", kind: "text", default: "", moving: false, uses: [{ step: 3, role: "checked" }, { step: 4, role: "picked" }] },
+      ] },
     ],
     problems: [],
     running: null,
@@ -138,7 +168,7 @@ function mockLab() {
         rows: [
           { name: "first", vars: { category: "1", product: "0" }, last: run(31400, { category: "1", product: "0" }) },
           { name: "second", vars: { category: "1", product: "1" }, last: { ...run(34800, { category: "1", product: "1" }), guard: ["POST /orders/58213"] } },
-          { name: "third", vars: { category: "2", product: "0" }, last: null },
+          { name: "with-debt", vars: { category: { live: "client with debt", db: "shop.db", sql: "select category from clients where debt > 0 limit 1" }, product: "0" }, last: null },
         ],
       },
     ],
@@ -177,6 +207,48 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       } as T;
     case "lab_read":
       return mockLab() as T;
+    case "lab_catalog_create": {
+      const file = `catalog/${args?.id}.toml`;
+      if (catalog.some((m) => m.file === file)) throw new Error("This module already exists.");
+      catalog.push({ file, revision: "1", name: String(args?.name), app: String(args?.package),
+        actions: [], scenarios: [], block: [], inspect_only: [], cockpit: null });
+      return file as T;
+    }
+    case "lab_catalog_save": {
+      const module = catalog.find((m) => m.file === args?.file);
+      if (!module || module.revision !== args?.revision) throw new Error("Refresh the catalog before saving.");
+      const addition = args?.addition as { action: CatalogAction } | { scenario: CatalogScenario };
+      if ("action" in addition) module.actions.push(addition.action);
+      else module.scenarios.push(addition.scenario);
+      module.revision = String(Number(module.revision) + 1);
+      return undefined as T;
+    }
+    case "lab_catalog_run":
+    case "lab_catalog_check":
+      throw new Error("Open the desktop app to check services or run a scenario.");
+    case "lab_open":
+      throw new Error("Open the desktop app to edit Lab files.");
+    case "lab_create_map_test": {
+      const path = `.argent/e2e/${args?.name}.yaml`;
+      if (mockLab().tests.some((t) => t.path === path)) throw new Error(`${path} already exists`);
+      const plan: LabTest["plan"] = [{ kind: "launch", id: null }];
+      const values: LabTest["values"] = [];
+      for (const { visible, tap, equals } of args?.path as MapTestStep[]) {
+        plan.push({ kind: "visible", id: visible }, { kind: "idle", id: null });
+        if (equals) {
+          values.push({ name: equals, default: "", kind: "text", moving: false, uses: [{ step: plan.length, role: "checked" }] });
+          plan.push({ kind: "text", id: visible });
+        }
+        if (tap) {
+          if (typeof tap === "object") {
+            values.push({ name: tap.text, default: "", kind: "text", moving: false, uses: [{ step: plan.length, role: "picked" }] });
+          }
+          plan.push({ kind: "tap", id: typeof tap === "string" ? tap : null });
+        }
+      }
+      createdTests.push({ path, last: null, app: String(args?.app), steps: plan.length, plan, values });
+      return path as T;
+    }
     case "lab_argent":
       return { found: true, ok: true, version: "0.38.0", minimum: "0.38", command: "/bin/zsh -lic 'argent --version'", output: "0.38.0" } as T;
     case "lab_ready":

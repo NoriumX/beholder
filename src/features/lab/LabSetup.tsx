@@ -14,17 +14,19 @@ import { labQueryKey, useLab, useLabArgent, useLabCommand, useLabReady, useRunLa
 import { useLocalApksQuery } from "../../queries/apks";
 import { useTraffic } from "../../store/traffic";
 import { testName } from "./summary";
-import { useLabSetup } from "./setupStore";
+import { useLabSession, useLabSetup, useRunEnvironment } from "./setupStore";
+import { TestAccount } from "./TestAccount";
+import { accountFields, accountState, environmentTitle, stored } from "./environment";
 import { type ApkChoice, sortApks, suggestName } from "./apkChoice";
 import type { LabEnvironment } from "./types";
 
 const STEPS = [
   { title: "Device", subtitle: "Where tests run" },
-  { title: "Test robot", subtitle: "Argent taps your app" },
+  { title: "Argent", subtitle: "Runs the tests on the device" },
   { title: "Lab folder", subtitle: "Where tests live" },
   { title: "Environment", subtitle: "App, build and permissions" },
   { title: "Test account", subtitle: "Credentials for sign-in" },
-  { title: "First scenario", subtitle: "Record and run one" },
+  { title: "Sign-in test", subtitle: "Record how to sign in" },
 ];
 
 const INSTALL_COMMAND = "npm i -g @swmansion/argent@latest";
@@ -38,25 +40,6 @@ const PERMISSIONS = [
   { value: "android.permission.CAMERA", label: "Camera" },
   { value: "android.permission.POST_NOTIFICATIONS", label: "Notifications" },
 ];
-
-function envName(file: string): string {
-  return (file.split("/").pop() ?? file).replace(/\.toml$/, "");
-}
-
-function secretPrefix(file: string): string {
-  return envName(file).toUpperCase().replace(/-/g, "_");
-}
-
-function isSensitive(name: string): boolean {
-  return /PASSWORD|PASS|TOKEN|KEY/.test(name.toUpperCase());
-}
-
-function toPayload(env: LabEnvironment): Omit<LabEnvironment, "file" | "secretsNeeded"> {
-  const rest: Partial<LabEnvironment> = { ...env };
-  delete rest.file;
-  delete rest.secretsNeeded;
-  return rest as Omit<LabEnvironment, "file" | "secretsNeeded">;
-}
 
 async function copy(text: string) {
   await navigator.clipboard.writeText(text);
@@ -134,7 +117,7 @@ function DeviceStep({ serial }: { serial: string | null }) {
       <ul className="flex flex-col gap-2">
         <CheckRow ok={Boolean(serial)} title={serial ? `Selected: ${serial}` : "No device selected"} />
       </ul>
-      {!serial && <p className="mt-3 text-[12px] text-muted">Pick a device or start an emulator in the top bar</p>}
+      {!serial && <p className="mt-3 text-[12px] text-muted">Pick a device or start an emulator in the top bar. You can also do it later, before the first run.</p>}
     </>
   );
 }
@@ -144,7 +127,7 @@ function RobotStep() {
   const data = argent.data;
   return (
     <>
-      <Heading title="Test robot">
+      <Heading title="Argent">
         Beholder shows your tests. Argent is the robot that taps through your app to run them.
       </Heading>
       {argent.error && <ErrorBox message={qError(argent.error) ?? ""} className="mb-3" />}
@@ -191,7 +174,7 @@ function FolderStep({ dir }: { dir?: string }) {
   return (
     <>
       <Heading title="Lab folder">
-        Tests, matrices and environments live in one folder. Choosing it creates .argent/e2e, matrices and environments, and
+        Tests, their data, environments and suites live in one folder. Choosing it creates .argent/e2e, matrices and environments, and
         ignores .argent/secrets.env in .gitignore.
       </Heading>
       <ul className="mb-3 flex flex-col gap-2">
@@ -368,7 +351,7 @@ function EnvironmentStep({
                 setCreating(false);
                 onChoose(env.file);
               }}
-              title={envName(env.file)}
+              title={environmentTitle(env.file)}
               detail={env.app}
             />
           ))}
@@ -383,78 +366,6 @@ function EnvironmentStep({
           }}
         />
       )}
-    </>
-  );
-}
-
-function SecretRow({ name, isSet, onSave }: { name: string; isSet: boolean; onSave: (name: string, value: string) => Promise<void> }) {
-  const [value, setValue] = useState("");
-  const [busy, setBusy] = useState(false);
-  return (
-    <li className="flex items-end gap-2">
-      <div className="w-[170px] shrink-0 pb-1.5">
-        <p className="truncate font-mono text-[12px] text-txt" title={name}>
-          {name}
-        </p>
-        <p className={clsx("text-[11px]", isSet ? "text-ok" : "text-warn")}>{isSet ? "Set" : "Missing"}</p>
-      </div>
-      <Input
-        aria-label={`Value for ${name}`}
-        type={isSensitive(name) ? "password" : "text"}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        placeholder={isSet ? "Replace stored value" : "Value"}
-      />
-      <Button
-        disabled={!value || busy}
-        onClick={async () => {
-          setBusy(true);
-          try {
-            await onSave(name, value);
-            setValue("");
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        Save
-      </Button>
-    </li>
-  );
-}
-
-function AccountStep({ env, secretsSet }: { env: LabEnvironment | undefined; secretsSet: string[] }) {
-  const client = useQueryClient();
-  const [error, setError] = useState<string | null>(null);
-  if (!env) return <Heading title="Test account">Choose an environment first.</Heading>;
-  const prefix = secretPrefix(env.file);
-  const names = [...new Set([`${prefix}_USER`, `${prefix}_PASSWORD`, ...(env.secretsNeeded ?? []), ...(env.secrets ?? [])])];
-
-  async function save(name: string, value: string) {
-    if (!env) return;
-    setError(null);
-    try {
-      await invoke("lab_set_secret", { name, value });
-      const merged = [...new Set([...(env.secrets ?? []), ...names])];
-      await invoke<string>("lab_save_environment", { file: env.file, environment: { ...toPayload(env), secrets: merged } });
-      await client.invalidateQueries({ queryKey: labQueryKey });
-    } catch (e) {
-      setError(qError(e));
-    }
-  }
-
-  return (
-    <>
-      <Heading title="Test account">
-        Saved in .argent/secrets.env inside your lab folder. It never leaves this Mac and is ignored by git. Use it in a scenario
-        as {"{{secret:NAME}}"}.
-      </Heading>
-      <ul className="flex flex-col gap-3">
-        {names.map((name) => (
-          <SecretRow key={name} name={name} isSet={secretsSet.includes(name)} onSave={save} />
-        ))}
-      </ul>
-      {error && <ErrorBox message={error} className="mt-3" />}
     </>
   );
 }
@@ -476,15 +387,15 @@ function ScenarioStep({
   const run = useRunLab();
   const ready = useLabReady(env?.file, serial, updatedAt);
   const [error, setError] = useState<string | null>(null);
-  if (!env) return <Heading title="First scenario">Choose an environment first.</Heading>;
-  const prefix = secretPrefix(env.file);
-  const prompt = `Record an Argent e2e test named sign-in in ${dir} for ${env.app}: open the app, sign in with {{secret:${prefix}_USER}} and {{secret:${prefix}_PASSWORD}}, and wait for the home screen.`;
+  if (!env) return <Heading title="Sign-in test">Choose an environment first.</Heading>;
+  const [user, password] = accountFields(env);
+  const prompt = `Record an Argent e2e test named sign-in in ${dir} for ${env.app}: open the app, sign in with {{secret:${user}}} and {{secret:${password}}}, and wait for the home screen.`;
 
   async function pick(test: string) {
     if (!env) return;
     setError(null);
     try {
-      await invoke<string>("lab_save_environment", { file: env.file, environment: { ...toPayload(env), sign_in: test } });
+      await invoke<string>("lab_save_environment", { file: env.file, environment: { ...stored(env), sign_in: test } });
       await client.invalidateQueries({ queryKey: labQueryKey });
     } catch (e) {
       setError(qError(e));
@@ -493,8 +404,8 @@ function ScenarioStep({
 
   return (
     <>
-      <Heading title="First scenario">
-        Scenarios are Argent YAML files under .argent/e2e in the lab. Record the sign-in flow once and every test can reuse it.
+      <Heading title="Sign-in test">
+        Tests are Argent YAML files under .argent/e2e in the lab. Record how to sign in once; the environment runs it before your tests, so they start signed in.
       </Heading>
       <div className="flex flex-col gap-3">
         <div>
@@ -510,9 +421,9 @@ function ScenarioStep({
           </div>
         </div>
         <div>
-          <p className="mb-1.5 text-[11px] text-muted">Sign-in scenario</p>
+          <p className="mb-1.5 text-[11px] text-muted">The test that signs in</p>
           {tests.length === 0 ? (
-            <p className="text-[12px] text-muted">No scenarios yet. Record one, then it shows up here.</p>
+            <p className="text-[12px] text-muted">No tests yet. Record it, then it shows up here.</p>
           ) : (
             <div className="grid grid-cols-2 gap-2">
               {tests.map((t) => (
@@ -552,23 +463,23 @@ export function LabSetup() {
   const labQuery = useLab();
   const argent = useLabArgent();
   const [step, setStep] = useState(0);
-  const [envFile, setEnvFile] = useState<string | null>(null);
+  const [picked, setEnvFile] = useState<string | null>(null);
+  const active = useRunEnvironment(labQuery.data?.environments ?? []);
+  const setActive = useLabSession((s) => s.setEnvironment);
   if (!open) return null;
 
   const lab = labQuery.data;
   const environments = lab?.environments ?? [];
+  const envFile = picked ?? active?.file ?? null;
   const env = environments.find((e) => e.file === envFile);
   const secretsSet = lab?.secretsSet ?? [];
-  const accountNames = env
-    ? [...new Set([`${secretPrefix(env.file)}_USER`, `${secretPrefix(env.file)}_PASSWORD`, ...(env.secretsNeeded ?? []), ...(env.secrets ?? [])])]
-    : [];
 
   const done = [
     Boolean(serial),
     Boolean(argent.data?.ok),
     Boolean(lab?.dir),
     Boolean(env),
-    Boolean(env) && accountNames.every((n) => secretsSet.includes(n)),
+    env && accountState(env, secretsSet).complete,
     Boolean(env?.sign_in),
   ];
   const last = step === STEPS.length - 1;
@@ -608,8 +519,22 @@ export function LabSetup() {
             {step === 0 && <DeviceStep serial={serial} />}
             {step === 1 && <RobotStep />}
             {step === 2 && <FolderStep dir={lab?.dir} />}
-            {step === 3 && <EnvironmentStep environments={environments} chosen={envFile} onChoose={setEnvFile} />}
-            {step === 4 && <AccountStep env={env} secretsSet={secretsSet} />}
+            {step === 3 && (
+              <EnvironmentStep
+                environments={environments}
+                chosen={envFile}
+                onChoose={(file) => {
+                  setEnvFile(file);
+                  if (file) setActive(file);
+                }}
+              />
+            )}
+            {step === 4 && (
+              <>
+                <Heading title="Test account">{env ? environmentTitle(env.file) : "Choose an environment first."}</Heading>
+                {env && <TestAccount key={env.file} env={env} saved={secretsSet} />}
+              </>
+            )}
             {step === 5 && (
               <ScenarioStep
                 env={env}

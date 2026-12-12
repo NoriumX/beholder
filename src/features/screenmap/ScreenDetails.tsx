@@ -1,8 +1,9 @@
-import { Copy, ListTree, X } from "lucide-react";
+import { Copy, FlaskConical, ListTree, X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { toast } from "../../components/ui/toast";
 import { useScreenRequests, useScreenshot } from "../../queries/screenmap";
 import { useTraffic } from "../../store/traffic";
+import { ElementMap } from "./ElementMap";
 import { leadsTo, plural, relativeTime, stepsText, tappedElements } from "./summary";
 import type { Screen, ScreenElement, ScreenMap } from "./types";
 
@@ -29,12 +30,14 @@ function Shot({ app, screen }: { app: string; screen: Screen }) {
   const missed = screen.unresolved ?? [];
   if (shot == null) {
     return (
-      <div
-        className="flex aspect-[9/19.5] w-[140px] shrink-0 items-center justify-center rounded-[8px] bg-surface-2 text-[11px] text-muted shadow-[inset_0_0_0_1px_var(--line)]"
-        aria-label="No screenshot"
-      >
-        No screenshot
-      </div>
+      <figure className="w-[128px] shrink-0">
+        <div className="aspect-[9/19.5] overflow-hidden rounded-[10px] ring-1 ring-line">
+          <ElementMap screen={screen} />
+        </div>
+        {screen.elements.some((e) => e.bounds) && (
+          <figcaption className="mt-1 text-center text-[11px] text-muted">Taps per element</figcaption>
+        )}
+      </figure>
     );
   }
   return (
@@ -83,6 +86,7 @@ export function ScreenDetails({
   steps,
   now = Date.now(),
   live = false,
+  onCreate,
   onClose,
 }: {
   map: ScreenMap;
@@ -90,6 +94,7 @@ export function ScreenDetails({
   steps: string[] | undefined;
   now?: number;
   live?: boolean;
+  onCreate?: () => void;
   onClose?: () => void;
 }) {
   const requests = useScreenRequests(map.app, screen.name, live).data ?? [];
@@ -115,7 +120,14 @@ export function ScreenDetails({
           </Button>
         )}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-3 py-3">
+      <div className="border-b border-line px-3 py-2.5">
+        {onCreate ? (
+          <Button variant="primary" className="w-full" icon={FlaskConical} onClick={onCreate}>Create test from map</Button>
+        ) : (
+          <p className="text-[12px] text-muted">To build a test, capture a path from the app launch to this screen.</p>
+        )}
+      </div>
+      <div className="anim-view-enter flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-3 py-3">
         <div className="flex gap-3">
           <Shot app={map.app} screen={screen} />
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">

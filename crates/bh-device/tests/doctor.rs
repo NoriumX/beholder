@@ -56,6 +56,32 @@ fn detects_dead_proxy_and_offers_fix() {
 }
 
 #[test]
+fn installed_ca_does_not_hide_partial_android_connectivity() {
+    for (network, last_probe, warn) in [
+        ("PARTIAL_CONNECTIVITY", "PROBE_HTTPS https://example.invalid/ Trust anchor for certification path not found.", true),
+        ("VALIDATED", "PROBE_HTTPS https://example.invalid/ Trust anchor for certification path not found.", false),
+        ("PARTIAL_CONNECTIVITY", "PROBE_HTTPS https://example.invalid/ ret=204", false),
+        ("PARTIAL_CONNECTIVITY", "2026-01-01T11:02 PROBE_HTTPS ret=204\n2026-01-01T11:01 PROBE_HTTPS Trust anchor for certification path not found.", false),
+        ("PARTIAL_CONNECTIVITY", "2026-01-01T11:02 PROBE_HTTPS Trust anchor for certification path not found.\n2026-01-01T11:01 PROBE_HTTPS ret=204", true),
+    ] {
+        let runner = ScriptedRunner { outputs: Mutex::new(VecDeque::new()) };
+        for output in ["1", "uid=0(root)", "userdebug", "1", "0", "", "", "", "10.0.2.2:43127", "off", "1000000"] {
+            runner.push(output, true);
+        }
+        runner.push(&format!("NetworkAgentInfo{{network{{101}} CONNECTED INTERNET&{network}}}"), true);
+        runner.push(last_probe, true);
+        let checks = run_checks_at(&runner, "emulator-5554", Some(true), &|_| true, Some(43127), 1_000_000);
+        let ca = checks.iter().find(|c| c.id == "ca").unwrap();
+        assert_eq!(ca.status == CheckStatus::Warn, warn);
+        if warn {
+            assert!(ca.detail.contains("Trust anchor for certification path not found"));
+            assert!(!ca.detail.contains("example.invalid"));
+            assert_eq!(ca.fix, None);
+        }
+    }
+}
+
+#[test]
 fn healthy_emulator_all_ok() {
     let runner = Arc::new(ScriptedRunner {
         outputs: Mutex::new(VecDeque::new()),

@@ -3,6 +3,13 @@ pub use bh_capture::CaptureCheck;
 use tauri::{Manager, State};
 use super::emu_avd_name;
 
+fn allow_capture_change(guard: &bh_proxy::RequestGuard) -> Result<(), String> {
+    if guard.simulating() {
+        return Err("Stop the Lab simulation before changing capture.".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn capture_start(
     state: State<'_, AppState>,
@@ -13,6 +20,7 @@ pub async fn capture_start(
     package: Option<String>,
 ) -> Result<u16, String> {
     let _capturing = state.capture_lock.lock().await;
+    allow_capture_change(&state.host_stats.guard)?;
     start_capture(&state, &app, &serial, port, body_cap, package).await
 }
 
@@ -50,7 +58,28 @@ pub(crate) async fn ensure_capture(app: &tauri::AppHandle, serial: &str) -> Resu
     if state.proxy.lock().await.is_some() && active.as_deref() == Some(serial) {
         return Ok(None);
     }
+    allow_capture_change(&state.host_stats.guard)?;
     start_capture(&state, app, serial, None, None, None).await.map(Some)
+}
+
+pub(super) async fn start_fresh(app: &tauri::AppHandle, serial: &str) -> Result<u16, String> {
+    let state = app.try_state::<AppState>().ok_or("app state is not ready")?;
+    let _capturing = state.capture_lock.lock().await;
+    if state.proxy.lock().await.is_some() {
+        return Err("Stop the current capture before starting a clean emulator.".into());
+    }
+    start_capture(&state, app, serial, None, None, None).await
+}
+
+pub(super) async fn stop_fresh(app: &tauri::AppHandle, serial: &str, port: u16) -> Result<(), String> {
+    let state = app.try_state::<AppState>().ok_or("app state is not ready")?;
+    let _capturing = state.capture_lock.lock().await;
+    let current = state.active_serial.lock().await.clone();
+    let active_port = state.proxy.lock().await.as_ref().map(|handle| handle.port);
+    if current.as_deref() != Some(serial) || active_port != Some(port) {
+        return Err("Capture changed during the run. Check the local environment.".into());
+    }
+    stop_capture(&state, app).await
 }
 
 const COMPANION_RETRY: std::time::Duration = std::time::Duration::from_secs(3);
@@ -213,6 +242,7 @@ pub async fn capture_stop(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     let _capturing = state.capture_lock.lock().await;
+    allow_capture_change(&state.host_stats.guard)?;
     stop_capture(&state, &app).await
 }
 
@@ -243,7 +273,10 @@ async fn stop_capture(state: &AppState, app: &tauri::AppHandle) -> Result<(), St
     let mut leftover = None;
     let serial = state.active_serial.lock().await.take();
     if let Some(serial) = serial {
-        if let Ok(runner) = state.get_runner().await {
+        if state.host_stats.guard.simulating() {
+            let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+            leftover = bh_capture::proxy_restore::forget(&dir, &serial).err().map(|err| err.to_string());
+        } else if let Ok(runner) = state.get_runner().await {
             let dir = app.path().app_local_data_dir().ok();
             if through_companion {
                 leftover =
@@ -348,7 +381,23 @@ pub async fn capture_restart(
     package: Option<String>,
 ) -> Result<u16, String> {
     let _capturing = state.capture_lock.lock().await;
+    allow_capture_change(&state.host_stats.guard)?;
     stop_capture(&state, &app).await?;
     state.restart_sink(&app);
     start_capture(&state, &app, &serial, None, body_cap, package).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_changes_wait_for_simulation_teardown() {
+        let guard = bh_proxy::RequestGuard::default();
+        let endpoint = bh_core::routes::PostEndpoint { service: "cart".into(), path: "/cart/save".into() };
+        guard.catalog_fixture(vec![], Some(&[]), &[], Some(&endpoint));
+        assert!(allow_capture_change(&guard).is_err());
+        guard.clear();
+        assert!(allow_capture_change(&guard).is_ok());
+    }
 }
