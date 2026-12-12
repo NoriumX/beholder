@@ -13,6 +13,8 @@ struct State {
     rules: Vec<GuardRule>,
     hits: Vec<String>,
     seen: Option<Vec<String>>,
+    catalog: bool,
+    local: Option<Vec<(String, String)>>,
 }
 
 #[derive(Debug, Default)]
@@ -45,7 +47,16 @@ impl RequestGuard {
     }
 
     pub fn set(&self, rules: Vec<GuardRule>) {
-        *self.lock() = State { rules, hits: Vec::new(), seen: None };
+        *self.lock() = State { rules, ..Default::default() };
+    }
+
+    pub fn catalog(&self, rules: Vec<GuardRule>, local: Option<&[bh_core::Route]>) {
+        let local = local.map(|routes| routes.iter().map(|r| (r.id.clone(), r.target.clone())).collect());
+        *self.lock() = State { rules, local, catalog: true, ..Default::default() };
+    }
+
+    pub fn local_only(&self) -> bool {
+        self.lock().local.is_some()
     }
 
     pub fn clear(&self) {
@@ -53,7 +64,14 @@ impl RequestGuard {
     }
 
     pub fn check(&self, method: &str, host: &str, path: &str) -> Option<String> {
+        self.check_route(method, host, path, None)
+    }
+
+    pub fn check_route(&self, method: &str, host: &str, path: &str, route: Option<&bh_core::types::RoutedTo>) -> Option<String> {
         let mut state = self.lock();
+        if route.is_some() && !state.catalog {
+            return None;
+        }
         if let Some(seen) = state.seen.as_mut() {
             seen.push(path.to_string());
         }
@@ -63,6 +81,12 @@ impl RequestGuard {
                 && rule.host.as_deref().is_none_or(|h| host_matches(h, host))
         });
         if !hit {
+            if let Some(local) = &state.local {
+                let allowed = route.is_some_and(|r| local.iter().any(|(id, target)| id == &r.route_id && target == &r.target));
+                if !allowed || method != "GET" {
+                    return Some("outside the local read set".into());
+                }
+            }
             return None;
         }
         let line = format!("{} {}", method.to_ascii_uppercase(), path);

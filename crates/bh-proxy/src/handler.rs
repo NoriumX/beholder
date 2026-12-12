@@ -380,6 +380,14 @@ impl HttpHandler for RecordingHttpHandler {
             return blocked().into();
         }
         if req.method() == hudsucker::hyper::Method::CONNECT {
+            if self.shared.host_stats.guard.local_only() {
+                let rules = self.shared.host_rules.read().unwrap_or_else(|e| e.into_inner());
+                if bypasses_intercept(req.uri(), self.shared.metro, &rules.bypass)
+                    || matching_pattern(req.uri().host(), &rules.skip).is_some() {
+                    self.bypassing = true;
+                    return guarded().into();
+                }
+            }
             let (mut parts, body) = req.into_parts();
             parts.uri = rewrite_emulator_host(&parts.uri);
             return Request::from_parts(parts, body).into();
@@ -387,6 +395,9 @@ impl HttpHandler for RecordingHttpHandler {
         let bypass = is_metro_destination(req.uri(), self.shared.metro);
         self.bypassing = bypass;
         if bypass {
+            if self.shared.host_stats.guard.local_only() {
+                return guarded().into();
+            }
             let (mut parts, body) = req.into_parts();
             apply_emulator_rewrite(&mut parts.uri, &mut parts.headers);
             return Request::from_parts(parts, body).into();
@@ -452,10 +463,9 @@ impl HttpHandler for RecordingHttpHandler {
             },
         });
 
-        let guarded_line = match forward {
-            None => self.shared.host_stats.guard.check(&parts.method.to_string(), &guard_host(&uri, &parts.headers), uri.path()),
-            Some(_) => None,
-        };
+        let guarded_line = self.shared.host_stats.guard.check_route(
+            parts.method.as_str(), &guard_host(&uri, &parts.headers), uri.path(), forward.as_ref().map(|f| &f.routed),
+        );
         if let Some(line) = guarded_line {
             self.shared.sink.emit(TrafficEvent::ExchangeFailed {
                 id,
