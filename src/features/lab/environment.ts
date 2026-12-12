@@ -62,6 +62,13 @@ export function secretLabel(name: string): string {
   return name;
 }
 
+export function accountState(env: Pick<LabEnvironment, "file" | "secrets" | "secretsNeeded">, saved: string[]) {
+  const names = accountFields(env);
+  const unsupported = !!env.secrets?.some((name) => !isSecretName(name));
+  const isSaved = (name: string) => saved.includes(name);
+  return { names, unsupported, canUnlink: unsupported && names.slice(0, 2).every(isSaved), complete: !unsupported && names.every(isSaved) };
+}
+
 export function guardPath(path: string): string {
   const parts = path.split("?")[0].split("/");
   const last = parts[parts.length - 1];

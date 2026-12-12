@@ -11,14 +11,12 @@ import { qError } from "../../lib/query";
 import { useLabCommand, useLabReady } from "../../queries/lab";
 import { useRoutesStatus } from "../../queries/routes";
 import type { RouteStatus } from "../../store/types";
+import { TestAccount } from "./TestAccount";
 import { RunRecipe } from "./RunSettings";
 import { useLabSession } from "./setupStore";
 import {
-  accountFields,
   environmentTitle,
   fromRecipe,
-  isSecretName,
-  secretLabel,
   stored,
   toRecipe,
 } from "./environment";
@@ -73,94 +71,6 @@ function Readiness({ env, serial, version }: { env: LabEnvironment; serial: stri
         </ul>
       )}
     </div>
-  );
-}
-
-function SecretRow({ name, isSet, onSaved }: { name: string; isSet: boolean; onSaved: () => void }) {
-  const [value, setValue] = useState("");
-  const save = useLabCommand<{ name: string; value: string }>("lab_set_secret");
-  return (
-    <form
-      className="flex items-end gap-2 px-3.5 py-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!value) return;
-        save.mutate({ name, value }, { onSuccess: () => { setValue(""); onSaved(); }, onError: fail("Could not save this value") });
-      }}
-    >
-      <div className="min-w-0 flex-1">
-        <Input
-          label={`${secretLabel(name)} ${isSet ? "(saved)" : ""}`.trim()}
-          mono
-          type="password"
-          autoComplete="off"
-          value={value}
-          placeholder={isSet ? "Type to replace" : name.endsWith("_USER") ? "User ID or employee number" : "Enter value"}
-          onChange={(e) => setValue(e.target.value)}
-        />
-      </div>
-      <Button type="submit" size="sm" disabled={!value || save.isPending}>
-        Save
-      </Button>
-    </form>
-  );
-}
-
-function AccountCard({ env, lab, save }: { env: LabEnvironment; lab: Lab; save: (next: LabEnvironment) => void }) {
-  const [adding, setAdding] = useState("");
-  const names = accountFields(env);
-  const set = lab.secretsSet ?? [];
-  const unsupported = env.secrets?.some((name) => !isSecretName(name));
-  const valid = isSecretName(adding) && !names.includes(adding);
-  return (
-    <Section title="Test account" icon={User} hint="stays on this Mac, ignored by git">
-      <p className="px-3.5 pt-3 text-[12px] text-muted">Save the user ID and password separately. Tests refer to the names above each field.</p>
-      {unsupported && (
-        <div role="alert" className="mx-3.5 mt-2 flex items-center gap-3 rounded-lg bg-warn/10 p-3 text-[12px] text-warn">
-          <p className="flex-1">Argent cannot resolve a key starting with a digit. Save both login fields, then unlink unsupported names. Stored values stay on this Mac.</p>
-          <Button
-            size="sm"
-            disabled={!names.slice(0, 2).every((name) => set.includes(name))}
-            onClick={() => save({ ...env, secrets: names })}
-          >
-            Unlink unsupported names
-          </Button>
-        </div>
-      )}
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,310px),1fr))]">
-        {names.map((name) => (
-          <SecretRow
-            key={name}
-            name={name}
-            isSet={set.includes(name)}
-            onSaved={() => {
-              if (!env.secrets?.includes(name)) save({ ...env, secrets: [...(env.secrets ?? []), name] });
-            }}
-          />
-        ))}
-      </div>
-      <form
-        className="flex items-end gap-2 border-t border-line px-3.5 py-2.5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!valid) return;
-          save({ ...env, secrets: [...(env.secrets ?? []), adding] });
-          setAdding("");
-        }}
-      >
-        <div className="min-w-0 flex-1">
-          <Input mono label="Additional key name" placeholder="APP_API_KEY" value={adding} onChange={(e) => setAdding(e.target.value.toUpperCase())} />
-          {adding && !valid && (
-            <span className="mt-1 block text-[11px] text-warn" role="status">
-              {names.includes(adding) ? "This key already has a field." : "Use a name like APP_PIN. Enter the value after adding the key."}
-            </span>
-          )}
-        </div>
-        <Button type="submit" size="sm" icon={Plus} disabled={!valid}>
-          Add
-        </Button>
-      </form>
-    </Section>
   );
 }
 
@@ -370,7 +280,11 @@ export function EnvironmentPanel({
       </Section>
 
       <div className="grid grid-cols-2 gap-4">
-        <AccountCard env={env} lab={lab} save={save} />
+        <Section title="Test account" icon={User}>
+          <div className="p-3.5">
+            <TestAccount key={env.file} env={env} saved={lab.secretsSet ?? []} />
+          </div>
+        </Section>
         <GuardCard env={env} save={save} />
       </div>
 

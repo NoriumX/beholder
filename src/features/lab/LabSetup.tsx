@@ -15,7 +15,8 @@ import { useLocalApksQuery } from "../../queries/apks";
 import { useTraffic } from "../../store/traffic";
 import { testName } from "./summary";
 import { useLabSession, useLabSetup, useRunEnvironment } from "./setupStore";
-import { accountFields, environmentTitle, secretLabel, stored } from "./environment";
+import { TestAccount } from "./TestAccount";
+import { accountFields, accountState, environmentTitle, stored } from "./environment";
 import { type ApkChoice, sortApks, suggestName } from "./apkChoice";
 import type { LabEnvironment } from "./types";
 
@@ -369,77 +370,6 @@ function EnvironmentStep({
   );
 }
 
-function SecretRow({ name, isSet, onSave }: { name: string; isSet: boolean; onSave: (name: string, value: string) => Promise<void> }) {
-  const [value, setValue] = useState("");
-  const [busy, setBusy] = useState(false);
-  return (
-    <li className="flex items-end gap-2">
-      <div className="w-[170px] shrink-0 pb-1.5">
-        <p className="truncate font-mono text-[12px] text-txt" title={secretLabel(name)}>
-          {secretLabel(name)}
-        </p>
-        <p className={clsx("text-[11px]", isSet ? "text-ok" : "text-warn")}>{isSet ? "Set" : "Missing"}</p>
-      </div>
-      <Input
-        aria-label={`Value for ${secretLabel(name)}`}
-        type="password"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        placeholder={isSet ? "Replace stored value" : "Value"}
-      />
-      <Button
-        disabled={!value || busy}
-        onClick={async () => {
-          setBusy(true);
-          try {
-            await onSave(name, value);
-            setValue("");
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        Save
-      </Button>
-    </li>
-  );
-}
-
-function AccountStep({ env, secretsSet }: { env: LabEnvironment | undefined; secretsSet: string[] }) {
-  const client = useQueryClient();
-  const [error, setError] = useState<string | null>(null);
-  if (!env) return <Heading title="Test account">Choose an environment first.</Heading>;
-  const names = accountFields(env);
-
-  async function save(name: string, value: string) {
-    if (!env) return;
-    setError(null);
-    try {
-      await invoke("lab_set_secret", { name, value });
-      const merged = [...new Set([...(env.secrets ?? []), ...names])];
-      await invoke<string>("lab_save_environment", { file: env.file, environment: { ...stored(env), secrets: merged } });
-      await client.invalidateQueries({ queryKey: labQueryKey });
-    } catch (e) {
-      setError(qError(e));
-    }
-  }
-
-  return (
-    <>
-      <Heading title="Test account">
-        Saved in .argent/secrets.env inside your lab folder. It never leaves this Mac and is ignored by git. A test types it
-        as {"{{secret:NAME}}"}.
-      </Heading>
-      <ul className="flex flex-col gap-3">
-        {names.map((name) => (
-          <SecretRow key={name} name={name} isSet={secretsSet.includes(name)} onSave={save} />
-        ))}
-      </ul>
-      {error && <ErrorBox message={error} className="mt-3" />}
-    </>
-  );
-}
-
 function ScenarioStep({
   env,
   dir,
@@ -543,14 +473,13 @@ export function LabSetup() {
   const envFile = picked ?? active?.file ?? null;
   const env = environments.find((e) => e.file === envFile);
   const secretsSet = lab?.secretsSet ?? [];
-  const accountNames = env ? accountFields(env) : [];
 
   const done = [
     Boolean(serial),
     Boolean(argent.data?.ok),
     Boolean(lab?.dir),
     Boolean(env),
-    Boolean(env) && accountNames.every((n) => secretsSet.includes(n)),
+    env && accountState(env, secretsSet).complete,
     Boolean(env?.sign_in),
   ];
   const last = step === STEPS.length - 1;
@@ -600,7 +529,12 @@ export function LabSetup() {
                 }}
               />
             )}
-            {step === 4 && <AccountStep env={env} secretsSet={secretsSet} />}
+            {step === 4 && (
+              <>
+                <Heading title="Test account">{env ? environmentTitle(env.file) : "Choose an environment first."}</Heading>
+                {env && <TestAccount key={env.file} env={env} saved={secretsSet} />}
+              </>
+            )}
             {step === 5 && (
               <ScenarioStep
                 env={env}

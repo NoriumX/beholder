@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountFields, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, recordPrompt, scenarioName, stored, toRecipe } from "./environment";
+import { accountFields, accountState, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, recordPrompt, scenarioName, stored, toRecipe } from "./environment";
 import type { LabEnvironment } from "./types";
 
 const env: LabEnvironment = {
@@ -29,6 +29,17 @@ describe("environment helpers", () => {
 
   it("titles an environment from its file name", () => {
     expect(environmentTitle(env.file)).toBe("Advisor QA MX");
+  });
+
+  it("keeps setup incomplete until numeric references are explicitly unlinked", () => {
+    const legacy = { file: "qa", secrets: ["123456", "QA_PIN"] };
+    const saved = ["QA_USER", "QA_PASSWORD", "QA_PIN"];
+    expect(accountState(legacy, ["QA_USER"])).toMatchObject({ canUnlink: false, complete: false });
+    const state = accountState(legacy, saved);
+    expect(state).toMatchObject({ unsupported: true, canUnlink: true, complete: false, names: saved });
+    const fixed = { ...legacy, secrets: state.names };
+    expect(accountState(fixed, saved.slice(0, 2)).complete).toBe(false);
+    expect(accountState(fixed, saved).complete).toBe(true);
   });
 
   it("maps the sign-in scenario to the run recipe and back", () => {
