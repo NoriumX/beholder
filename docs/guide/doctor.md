@@ -15,7 +15,7 @@ The Doctor diagnoses a running emulator or a connected phone and repairs common 
 | Tunnel to your Mac | Phones: the `adb reverse` rule is present while capturing |
 | HTTP proxy | The global proxy state, including the \#1 cause of "no internet" |
 | Private DNS | Encrypted DNS modes that hide traffic from inspection |
-| Beholder CA | The CA is present with the expected content |
+| Beholder CA | The CA is present with the expected content. During emulator capture, Doctor warns if Android reports partial connectivity and its latest HTTPS probe rejected the trust anchor |
 | Device clock | The device time is within 60 seconds of your Mac; otherwise HTTPS certificates are rejected |
 
 ## The dead-proxy check
