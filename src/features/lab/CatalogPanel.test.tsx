@@ -2,6 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { invoke } from "../../lib/tauri";
+import { screenmapQueryKey } from "../../queries/screenmap";
+import { element, status } from "../screenmap/fixtures";
+import type { ScreenMap } from "../screenmap/types";
 import { CatalogPanel } from "./CatalogPanel";
 import type { CatalogModule } from "./catalog";
 import type { Lab } from "./types";
@@ -10,15 +13,43 @@ async function shop() {
   return (await invoke<Lab>("lab_read")).catalog!.find((m) => m.file === "catalog/shop.toml")!;
 }
 
-function render(module: CatalogModule, serial: string | null) {
+function render(module: CatalogModule, serial: string | null, map?: ScreenMap) {
+  const client = new QueryClient();
+  if (map) client.setQueryData(screenmapQueryKey(module.app), { ...status, map });
   return renderToStaticMarkup(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <CatalogPanel module={module} serial={serial} running={null} runBar={null} renderResult={(run) => run.passed + " checks"} />
     </QueryClientProvider>,
   );
 }
 
 describe("Lab catalog", () => {
+  it("compares only successful, distinct visibility checks against named screens of the same app", async () => {
+    const module = await shop();
+    const action = module.actions.find((a) => a.id === module.scenarios[0].actions[0])!;
+    const ids = ["entry", "total", "next", "missing", "submit"];
+    action.steps = ids.map((visible) => ({ visible }));
+    module.scenarios[0].last = {
+      ok: false, passed: 6, failed: 1, errored: 0, skipped: 0, durationMs: 123, startedAt: 1,
+      steps: [...ids, "entry", "other"].map((id, index) => ({
+        index, kind: "await", status: id === "submit" ? "fail" : "pass", target: "visible id=" + id,
+      })),
+    };
+    const screen = (name: string, ...ids: string[]) => ({ ...status.map.screens[0], name, elements: ids.map((id) => element(id, 0)) });
+    const map = {
+      ...status.map, app: module.app,
+      screens: [screen("Cart", "entry", "total"), screen("Payment", "total"), screen("(no screen view)", "next"),
+        { ...screen("Review"), elements: [{ ...element("missing", 0), kind: "text" as const }] }],
+    };
+    const view = render(module, null, map);
+    expect(view).toContain("4 checked IDs");
+    expect(view).toContain("1 unique");
+    expect(view).toContain("1 shared");
+    expect(view).toContain("2 missing");
+    expect(view).toContain("Cart · Payment");
+    expect(render(module, null, { ...map, app: "another.app" })).not.toContain("Cart · Payment");
+  });
+
   it("runs the temporary profile without borrowing the selected device", async () => {
     const module = await shop();
     module.scenarios.shift();

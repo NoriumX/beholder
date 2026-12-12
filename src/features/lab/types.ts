@@ -29,6 +29,7 @@ export interface LabRun {
     fixture: string;
     versionName: string | null;
     verifiedAfter: boolean;
+    androidConnectivity?: "simulated";
     simulation?: { path: string; verified: boolean };
   };
 }

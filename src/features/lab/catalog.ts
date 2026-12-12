@@ -1,4 +1,5 @@
 import type { LabRun } from "./types";
+import type { ScreenMap } from "../screenmap/types";
 
 export interface CatalogStep {
   visible: string;
@@ -61,6 +62,23 @@ export interface CatalogModule {
 export function compatibleActions(module: CatalogModule, path: CatalogAction[]) {
   const state = path[path.length - 1]?.to;
   return module.actions.filter((action) => !state || action.from === state);
+}
+
+export function checkedIds(actions: CatalogAction[], run?: LabRun | null) {
+  const passed = new Set(run?.steps?.filter((step) => step.kind === "await" && step.status === "pass").map((step) => step.target));
+  const ids = new Set(actions.flatMap((action) => action.steps.map((step) => step.visible)));
+  return [...ids].filter((id) => passed.has("visible id=" + id));
+}
+
+export function compareMap(ids: string[], map: ScreenMap) {
+  const matches = new Map(ids.map((id) => [id, new Set<string>()]));
+  for (const screen of map.screens) {
+    if (!screen.visits || screen.name === "(no screen view)") continue;
+    for (const element of screen.elements) {
+      if (element.kind === "testId") matches.get(element.id)?.add(screen.name);
+    }
+  }
+  return Array.from(matches, ([id, names]) => ({ id, screens: [...names].sort() }));
 }
 
 export function inspectionGroups(module: CatalogModule, selected: CatalogScenario) {

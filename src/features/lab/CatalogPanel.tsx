@@ -9,10 +9,11 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { loadDiscoveryAddress } from "../../lib/prefs";
 import { qError } from "../../lib/query";
 import { labQueryKey, useLabCommand } from "../../queries/lab";
+import { useScreenMap } from "../../queries/screenmap";
 import { useConnect } from "../routes/connectStore";
 import { NewAction, NewScenario } from "./CatalogEditors";
 import { isRunActive, seconds } from "./summary";
-import { inspectionGroups, type CatalogAction, type CatalogModule, type CatalogScenario } from "./catalog";
+import { checkedIds, compareMap, inspectionGroups, type CatalogAction, type CatalogModule, type CatalogScenario } from "./catalog";
 import type { LabRun, LabRunning } from "./types";
 
 interface Props {
@@ -66,6 +67,40 @@ function ActionPath({ actions, values, module }: { actions: CatalogAction[]; val
   );
 }
 
+function MapComparison({ ids, app }: { ids: string[]; app: string }) {
+  const query = useScreenMap(app, false);
+  const map = query.data?.map;
+  if (query.isError) return <span className="text-warn">Screen Map unavailable</span>;
+  if (!map || map.app !== app) return null;
+  const rows = compareMap(ids, map);
+  const missing = rows.filter((row) => !row.screens.length).length;
+  const shared = rows.filter((row) => row.screens.length > 1).length;
+  return (
+    <details className="group w-full border-t border-line pt-2">
+      <summary className="focus-ring flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="flex items-center gap-1 font-medium">
+          <ChevronRight size={13} className="transition-transform group-open:rotate-90" />
+          Screen Map · {ids.length} checked {ids.length === 1 ? "ID" : "IDs"}
+        </span>
+        <span className="text-muted">{ids.length - shared - missing} unique</span>
+        <span className="text-muted">{shared} shared</span>
+        <span className={missing ? "text-warn" : "text-muted"}>{missing} missing</span>
+      </summary>
+      <div className="anim-view-enter mt-2">
+        <p className="text-[11px] text-muted">IDs confirmed in the last run compared with the current map. A match alone cannot confirm a screen visit.</p>
+        <ul className="mt-1 divide-y divide-line">
+          {rows.map(({ id, screens }) => (
+            <li key={id} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-1.5 text-[11px]">
+              <code className="break-all">{id}</code>
+              <span className={screens.length ? "break-all text-muted" : "text-warn"}>{screens.join(" · ") || "Missing from named screens"}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </details>
+  );
+}
+
 function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, "module" | "serial" | "renderResult"> & { selected: CatalogScenario; busy: boolean }) {
   const run = useLabCommand<{ file: string; revision: string; scenarios: string[]; serial: string; address: string }>("lab_catalog_run");
   const [scope, setScope] = useState("single");
@@ -77,6 +112,7 @@ function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, 
   const target = fresh ? "" : serial;
   const actions = selected.actions.map((id) => module.actions.find((a) => a.id === id)!);
   const last = selected.last;
+  const checked = checkedIds(actions, last);
   const baseline = last?.baseline;
   const verified = baseline?.simulation?.verified ?? baseline?.verifiedAfter;
   return (
@@ -124,8 +160,10 @@ function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, 
                 ? verified ? "Local submission verified" : "Local submission unverified"
                 : verified ? "Fixture verified after last run" : "Fixture check failed after last run"}
               <span className="text-muted">{baseline.environment} · {baseline.fixture}</span>
+              {baseline.androidConnectivity === "simulated" && <span className="text-warn">Simulated Android connectivity</span>}
             </span>
           )}
+          {checked.length > 0 && <MapComparison key={last?.startedAt} ids={checked} app={module.app} />}
         </div>
       </div>
       {run.error != null && <ErrorBox message={qError(run.error) ?? "Could not run scenario"} compact className="mb-4" />}

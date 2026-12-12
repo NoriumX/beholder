@@ -12,6 +12,8 @@ A catalog module groups reusable actions and scenarios for one Android app. A sc
 
 The foreground package is verified. The starting conditions are instructions for the tester. Declare explicit checks for the screen and data that must be present. A passing check on a prepared screen covers that screen alone.
 
+Expand **Screen Map** in the last result to compare the distinct IDs that passed visibility checks with the current map for this package. Unique IDs occur on one named screen. Shared IDs appear on multiple screens and may need a second check to identify the right one. For missing IDs, capture the screen or verify that the ID is still current. Failed checks, text labels and unnamed screens do not add matches. The comparison cannot establish which screens the run visited.
+
 ## Run checks together
 
 When another read-only scenario stays on the same screen, **Run scope** offers the compatible scenarios for that feature or across features in the module. The selected scenario runs first. Expand the other scenarios to inspect their steps and review all data prerequisites before starting. Lab uses the same open screen and records each result separately. The scenario chooser shows each last result, including cases that have never run.
