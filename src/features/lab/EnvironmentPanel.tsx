@@ -14,10 +14,11 @@ import type { RouteStatus } from "../../store/types";
 import { RunRecipe } from "./RunSettings";
 import { useLabSession } from "./setupStore";
 import {
+  accountFields,
   environmentTitle,
   fromRecipe,
   isSecretName,
-  looksSecret,
+  secretLabel,
   stored,
   toRecipe,
 } from "./environment";
@@ -75,7 +76,7 @@ function Readiness({ env, serial, version }: { env: LabEnvironment; serial: stri
   );
 }
 
-function SecretRow({ name, isSet }: { name: string; isSet: boolean }) {
+function SecretRow({ name, isSet, onSaved }: { name: string; isSet: boolean; onSaved: () => void }) {
   const [value, setValue] = useState("");
   const save = useLabCommand<{ name: string; value: string }>("lab_set_secret");
   return (
@@ -84,17 +85,17 @@ function SecretRow({ name, isSet }: { name: string; isSet: boolean }) {
       onSubmit={(e) => {
         e.preventDefault();
         if (!value) return;
-        save.mutate({ name, value }, { onSuccess: () => setValue(""), onError: fail(`Could not save ${name}`) });
+        save.mutate({ name, value }, { onSuccess: () => { setValue(""); onSaved(); }, onError: fail("Could not save this value") });
       }}
     >
       <div className="min-w-0 flex-1">
         <Input
-          label={`${name} ${isSet ? "(set)" : "(missing)"}`}
+          label={`${secretLabel(name)} ${isSet ? "(saved)" : ""}`.trim()}
           mono
-          type={looksSecret(name) ? "password" : "text"}
+          type="password"
           autoComplete="off"
           value={value}
-          placeholder={isSet ? "Saved. Type to replace" : "Not set"}
+          placeholder={isSet ? "Type to replace" : name.endsWith("_USER") ? "User ID or employee number" : "Enter value"}
           onChange={(e) => setValue(e.target.value)}
         />
       </div>
@@ -107,15 +108,37 @@ function SecretRow({ name, isSet }: { name: string; isSet: boolean }) {
 
 function AccountCard({ env, lab, save }: { env: LabEnvironment; lab: Lab; save: (next: LabEnvironment) => void }) {
   const [adding, setAdding] = useState("");
-  const names = [...new Set([...(env.secrets ?? []), ...(env.secretsNeeded ?? [])])];
+  const names = accountFields(env);
   const set = lab.secretsSet ?? [];
+  const unsupported = env.secrets?.some((name) => !isSecretName(name));
   const valid = isSecretName(adding) && !names.includes(adding);
   return (
     <Section title="Test account" icon={User} hint="stays on this Mac, ignored by git">
-      {names.length === 0 && <p className="px-3.5 pt-3 text-[12px] text-muted">Add the names your tests type with {"{{secret:NAME}}"}.</p>}
-      {names.map((name) => (
-        <SecretRow key={name} name={name} isSet={set.includes(name)} />
-      ))}
+      <p className="px-3.5 pt-3 text-[12px] text-muted">Save the user ID and password separately. Tests refer to the names above each field.</p>
+      {unsupported && (
+        <div role="alert" className="mx-3.5 mt-2 flex items-center gap-3 rounded-lg bg-warn/10 p-3 text-[12px] text-warn">
+          <p className="flex-1">Argent cannot resolve a key starting with a digit. Save both login fields, then unlink unsupported names. Stored values stay on this Mac.</p>
+          <Button
+            size="sm"
+            disabled={!names.slice(0, 2).every((name) => set.includes(name))}
+            onClick={() => save({ ...env, secrets: names })}
+          >
+            Unlink unsupported names
+          </Button>
+        </div>
+      )}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,310px),1fr))]">
+        {names.map((name) => (
+          <SecretRow
+            key={name}
+            name={name}
+            isSet={set.includes(name)}
+            onSaved={() => {
+              if (!env.secrets?.includes(name)) save({ ...env, secrets: [...(env.secrets ?? []), name] });
+            }}
+          />
+        ))}
+      </div>
       <form
         className="flex items-end gap-2 border-t border-line px-3.5 py-2.5"
         onSubmit={(e) => {
@@ -126,7 +149,12 @@ function AccountCard({ env, lab, save }: { env: LabEnvironment; lab: Lab; save: 
         }}
       >
         <div className="min-w-0 flex-1">
-          <Input mono aria-label="New secret name" placeholder="APP_USER" value={adding} onChange={(e) => setAdding(e.target.value.toUpperCase())} />
+          <Input mono label="Additional key name" placeholder="APP_API_KEY" value={adding} onChange={(e) => setAdding(e.target.value.toUpperCase())} />
+          {adding && !valid && (
+            <span className="mt-1 block text-[11px] text-warn" role="status">
+              {names.includes(adding) ? "This key already has a field." : "Use a name like APP_PIN. Enter the value after adding the key."}
+            </span>
+          )}
         </div>
         <Button type="submit" size="sm" icon={Plus} disabled={!valid}>
           Add

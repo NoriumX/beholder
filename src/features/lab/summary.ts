@@ -38,6 +38,25 @@ export function testState(test: LabTest, running: LabRunning | null): RowState {
   return test.last.ok ? "pass" : "fail";
 }
 
+export function overallState(test: LabTest, running: LabRunning | null, matrix?: LabMatrix): RowState {
+  if (!matrix?.rows?.length) return testState(test, running);
+  const states = matrix.rows.map((row) => rowState(matrix, row, running));
+  if (states.includes("running")) return "running";
+  if (states.includes("fail")) return "fail";
+  if (states.includes("queued")) return "queued";
+  return states.includes("never") ? "never" : "pass";
+}
+
+export function failingRows(matrix: LabMatrix, running: LabRunning | null) {
+  return (matrix.rows ?? []).filter((row) => rowState(matrix, row, running) === "fail").map((row) => row.name);
+}
+
+export function matchesTest(test: LabTest, matrix: LabMatrix | undefined, query: string) {
+  const term = query.trim().toLowerCase();
+  return !term || [testName(test.path), test.app, ...(test.plan ?? []).map((step) => step.id), ...(matrix?.rows ?? []).map((row) => row.name)]
+    .some((text) => text?.toLowerCase().includes(term));
+}
+
 export function testName(path: string): string {
   return path.replace(/^\.argent\/e2e\//, "").replace(/\.yaml$/, "");
 }

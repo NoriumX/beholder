@@ -287,6 +287,7 @@ pub fn run() {
             commands::lab::lab_delete_matrix,
             commands::lab::lab_set_rows,
             commands::lab::lab_create_test,
+            commands::lab::lab_create_map_test,
             commands::lab::lab_make_value,
             commands::lab::lab_delete_test,
             commands::lab::lab_open,

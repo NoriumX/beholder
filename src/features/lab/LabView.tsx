@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Copy, ExternalLink, FileText, FlaskConical, FolderOpen, Layers, LogIn, Play, Plus, ShieldX, Square, Trash2, Wand2 } from "lucide-react";
+import { Copy, ExternalLink, FileText, FlaskConical, FolderOpen, Layers, LogIn, Play, Plus, Search, ShieldX, Square, Trash2, Wand2, Waypoints } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { ErrorBox } from "../../components/ui/ErrorBox";
+import { Input } from "../../components/ui/Input";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { EmptyState } from "../../components/ui/primitives";
 import { toast } from "../../components/ui/toast";
 import { invoke, pickFolder } from "../../lib/tauri";
@@ -19,16 +21,20 @@ import { useLabSession, useLabSetup, useRunEnvironment } from "./setupStore";
 import { environmentTitle, missingSecrets, recordPrompt, scenarioName, toRecipe } from "./environment";
 import { RowsTable } from "./RowsTable";
 import { ValuesPanel } from "./ValuesPanel";
+import { StartingState, TestPlan } from "./TestPlan";
 import { resolveApk, useRemoteBuilds } from "./RunSettings";
 import {
   failedStep,
+  failingRows,
   groupTests,
   testLabel,
   isRunActive,
   lastRunOf,
   matrixName,
+  matchesTest,
   matrixStats,
   nextRowName,
+  overallState,
   seconds,
   requestFailed,
   stepNumber,
@@ -432,6 +438,7 @@ function TestPanel({
   const busy = isRunActive(running);
   const empty = test.steps === 0;
   const failing = stats ? rows.find((_, i) => stats.states[i] === "fail") : undefined;
+  const retries = matrix ? failingRows(matrix, running) : [];
   const current = rows.find((r) => r.name === selected) ?? failing ?? rows.find((r) => r.last) ?? rows[0];
   const last = matrix ? (current?.last ?? null) : test.last;
   const picked = (test.values ?? []).find((v) => `${v.kind}:${v.name}` === value);
@@ -443,7 +450,7 @@ function TestPanel({
   const runLabel = downloading ? "Downloading app" : matrix && rows.length > 1 ? `Run ${rows.length} variants` : "Run test";
 
   return (
-    <div className="min-w-0 flex-1 overflow-auto px-6 py-5">
+    <div className="anim-view-enter min-w-0 flex-1 overflow-auto px-6 py-5">
       <RunBar running={running} />
       <Header
         title={testName(test.path).split("/").pop() ?? test.path}
@@ -487,10 +494,22 @@ function TestPanel({
         </Button>
       </Header>
 
+      {env && test.app && env.app !== test.app && (
+        <p className="mb-4 rounded-lg bg-warn/10 px-3 py-2 text-[12px] text-warn" role="alert">
+          This test launches {test.app}. The selected environment prepares {env.app}. Check Run in before starting.
+        </p>
+      )}
       <div className="mb-4 flex flex-col gap-2.5 rounded-[10px] bg-surface px-4 py-3.5 ring-1 ring-line">
         {stats && rows.length > 1 ? (
           <>
-            <Verdict stats={stats} last={lastRunOf(rows)} />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Verdict stats={stats} last={lastRunOf(rows)} />
+              {matrix && retries.length > 0 && !busy && (
+                <Button size="sm" icon={Play} disabled={pending} onClick={() => start({ matrix: matrix.file, rows: retries }, apk)}>
+                  Rerun {retries.length} failed
+                </Button>
+              )}
+            </div>
             <ResultsBar states={stats.states} names={rows.map((r) => r.name)} onPick={setSelected} />
           </>
         ) : (
@@ -507,9 +526,9 @@ function TestPanel({
               <span className="font-mono">{stepText(broken)}</span>
               {broken.reason && <span className="block truncate text-[11px] text-muted">{broken.reason}</span>}
             </span>
-            {failing && rows.length > 1 && (
-              <Button size="sm" icon={Play} disabled={pending} onClick={() => matrix && start({ matrix: matrix.file, rows: [failing.name] }, apk)}>
-                Run again
+            {failing && rows.length > 1 && current !== failing && (
+              <Button size="sm" onClick={() => setSelected(failing.name)}>
+                Show failure
               </Button>
             )}
           </div>
@@ -520,22 +539,27 @@ function TestPanel({
 
       {empty && <RecordCard dir={lab.dir} test={test.path} env={env} />}
 
-      {matrix?.prerequisite && (
-        <p className="mb-4 rounded-[8px] bg-surface-2 px-3.5 py-2.5 text-[12px] text-txt/90">
-          <span className="font-semibold">Starts from: </span>
-          {matrix.prerequisite}
-        </p>
-      )}
+      <StartingState test={test} variant={matrix?.prerequisite} clearData={env?.clear_data} />
 
       <BeforeEachTest env={env} onEdit={onEditEnvironment} />
 
-      {!empty && (
+      {Boolean(test.plan?.length) && (
+        <details open={!last} className="group mb-4 rounded-[10px] bg-surface ring-1 ring-line">
+          <summary className="focus-ring cursor-pointer px-3.5 py-2.5 text-[13px] font-semibold group-open:border-b group-open:border-line">
+            Test plan
+            <span className="ml-2 text-[12px] font-normal text-muted">Review steps before running</span>
+          </summary>
+          <TestPlan test={test} />
+        </details>
+      )}
+
+      {!empty && Boolean(test.values?.length) && (
         <Card title={rows.length > 1 && current ? `Values · ${current.name}` : "Values"} hint={last ? "what this test uses; click one to see its steps" : "what this test uses; run it once to see the steps"}>
           <ValuesPanel test={test} row={current} last={last} selected={value} onSelect={setValue} onMakeValue={make} />
         </Card>
       )}
 
-      {!empty && (
+      {!empty && (matrix || Boolean(test.values?.length)) && (
         <VariantsCard
           test={test}
           matrix={matrix}
@@ -548,7 +572,9 @@ function TestPanel({
         />
       )}
 
-      <StepsCard title={matrix && rows.length > 1 && current ? `Steps · ${current.name}` : "Steps"} last={last} empty="Run the test to see its steps and the requests each one sent." marked={picked ? valueSteps(picked, last) : []} />
+      {(last || !test.plan?.length) && (
+        <StepsCard title={matrix && rows.length > 1 && current ? `Steps · ${current.name}` : "Steps"} last={last} empty="Run the test to see its steps and the requests each one sent." marked={picked ? valueSteps(picked, last) : []} />
+      )}
     </div>
   );
 }
@@ -579,7 +605,14 @@ function FolderCard({ dir }: { dir?: string }) {
 export function LabView() {
   const lab = useLab();
   const serial = useTraffic((s) => s.targetSerial);
-  const [selection, setSelection] = useState<Selection>(null);
+  const [selection, setSelection] = useState<Selection>(() => {
+    const id = useLabSession.getState().pendingTest;
+    return id ? { kind: "test", id } : null;
+  });
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<"all" | "fail" | "never">("all");
+  const setView = useTraffic((s) => s.setActiveView);
+  useEffect(() => { useLabSession.getState().selectTest(null); }, []);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const createTest = useLabCommand<{ name: string; app: string | null }, string>("lab_create_test");
@@ -622,6 +655,11 @@ export function LabView() {
   const suite = selection?.kind === "suite" ? suites.find((x) => x.file === selection.id) : undefined;
   const environment = selection?.kind === "environment" ? environments.find((e) => e.file === selection.id) : undefined;
   const signIns = new Set(environments.map((e) => e.sign_in).filter((x): x is string => Boolean(x)));
+  const matrices = new Map(data.matrices.map((m) => [m.test, m]));
+  const filtered = data.tests.filter((t) => {
+    const matrix = matrices.get(t.path);
+    return !signIns.has(t.path) && matchesTest(t, matrix, search) && (filter === "all" || overallState(t, running, matrix) === filter);
+  });
   const test =
     selection?.kind === "test"
       ? data.tests.find((t) => t.path === selection.id)
@@ -670,8 +708,18 @@ export function LabView() {
         <SectionTitle onAdd={() => setDialog({ kind: "newTest", folder: "" })} addLabel="New test">
           Tests
         </SectionTitle>
-        {data.tests.length === 0 && <p className="px-2.5 py-1 text-[12px] text-muted">Record a test with Argent; it appears here.</p>}
-        {groupTests(data.tests.filter((t) => !signIns.has(t.path))).map((group) => (
+        <Button icon={Waypoints} variant="subtle" className="mb-2 w-full text-accent" onClick={() => setView("screenmap")}>
+          Create from screen map
+        </Button>
+        {data.tests.length > 0 && (
+          <div className="mb-2 flex flex-col gap-2">
+            <Input type="search" aria-label="Search tests" placeholder="Find test, variant or ID" value={search} trailingIcon={Search} onChange={(e) => setSearch(e.target.value)} />
+            <SegmentedControl ariaLabel="Filter tests" className="justify-evenly" value={filter} onChange={setFilter}
+              options={[{ value: "all", label: "All" }, { value: "fail", label: "Failed" }, { value: "never", label: "Not run" }]} />
+          </div>
+        )}
+        {!filtered.length && <p className="px-2.5 py-1 text-[12px] text-muted">{search || filter !== "all" ? "No matching tests" : "Choose a mapped screen or use + to start a blank test."}</p>}
+        {groupTests(filtered).map((group) => (
           <div key={group.folder || "."}>
             {group.folder && (
               <button
@@ -686,7 +734,8 @@ export function LabView() {
             )}
             {!collapsed[group.folder] &&
               group.tests.map((t) => {
-                const label = testLabel(t, running, undefined, data.matrices.find((x) => x.test === t.path));
+                const matrix = matrices.get(t.path);
+                const label = testLabel(t, running, undefined, matrix);
                 return (
                   <button
                     key={t.path}
@@ -699,7 +748,7 @@ export function LabView() {
                       t.path === test?.path && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]",
                     )}
                   >
-                    <span className={clsx("h-[7px] w-[7px] shrink-0 rounded-full", t.steps === 0 ? "ring-1 ring-muted" : STATE_DOT[testState(t, running)])} aria-hidden="true" />
+                    <span className={clsx("h-[7px] w-[7px] shrink-0 rounded-full", t.steps === 0 ? "ring-1 ring-muted" : STATE_DOT[overallState(t, running, matrix)])} aria-hidden="true" />
                     <span className="min-w-0 flex-1 truncate">{testName(t.path).split("/").pop()}</span>
                     <span className={clsx("text-[11px]", label.tone)}>{label.text}</span>
                   </button>

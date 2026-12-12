@@ -1,10 +1,13 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
+import { Maximize, Minus, Plus } from "lucide-react";
+import { Button } from "../../components/ui/Button";
 import { useScreenshot } from "../../queries/screenmap";
+import { ElementMap } from "./ElementMap";
 import { layoutScreenMap, NODE_HEIGHT, NODE_WIDTH, SHOT_HEIGHT } from "./layout";
 import type { PlacedEdge } from "./layout";
-import { isNewThisSession, matchesFilter, plural, tappedElements } from "./summary";
-import type { MapFilter, Screen, ScreenMap } from "./types";
+import { isNewThisSession, plural, tappedElements } from "./summary";
+import type { Screen, ScreenMap } from "./types";
 
 const NEUTRAL = "color-mix(in srgb, var(--muted) 55%, var(--line))";
 const GLOW = "drop-shadow(0 0 3px var(--accent))";
@@ -24,6 +27,7 @@ function ScreenNode({
   x,
   y,
   selected,
+  order,
   dimmed,
   isNew,
   onSelect,
@@ -33,6 +37,7 @@ function ScreenNode({
   x: number;
   y: number;
   selected: boolean;
+  order: number;
   dimmed: boolean;
   isNew: boolean;
   onSelect: (name: string) => void;
@@ -46,14 +51,23 @@ function ScreenNode({
       title={screen.name}
       onClick={() => onSelect(screen.name)}
       className={clsx(
-        "press focus-ring absolute flex flex-col overflow-hidden rounded-[8px] border text-left transition-opacity",
+        "press focus-ring absolute flex flex-col overflow-hidden rounded-[12px] border text-left shadow-[var(--shadow-2)] hover:border-accent",
         screen.visits === 0 ? "border-dashed border-muted/60 bg-transparent text-muted" : "border-line bg-surface-2 text-txt",
         selected && "ring-2 ring-accent",
+        order > 0 && !selected && "border-accent",
       )}
       style={{ left: x, top: y, width: NODE_WIDTH, height: NODE_HEIGHT, opacity: dimmed ? 0.28 : 1 }}
     >
       <span className="relative block w-full shrink-0 border-b border-line bg-surface" style={{ height: SHOT_HEIGHT }}>
-        {shot != null && <img src={shot} alt="" className="h-full w-full object-cover object-top" />}
+        {shot != null ? <img src={shot} alt="" className="h-full w-full object-cover object-top" /> : <ElementMap screen={screen} />}
+        {order > 0 && (
+          <span
+            className="anim-pop-in absolute left-2 top-2 grid size-6 place-items-center rounded-full bg-accent text-[12px] font-semibold text-accent-fg shadow-[var(--shadow-2)]"
+            style={{ animationDelay: `${Math.min(order - 1, 6) * 55}ms` }}
+          >
+            {order}
+          </span>
+        )}
         {isNew && (
           <span className="absolute right-1.5 top-1.5 rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-semibold leading-none text-accent-fg">
             New
@@ -108,9 +122,7 @@ function EdgeLines({ edge, touches, dimmed }: { edge: PlacedEdge; touches: boole
       )}
       {!twoWay && <circle cx={edge.start.x} cy={edge.start.y} r={3.5} style={{ fill: color }} />}
       <Chevron x={edge.end.x} y={edge.end.y} angle={edge.endAngle} color={color} glow={touches && edge.seen} />
-      {twoWay && (
-        <Chevron x={edge.start.x} y={edge.start.y} angle={edge.startAngle + 180} color={color} glow={touches && edge.seen} />
-      )}
+      {twoWay && <Chevron x={edge.start.x} y={edge.start.y} angle={edge.startAngle + 180} color={color} glow={touches && edge.seen} />}
     </g>
   );
 }
@@ -135,71 +147,94 @@ function Pill({ text, x, y, active, dimmed, title }: { text: string; x: number; 
 export function ScreenGraph({
   map,
   selected,
-  filter,
+  matches,
+  path,
   sessionStartedAt,
   onSelect,
 }: {
   map: ScreenMap;
   selected: string | null;
-  filter: MapFilter;
+  matches: Set<string>;
+  path: string[];
   sessionStartedAt: number | null;
   onSelect: (name: string) => void;
 }) {
   const layout = useMemo(() => layoutScreenMap(map), [map]);
-  const byName = useMemo(() => new Map(map.screens.map((s) => [s.name, s])), [map]);
-  const matches = (name: string) => {
-    const screen = byName.get(name);
-    return screen != null && matchesFilter(screen, filter, sessionStartedAt);
-  };
+  const viewport = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState(1);
+  const order = new Map(path.map((name, i) => [name, i + 1]));
+  const edges = layout.edges.map((edge) => {
+    const { from, to } = edge.transition;
+    const start = order.get(from);
+    const end = order.get(to);
+    const forward = start != null && end === start + 1;
+    const backward = edge.back != null && end != null && start === end + 1;
+    const touches = Boolean(forward || backward || (!path.length && (selected === from || selected === to)));
+    const dimmed = !touches && ((!matches.has(from) && !matches.has(to)) || path.length > 1);
+    return { edge, touches, dimmed, forward, backward, key: JSON.stringify([from, to]) };
+  });
+  useEffect(() => {
+    if (selected) viewport.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [selected, zoom]);
+  function fit() {
+    const el = viewport.current;
+    if (el) setZoom(Math.min(1, el.clientWidth / layout.width, (el.clientHeight - 54) / layout.height));
+  }
   return (
-    <div role="region" aria-label="Screen graph" tabIndex={0} className="focus-ring min-h-0 min-w-0 flex-1 overflow-auto">
-      <div className="relative" style={{ width: layout.width, height: layout.height }}>
-        <svg width={layout.width} height={layout.height} className="absolute inset-0" aria-hidden="true">
-          {layout.edges.map((edge) => {
-            const ends = [edge.transition.from, edge.transition.to];
+    <div className="map-canvas relative min-h-0 min-w-0 flex-1">
+      <div
+        ref={viewport}
+        role="region"
+        aria-label="Screen graph"
+        tabIndex={0}
+        className="focus-ring grid h-full scroll-pb-14 overflow-auto pb-14 motion-safe:scroll-smooth"
+      >
+        <div className="relative m-auto" style={{ width: layout.width, height: layout.height, zoom }}>
+          <svg width={layout.width} height={layout.height} className="absolute inset-0" aria-hidden="true">
+            {edges.map(({ key, edge, touches, dimmed }) => (
+              <EdgeLines key={key} edge={edge} touches={touches} dimmed={dimmed} />
+            ))}
+          </svg>
+          {layout.nodes.map(({ screen, x, y }) => (
+            <ScreenNode
+              key={screen.name}
+              app={map.app}
+              screen={screen}
+              x={x}
+              y={y}
+              selected={selected === screen.name}
+              order={order.get(screen.name) ?? 0}
+              dimmed={!matches.has(screen.name) && !order.has(screen.name)}
+              isNew={isNewThisSession(screen, sessionStartedAt)}
+              onSelect={onSelect}
+            />
+          ))}
+          {edges.map(({ key, edge, dimmed, forward, backward }) => {
             return (
-              <EdgeLines
-                key={JSON.stringify(ends)}
-                edge={edge}
-                touches={selected != null && ends.includes(selected)}
-                dimmed={filter !== "all" && !ends.some(matches)}
-              />
+              <div key={key}>
+                <Pill text={edge.label} title={edge.label} x={edge.anchor.x} y={edge.anchor.y} active={forward} dimmed={dimmed} />
+                {edge.backLabel != null && (
+                  <Pill text={edge.backLabel} title={edge.backLabel} x={edge.anchor.x} y={edge.anchor.y + 20} active={backward} dimmed={dimmed} />
+                )}
+              </div>
             );
           })}
-        </svg>
-        {layout.nodes.map(({ screen, x, y }) => (
-          <ScreenNode
-            key={screen.name}
-            app={map.app}
-            screen={screen}
-            x={x}
-            y={y}
-            selected={selected === screen.name}
-            dimmed={!matches(screen.name)}
-            isNew={isNewThisSession(screen, sessionStartedAt)}
-            onSelect={onSelect}
-          />
-        ))}
-        {layout.edges.map((edge) => {
-          const ends = [edge.transition.from, edge.transition.to];
-          const touches = selected != null && ends.includes(selected);
-          const dimmed = filter !== "all" && !ends.some(matches);
-          return (
-            <div key={JSON.stringify(ends)}>
-              <Pill text={edge.label} title={edge.label} x={edge.anchor.x} y={edge.anchor.y} active={touches} dimmed={dimmed} />
-              {edge.backLabel != null && (
-                <Pill
-                  text={edge.backLabel}
-                  title={edge.backLabel}
-                  x={edge.anchor.x}
-                  y={edge.anchor.y + 20}
-                  active={touches}
-                  dimmed={dimmed}
-                />
-              )}
-            </div>
-          );
-        })}
+        </div>
+      </div>
+      <div className="absolute bottom-3 left-3 flex items-center gap-0.5 rounded-[10px] bg-surface p-1 shadow-[var(--shadow-2)] ring-1 ring-line">
+        <Button size="icon" icon={Minus} aria-label="Zoom out" disabled={zoom <= 0.25} onClick={() => setZoom(Math.max(0.25, zoom - 0.15))} />
+        <button
+          type="button"
+          aria-label="Actual size"
+          title="Actual size"
+          onClick={() => setZoom(1)}
+          className="focus-ring w-12 rounded-md py-1 text-[11px] tabular-nums hover:bg-surface-2"
+        >
+          {zoom === 1 ? "1×" : `${Math.round(zoom * 100)}%`}
+        </button>
+        <Button size="icon" icon={Plus} aria-label="Zoom in" disabled={zoom >= 1.6} onClick={() => setZoom(Math.min(1.6, zoom + 0.15))} />
+        <span className="mx-1 h-4 w-px bg-line" />
+        <Button size="icon" icon={Maximize} aria-label="Fit map" title="Fit map" onClick={fit} />
       </div>
     </div>
   );

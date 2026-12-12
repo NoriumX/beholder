@@ -58,8 +58,7 @@ export function NewTestDialog({
   return (
     <DialogShell title="New test" submitLabel="Create" onClose={onClose} onSubmit={() => onCreate(name, app)} disabled={!valid}>
       <p className="rounded-[8px] bg-surface-2 px-3 py-2 text-[12px] text-txt/90">
-        Beholder runs tests; it does not record them. After creating the file, an AI agent with Argent (Claude Code, Cursor, Codex) records the steps
-        while it uses the app. You can also write the YAML by hand.
+        Start with a blank file and record steps with Argent, or edit the YAML by hand. To reuse a captured path, choose Create from screen map in Lab.
       </p>
       <Input label="Name, folders allowed" mono autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="orders/create-order" />
       <Input label="App package it opens (optional)" mono value={app} onChange={(e) => setApp(e.target.value)} placeholder="com.example.app" />

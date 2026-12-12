@@ -44,11 +44,22 @@ export function missingSecrets(env: LabEnvironment, set: string[] = []): string[
 }
 
 export function isSecretName(name: string): boolean {
-  return /^[A-Z0-9_]+$/.test(name);
+  return /^[A-Z_][A-Z0-9_]*$/.test(name);
 }
 
-export function looksSecret(name: string): boolean {
-  return /PASS|TOKEN|KEY|SECRET/.test(name);
+export function accountFields(env: Pick<LabEnvironment, "file" | "secrets" | "secretsNeeded">): string[] {
+  const existing = [...(env.secretsNeeded ?? []), ...(env.secrets ?? [])].filter(isSecretName);
+  const login = existing.find((s) => /_(USER|PASSWORD)$/.test(s));
+  const fallback = environmentName(env.file).toUpperCase().replace(/-/g, "_");
+  const prefix = login?.replace(/_(USER|PASSWORD)$/, "") ?? (isSecretName(fallback) ? fallback : `APP_${fallback}`);
+  return [...new Set([`${prefix}_USER`, `${prefix}_PASSWORD`, ...existing])];
+}
+
+export function secretLabel(name: string): string {
+  if (!isSecretName(name)) return "Custom secret";
+  if (name.endsWith("_USER")) return `User ID · ${name}`;
+  if (name.endsWith("_PASSWORD")) return `Password · ${name}`;
+  return name;
 }
 
 export function guardPath(path: string): string {
@@ -67,7 +78,7 @@ export function scenarioName(test: string, taken: string[]): string {
 
 export function recordPrompt(dir: string, test: string, env?: LabEnvironment): string {
   const app = env?.app ? ` of ${env.app}` : "";
-  const secrets = (env?.secrets ?? []).map((s) => `{{secret:${s}}}`).join(", ");
+  const secrets = (env?.secrets ?? []).filter(isSecretName).map((s) => `{{secret:${s}}}`).join(", ");
   const signIn = env?.sign_in && env.sign_in !== test ? ` It starts already signed in (${env.sign_in} runs first).` : secrets ? ` Use ${secrets} for the account.` : "";
   return `Use Argent to record the e2e test ${test} in ${dir} on the running Android emulator: walk the flow${app} once while recording, check each screen as it appears, and save it to that file.${signIn}`;
 }

@@ -60,17 +60,16 @@ fn strip_empty(value: &Value) -> Option<Value> {
     }
 }
 
-fn validate(env: &Value) -> Result<(), String> {
+fn validate(env: &Value, existing: &[Value]) -> Result<(), String> {
     let app = env["app"].as_str().unwrap_or_default();
     crate::lab::valid_app(app)?;
     for (key, kind) in [("grant", "permission"), ("secrets", "secret")] {
         for item in env[key].as_array().into_iter().flatten() {
             let text = item.as_str().unwrap_or_default();
-            let ok = match kind {
-                "secret" => valid_secret_name(text),
-                _ => !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_'),
-            };
-            if !ok {
+            if kind == "secret" && !valid_secret_name(text) && !existing.contains(item) {
+                return Err("Use a key name starting with a letter or underscore. Enter the user ID as its value.".into());
+            }
+            if kind == "permission" && (text.is_empty() || !text.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')) {
                 return Err(format!("invalid {kind}: {text:?}"));
             }
         }
@@ -97,7 +96,9 @@ pub fn save(dir: &Path, file: &str, env: &Value) -> Result<String, String> {
     if let Some(map) = env.as_object_mut() {
         map.remove("file");
     }
-    validate(&env)?;
+    let previous = load(dir, file).ok();
+    let existing = previous.as_ref().and_then(|e| e["secrets"].as_array()).map_or(&[][..], Vec::as_slice);
+    validate(&env, existing)?;
     let text = toml::to_string(&env).map_err(|e| format!("{rel}: {e}"))?;
     std::fs::create_dir_all(dir.join("environments")).map_err(|e| e.to_string())?;
     std::fs::write(&path, text).map_err(|e| format!("{rel}: {e}"))?;
@@ -118,7 +119,8 @@ pub fn delete(dir: &Path, file: &str) -> Result<(), String> {
 }
 
 pub fn valid_secret_name(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    name.starts_with(|c: char| c.is_ascii_uppercase() || c == '_')
+        && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
 pub fn secret_refs(text: &str) -> Vec<String> {
@@ -175,7 +177,7 @@ pub fn secrets_set(dir: &Path, home: Option<&Path>) -> Vec<String> {
 
 pub fn set_secret(dir: &Path, name: &str, value: &str) -> Result<(), String> {
     if !valid_secret_name(name) {
-        return Err(format!("secret names use A-Z, 0-9 and _: {name:?}"));
+        return Err("Start the key name with A-Z or _. Use only A-Z, 0-9 and _.".into());
     }
     if value.contains('\n') || value.contains('\r') {
         return Err("a secret cannot contain a line break".into());
@@ -315,6 +317,26 @@ mod tests {
         assert!(!secrets_set(&dir, None).contains(&"ADVISOR_MX_USER".to_string()));
         assert!(set_secret(&dir, "lower", "x").is_err());
         assert!(set_secret(&dir, "A", "x\ny").is_err());
+    }
+
+    #[test]
+    fn numeric_account_ids_are_not_argent_secret_names() {
+        let dir = lab();
+        for name in ["123456", "1USER"] {
+            let error = set_secret(&dir, name, "unused").unwrap_err();
+            assert!(!error.contains(name));
+            assert!(save(&dir, "qa", &json!({"app": "com.example.app", "secrets": [name]})).is_err());
+        }
+        assert!(valid_secret_name("QA_USER_2"));
+        assert!(valid_secret_name("_QA"));
+        assert!(!dir.join(SECRETS).exists());
+        std::fs::create_dir_all(dir.join("environments")).unwrap();
+        std::fs::write(dir.join("environments/qa.toml"), "app = 'com.example.app'\nsecrets = ['123456']\n").unwrap();
+        let legacy = load(&dir, "qa").unwrap();
+        save(&dir, "qa", &legacy).unwrap();
+        assert_eq!(load(&dir, "qa").unwrap()["secrets"], legacy["secrets"]);
+        assert!(save(&dir, "qa", &json!({"app": "com.example.app", "secrets": ["123457"]})).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

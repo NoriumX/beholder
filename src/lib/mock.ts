@@ -257,6 +257,19 @@ const MOCK_STEPS: Record<string, Record<string, string[]>> = {
 
 const MOCK_LIVE_APP = "com.example.shop";
 
+const MOCK_ARRIVALS: Record<string, Record<string, { from: string; tap: string | null }>> = {
+  "com.example.shop": {
+    CATALOG: { from: "HOME", tap: "btn_category_0" },
+    PRODUCT: { from: "CATALOG", tap: "btn_product_0" },
+    CART: { from: "HOME", tap: "btn_cart" },
+    CHECKOUT: { from: "CART", tap: null },
+  },
+  "com.example.fleet": {
+    TRIPS: { from: "DASHBOARD", tap: "tab_trips" },
+    MAP: { from: "DASHBOARD", tap: "tab_map" },
+  },
+};
+
 export function createScreenMapMock(now: () => number = Date.now) {
   const removed = new Set<string>();
   const builders: Record<string, (at: number) => ScreenMap> = {
@@ -299,6 +312,7 @@ export function createScreenMapMock(now: () => number = Date.now) {
             map,
             projectError: null,
             steps: MOCK_STEPS[map.app] ?? {},
+            arrivals: MOCK_ARRIVALS[map.app] ?? {},
             live,
             sessionStartedAt: live ? at - 8 * 60_000 : null,
             tapError: null,

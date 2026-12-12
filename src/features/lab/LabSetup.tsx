@@ -15,7 +15,7 @@ import { useLocalApksQuery } from "../../queries/apks";
 import { useTraffic } from "../../store/traffic";
 import { testName } from "./summary";
 import { useLabSession, useLabSetup, useRunEnvironment } from "./setupStore";
-import { environmentTitle } from "./environment";
+import { accountFields, environmentTitle, secretLabel, stored } from "./environment";
 import { type ApkChoice, sortApks, suggestName } from "./apkChoice";
 import type { LabEnvironment } from "./types";
 
@@ -39,25 +39,6 @@ const PERMISSIONS = [
   { value: "android.permission.CAMERA", label: "Camera" },
   { value: "android.permission.POST_NOTIFICATIONS", label: "Notifications" },
 ];
-
-function envName(file: string): string {
-  return (file.split("/").pop() ?? file).replace(/\.toml$/, "");
-}
-
-function secretPrefix(file: string): string {
-  return envName(file).toUpperCase().replace(/-/g, "_");
-}
-
-function isSensitive(name: string): boolean {
-  return /PASSWORD|PASS|TOKEN|KEY/.test(name.toUpperCase());
-}
-
-function toPayload(env: LabEnvironment): Omit<LabEnvironment, "file" | "secretsNeeded"> {
-  const rest: Partial<LabEnvironment> = { ...env };
-  delete rest.file;
-  delete rest.secretsNeeded;
-  return rest as Omit<LabEnvironment, "file" | "secretsNeeded">;
-}
 
 async function copy(text: string) {
   await navigator.clipboard.writeText(text);
@@ -394,14 +375,14 @@ function SecretRow({ name, isSet, onSave }: { name: string; isSet: boolean; onSa
   return (
     <li className="flex items-end gap-2">
       <div className="w-[170px] shrink-0 pb-1.5">
-        <p className="truncate font-mono text-[12px] text-txt" title={name}>
-          {name}
+        <p className="truncate font-mono text-[12px] text-txt" title={secretLabel(name)}>
+          {secretLabel(name)}
         </p>
         <p className={clsx("text-[11px]", isSet ? "text-ok" : "text-warn")}>{isSet ? "Set" : "Missing"}</p>
       </div>
       <Input
-        aria-label={`Value for ${name}`}
-        type={isSensitive(name) ? "password" : "text"}
+        aria-label={`Value for ${secretLabel(name)}`}
+        type="password"
         value={value}
         onChange={(e) => setValue(e.target.value)}
         placeholder={isSet ? "Replace stored value" : "Value"}
@@ -428,8 +409,7 @@ function AccountStep({ env, secretsSet }: { env: LabEnvironment | undefined; sec
   const client = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   if (!env) return <Heading title="Test account">Choose an environment first.</Heading>;
-  const prefix = secretPrefix(env.file);
-  const names = [...new Set([`${prefix}_USER`, `${prefix}_PASSWORD`, ...(env.secretsNeeded ?? []), ...(env.secrets ?? [])])];
+  const names = accountFields(env);
 
   async function save(name: string, value: string) {
     if (!env) return;
@@ -437,7 +417,7 @@ function AccountStep({ env, secretsSet }: { env: LabEnvironment | undefined; sec
     try {
       await invoke("lab_set_secret", { name, value });
       const merged = [...new Set([...(env.secrets ?? []), ...names])];
-      await invoke<string>("lab_save_environment", { file: env.file, environment: { ...toPayload(env), secrets: merged } });
+      await invoke<string>("lab_save_environment", { file: env.file, environment: { ...stored(env), secrets: merged } });
       await client.invalidateQueries({ queryKey: labQueryKey });
     } catch (e) {
       setError(qError(e));
@@ -478,14 +458,14 @@ function ScenarioStep({
   const ready = useLabReady(env?.file, serial, updatedAt);
   const [error, setError] = useState<string | null>(null);
   if (!env) return <Heading title="Sign-in test">Choose an environment first.</Heading>;
-  const prefix = secretPrefix(env.file);
-  const prompt = `Record an Argent e2e test named sign-in in ${dir} for ${env.app}: open the app, sign in with {{secret:${prefix}_USER}} and {{secret:${prefix}_PASSWORD}}, and wait for the home screen.`;
+  const [user, password] = accountFields(env);
+  const prompt = `Record an Argent e2e test named sign-in in ${dir} for ${env.app}: open the app, sign in with {{secret:${user}}} and {{secret:${password}}}, and wait for the home screen.`;
 
   async function pick(test: string) {
     if (!env) return;
     setError(null);
     try {
-      await invoke<string>("lab_save_environment", { file: env.file, environment: { ...toPayload(env), sign_in: test } });
+      await invoke<string>("lab_save_environment", { file: env.file, environment: { ...stored(env), sign_in: test } });
       await client.invalidateQueries({ queryKey: labQueryKey });
     } catch (e) {
       setError(qError(e));
@@ -563,9 +543,7 @@ export function LabSetup() {
   const envFile = picked ?? active?.file ?? null;
   const env = environments.find((e) => e.file === envFile);
   const secretsSet = lab?.secretsSet ?? [];
-  const accountNames = env
-    ? [...new Set([`${secretPrefix(env.file)}_USER`, `${secretPrefix(env.file)}_PASSWORD`, ...(env.secretsNeeded ?? []), ...(env.secrets ?? [])])]
-    : [];
+  const accountNames = env ? accountFields(env) : [];
 
   const done = [
     Boolean(serial),

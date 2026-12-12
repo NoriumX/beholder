@@ -133,6 +133,16 @@ pub fn lab_create_test(agent: State<'_, AgentState>, name: String, app: Option<S
 }
 
 #[tauri::command]
+pub fn lab_create_map_test(
+    agent: State<'_, AgentState>,
+    name: String,
+    app: String,
+    path: Vec<bh_agent::lab::Checkpoint>,
+) -> Result<String, String> {
+    bh_agent::lab::create_map_test(&lab_dir(&agent.store)?, &name, &app, &path)
+}
+
+#[tauri::command]
 pub fn lab_make_value(agent: State<'_, AgentState>, test: String, literal: String, name: String) -> Result<(), String> {
     bh_agent::lab::make_value(&lab_dir(&agent.store)?, &test, &literal, &name)
 }
@@ -482,7 +492,7 @@ fn run_job(
         }
     }
     if let (true, Some(app_id), Some(runner), Some(target), Some(stats)) = (options.wait_updates, app_id, runner, serial, stats) {
-        wait_for_updates(store, runner, target, app_id, &stats.guard);
+        wait_for_updates(store, runner, target, app_id, &stats.guard).map_err(JobError::Failed)?;
     }
     if stopped(store) {
         return Ok(false);
@@ -519,10 +529,64 @@ fn run_job(
     Ok(result["ok"] == true)
 }
 
-fn wait_for_updates(store: &AgentStore, runner: &Arc<RealRunner>, serial: &str, app_id: &str, guard: &bh_proxy::RequestGuard) {
+#[derive(Debug, PartialEq)]
+enum UpdateState {
+    Checking,
+    Downloading,
+    Downloaded,
+    Applied,
+    Current,
+    Absent,
+    Unknown,
+}
+
+fn update_available(body: &str) -> Option<bool> {
+    let data: Value = serde_json::from_str(body).ok()?;
+    data.pointer("/update_info/is_available")?.as_bool()
+}
+
+fn update_state(paths: &[String], offered: Option<bool>, elapsed: u64, since_check: Option<u64>) -> UpdateState {
+    let first = paths.iter().position(|p| p.ends_with("/codepush/update_check") || p.ends_with("/codepush/report_status/download"));
+    let Some(first) = first else {
+        return if elapsed >= 30 { UpdateState::Absent } else { UpdateState::Checking };
+    };
+    let current = &paths[first..];
+    if current.iter().any(|p| p.ends_with("/codepush/report_status/deploy")) {
+        UpdateState::Applied
+    } else if current.iter().any(|p| p.ends_with("/codepush/report_status/download")) {
+        UpdateState::Downloaded
+    } else {
+        match offered {
+            Some(true) => UpdateState::Downloading,
+            Some(false) => UpdateState::Current,
+            None if since_check.is_some_and(|s| s >= 30) => UpdateState::Unknown,
+            None => UpdateState::Checking,
+        }
+    }
+}
+
+fn latest_offer(store: &AgentStore, began: u64) -> Option<bool> {
+    use bh_agent::store::{ReqQuery, StatusFilter};
+    let query = ReqQuery {
+        status: StatusFilter::All,
+        search: Some("/codepush/update_check".into()),
+        limit: 1,
+        ..Default::default()
+    };
+    let exchange = store.query_requests(&query).pop()?;
+    if exchange.request.started_at < began as f64 {
+        return None;
+    }
+    let response = exchange.response.filter(|r| r.status == 200)?;
+    let body = response.body.filter(|b| !b.truncated && !b.is_binary)?;
+    update_available(&body.text)
+}
+
+fn wait_for_updates(store: &AgentStore, runner: &Arc<RealRunner>, serial: &str, app_id: &str, guard: &bh_proxy::RequestGuard) -> Result<(), String> {
     let launch = |runner: &Arc<RealRunner>| {
         let _ = runner.run(&["-s", serial, "shell", "monkey", "-p", app_id, "-c", "android.intent.category.LAUNCHER", "1"]);
     };
+    let began = now_ms();
     guard.watch();
     phase(store, "Checking for app updates".into());
     launch(runner);
@@ -530,43 +594,55 @@ fn wait_for_updates(store: &AgentStore, runner: &Arc<RealRunner>, serial: &str, 
     let mut checked_at = None;
     let mut downloaded_at = None;
     let mut relaunched = false;
+    let mut offered = None;
     let outcome = loop {
         if stopped(store) {
-            break None;
+            break Ok(None);
         }
-        let elapsed = start.elapsed();
+        let elapsed = start.elapsed().as_secs();
         let seen = guard.seen();
-        let any = |needle: &str| seen.iter().any(|p| p.contains(needle));
-        if any("codepush/report_status/deploy") {
-            phase(store, "App update applied; waiting for the restart".into());
-            std::thread::sleep(std::time::Duration::from_secs(3));
-            break Some("applied");
-        }
-        if checked_at.is_none() && any("codepush/update_check") {
-            checked_at = Some(elapsed);
-        }
-        if downloaded_at.is_none() && any("codepush/report_status/download") {
-            downloaded_at = Some(elapsed);
-            phase(store, "Downloading an app update".into());
-        }
-        match (checked_at, downloaded_at) {
-            (None, _) if elapsed.as_secs() >= 20 => break Some("no CodePush requests"),
-            (Some(at), None) if (elapsed - at).as_secs() >= 10 => break Some("no update"),
-            (_, Some(at)) if !relaunched && (elapsed - at).as_secs() >= 20 => {
-                let _ = runner.run(&["-s", serial, "shell", "am", "force-stop", app_id]);
-                launch(runner);
-                relaunched = true;
+        if seen.iter().any(|p| p.ends_with("/codepush/update_check")) {
+            checked_at.get_or_insert(elapsed);
+            if offered.is_none() {
+                offered = latest_offer(store, began);
+                if offered == Some(true) {
+                    phase(store, "Downloading an app update".into());
+                }
             }
-            _ => {}
         }
-        if elapsed.as_secs() >= 120 {
-            warn(store, format!("{app_id} downloaded an update but never reported it applied within 2 minutes"));
-            break None;
+        match update_state(&seen, offered, elapsed, checked_at.map(|at| elapsed - at)) {
+            UpdateState::Applied => {
+                phase(store, "Waiting for the updated app to restart".into());
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                break Ok(Some("applied"));
+            }
+            UpdateState::Current => break Ok(Some("no update")),
+            UpdateState::Absent => break Ok(Some("no CodePush requests")),
+            UpdateState::Unknown => {
+                warn(store, "Could not read the app update check. Continuing after 30 seconds.".into());
+                break Ok(Some("unknown"));
+            }
+            UpdateState::Downloaded => {
+                if downloaded_at.is_none() {
+                    phase(store, "Waiting for the app to apply the update".into());
+                }
+                let at = downloaded_at.get_or_insert(elapsed);
+                if !relaunched && elapsed - *at >= 20 {
+                    let _ = runner.run(&["-s", serial, "shell", "am", "force-stop", app_id]);
+                    launch(runner);
+                    relaunched = true;
+                }
+            }
+            UpdateState::Checking | UpdateState::Downloading => {}
+        }
+        if elapsed >= 120 {
+            break Err(format!("{app_id} did not finish its update within 2 minutes. No test steps ran."));
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
     };
     guard.unwatch();
-    store.update_lab_run(|r| r["update"] = json!(outcome));
+    store.update_lab_run(|r| r["update"] = json!(outcome.as_ref().ok().copied().flatten()));
+    outcome.map(|_| ())
 }
 
 fn fixed_vars(vars: &Value) -> Value {
@@ -870,7 +946,9 @@ fn readiness(dir: &Path, env: &Value, lab: &Value, runner: Option<Arc<RealRunner
         "account",
         "Test account",
         missing.is_empty(),
-        if needed.is_empty() {
+        if needed.iter().any(|name| !bh_agent::lab_env::valid_secret_name(name)) {
+            "An unsupported key name needs attention in Test account".into()
+        } else if needed.is_empty() {
             "No secrets needed".into()
         } else if missing.is_empty() {
             format!("{} set", needed.join(", "))
@@ -903,7 +981,32 @@ fn readiness(dir: &Path, env: &Value, lab: &Value, runner: Option<Arc<RealRunner
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_version, strip_escapes, write_unrun};
+    use super::{UpdateState, parse_version, strip_escapes, update_available, update_state, write_unrun};
+
+    #[test]
+    fn a_slow_update_keeps_the_test_waiting_past_the_old_deadline() {
+        let check = "/v0.1/public/codepush/update_check".to_string();
+        let deploy = "/v0.1/public/codepush/report_status/deploy".to_string();
+        let download = "/v0.1/public/codepush/report_status/download".to_string();
+        let mut paths = vec![deploy.clone(), check.clone()];
+        let available = update_available(r#"{"update_info":{"is_available":true}}"#);
+        assert_eq!(update_state(&paths, available, 24, Some(13)), UpdateState::Downloading);
+        paths.push(download);
+        assert_eq!(update_state(&paths, available, 25, Some(14)), UpdateState::Downloaded);
+        paths.extend([deploy, check]);
+        assert_eq!(update_state(&paths, available, 27, Some(16)), UpdateState::Applied);
+    }
+
+    #[test]
+    fn only_an_explicit_negative_check_skips_the_grace_period() {
+        let paths = vec!["/codepush/update_check".to_string()];
+        let no = update_available(r#"{"update_info":{"is_available":false}}"#);
+        assert_eq!(update_state(&paths, no, 5, Some(1)), UpdateState::Current);
+        assert_eq!(update_state(&paths, update_available("truncated"), 5, Some(1)), UpdateState::Checking);
+        assert_eq!(update_state(&paths, None, 39, Some(30)), UpdateState::Unknown);
+        assert_eq!(update_state(&[], None, 30, None), UpdateState::Absent);
+        assert_eq!(update_state(&["/codepush/report_status/download".into()], None, 40, None), UpdateState::Downloaded);
+    }
 
     #[test]
     fn reads_argent_versions() {

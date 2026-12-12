@@ -650,10 +650,26 @@ pub fn merge(previous: ScreenMap, next: ScreenMap) -> ScreenMap {
     map.finish(app, generated_at)
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Arrival {
+    pub from: String,
+    pub tap: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Navigation {
+    pub steps: BTreeMap<String, Vec<String>>,
+    pub arrivals: BTreeMap<String, Arrival>,
+}
+
 pub fn steps(map: &ScreenMap) -> BTreeMap<String, Vec<String>> {
+    navigation(map).steps
+}
+
+pub fn navigation(map: &ScreenMap) -> Navigation {
     let launch = if map.app.is_empty() { "launch app".to_string() } else { format!("launch {}", map.app) };
     let seen: Vec<&Transition> = map.transitions.iter().filter(|t| t.count > 0).collect();
-    let mut result = BTreeMap::new();
+    let mut result = Navigation::default();
     let seen_screens: Vec<&Screen> = map.screens.iter().filter(|s| s.first_seen > 0).collect();
     let roots: Vec<&Screen> = seen_screens
         .iter()
@@ -668,23 +684,26 @@ pub fn steps(map: &ScreenMap) -> BTreeMap<String, Vec<String>> {
         return result;
     };
 
-    result.insert(entry.name.clone(), vec![launch]);
+    result.steps.insert(entry.name.clone(), vec![launch]);
     let mut queue = VecDeque::from([entry.name.clone()]);
     while let Some(from) = queue.pop_front() {
-        let path = result[&from].clone();
+        let path = result.steps[&from].clone();
         for transition in seen.iter().filter(|t| t.from == from) {
-            if result.contains_key(&transition.to) {
+            if result.steps.contains_key(&transition.to) {
                 continue;
             }
-            let step = transition
+            let tap = transition
                 .via
                 .iter()
                 .max_by(|a, b| a.count.cmp(&b.count).then_with(|| b.element.cmp(&a.element)))
-                .map(|via| format!("tap {}", via.element))
+                .map(|via| via.element.clone());
+            let step = tap.as_ref()
+                .map(|id| format!("tap {id}"))
                 .unwrap_or_else(|| format!("wait {}", transition.to));
             let mut next = path.clone();
             next.push(step);
-            result.insert(transition.to.clone(), next);
+            result.arrivals.insert(transition.to.clone(), Arrival { from: from.clone(), tap });
+            result.steps.insert(transition.to.clone(), next);
             queue.push_back(transition.to.clone());
         }
     }

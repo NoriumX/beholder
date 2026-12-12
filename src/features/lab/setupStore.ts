@@ -13,6 +13,8 @@ export const useLabSetup = create<LabSetupState>((set) => ({
 }));
 
 interface LabSessionState {
+  pendingTest: string | null;
+  selectTest: (path: string | null) => void;
   allowWrites: boolean;
   setAllowWrites: (allow: boolean) => void;
   environment: string | null;
@@ -30,6 +32,8 @@ function storedEnvironment(): string | null {
 }
 
 export const useLabSession = create<LabSessionState>((set) => ({
+  pendingTest: null,
+  selectTest: (pendingTest) => set({ pendingTest }),
   allowWrites: false,
   setAllowWrites: (allowWrites) => set({ allowWrites }),
   environment: storedEnvironment(),

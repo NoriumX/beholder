@@ -488,7 +488,10 @@ fn walk(path: &[(&str, Option<&str>)]) -> ScreenMap {
 #[test]
 fn steps_follow_taps_and_automatic_hops_from_the_entry_screen() {
     let map = walk(&[("HOME", None), ("LIST", Some("btn_list")), ("DETAIL", None)]);
-    let result = steps(&map);
+    let Navigation { steps: result, arrivals } = navigation(&map);
+    assert!(!arrivals.contains_key("HOME"));
+    assert_eq!(arrivals["LIST"], Arrival { from: "HOME".into(), tap: Some("btn_list".into()) });
+    assert_eq!(arrivals["DETAIL"], Arrival { from: "LIST".into(), tap: None });
     assert_eq!(result["HOME"], ["launch com.test.app"]);
     assert_eq!(result["LIST"], ["launch com.test.app", "tap btn_list"]);
     assert_eq!(result["DETAIL"], ["launch com.test.app", "tap btn_list", "wait DETAIL"]);

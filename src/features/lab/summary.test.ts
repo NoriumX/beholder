@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { failedStep, requestFailed, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues } from "./summary";
+import { failedStep, failingRows, matchesTest, overallState, requestFailed, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues } from "./summary";
 import type { LabMatrix, LabRow, LabRun, LabRunning, LabTestValue } from "./types";
 
 const run = (ok: boolean, durationMs: number): LabRun => ({ ok, passed: 1, failed: ok ? 0 : 1, errored: 0, skipped: 0, startedAt: 0, durationMs });
@@ -15,6 +15,26 @@ const matrix: LabMatrix = {
 };
 
 describe("lab summary", () => {
+  it("finds tests by folder, package, testID or variant", () => {
+    const test = { path: ".argent/e2e/shop/cart.yaml", app: "com.example.shop", last: null, plan: [{ kind: "tap", id: "buy_now" }] };
+    for (const term of ["shop/", "cart", "Example", " BUY_NOW ", "discount"]) {
+      expect(matchesTest(test, { ...matrix, rows: [{ name: "discount", last: null }] }, term)).toBe(true);
+    }
+    expect(matchesTest(test, undefined, "missing")).toBe(false);
+  });
+
+  it("reports variant failures even when the standalone test passed and reruns only the failures", () => {
+    const test = { path: matrix.test, last: run(true, 1) };
+    const mixed = { ...matrix, rows: [...matrix.rows!, { name: "d", last: run(false, 200) }] };
+    expect(overallState(test, null, mixed)).toBe("fail");
+    expect(failingRows(mixed, null)).toEqual(["b", "d"]);
+    const active = { matrix: mixed.file, row: "d", queue: ["b"], step: 1, startedAt: 1 };
+    expect(overallState(test, active, mixed)).toBe("running");
+    expect(failingRows(mixed, active)).toEqual([]);
+    expect(overallState(test, null, { ...matrix, rows: matrix.rows!.slice(2) })).toBe("never");
+    expect(overallState(test, null)).toBe("pass");
+  });
+
   it("reads row states from their last run", () => {
     expect(matrix.rows!.map((row) => rowState(matrix, row, null))).toEqual(["pass", "fail", "never"]);
   });

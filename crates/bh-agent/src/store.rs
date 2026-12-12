@@ -202,6 +202,7 @@ pub struct ScreenMapStatus {
     pub map: bh_screenmap::ScreenMap,
     pub project_error: Option<String>,
     pub steps: std::collections::BTreeMap<String, Vec<String>>,
+    pub arrivals: std::collections::BTreeMap<String, bh_screenmap::Arrival>,
     pub live: bool,
     pub session_started_at: Option<u64>,
     pub tap_error: Option<String>,
@@ -697,11 +698,12 @@ impl AgentStore {
             Some(Err(error)) => (map, Some(error)),
             None => (map, None),
         };
-        let steps = bh_screenmap::steps(&map);
+        let bh_screenmap::Navigation { steps, arrivals } = bh_screenmap::navigation(&map);
         ScreenMapStatus {
             map,
             project_error,
             steps,
+            arrivals,
             live: is_live,
             session_started_at: session_started_at.filter(|_| is_live),
             tap_error: tap_error.filter(|_| is_live),

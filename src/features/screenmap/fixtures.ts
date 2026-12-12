@@ -43,7 +43,8 @@ export const map: ScreenMap = {
 export const status: ScreenMapStatus = {
   map,
   projectError: null,
-  steps: { DETAIL: ["launch com.test.app", "tap btn_next"] },
+  steps: { HOME: ["launch com.test.app"], DETAIL: ["launch com.test.app", "tap btn_next"] },
+  arrivals: { DETAIL: { from: "HOME", tap: "btn_next" } },
   live: false,
   sessionStartedAt: null,
   tapError: null,

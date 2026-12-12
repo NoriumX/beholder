@@ -77,9 +77,11 @@ export interface LabTestValue {
 export interface LabTest {
   path: string;
   last: LabRun | null;
+  prerequisite?: string | null;
   vars?: LabVar[];
   app?: string | null;
   steps?: number;
+  plan?: { kind: string; id: string | null }[];
   values?: LabTestValue[];
 }
 

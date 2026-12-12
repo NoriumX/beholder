@@ -1,4 +1,6 @@
 import { createRoutesMock, ROUTE_MOCK_COMMANDS } from "./mock";
+import type { LabTest } from "../features/lab/types";
+import type { MapTestStep } from "../features/screenmap/testPath";
 
 export const isTauri =
   typeof window !== "undefined" &&
@@ -80,6 +82,8 @@ function hostRulesSnapshot() {
   };
 }
 
+const createdTests: LabTest[] = [];
+
 function mockLab() {
   const step = (index: number, kind: string, target: string, durationMs: number, shutdown = false) => ({
     index,
@@ -104,6 +108,7 @@ function mockLab() {
   return {
     dir: "/Users/me/e2e-lab",
     tests: [
+      ...createdTests,
       { path: ".argent/e2e/shop/auth/sign-in.yaml", last: null, vars: [{ name: "user", default: "", secret: true }, { name: "password", default: "", secret: true }], app: "com.example.shop" },
       { path: ".argent/e2e/shop/checkout/add-to-cart.yaml", last: null, vars: [{ name: "category", default: "1", secret: false }, { name: "product", default: "0", secret: false }], app: "com.example.shop", values: [
         { name: "category", kind: "var", default: "1", moving: false, uses: [{ step: 2, role: "picked" }] },
@@ -185,6 +190,27 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       } as T;
     case "lab_read":
       return mockLab() as T;
+    case "lab_create_map_test": {
+      const path = `.argent/e2e/${args?.name}.yaml`;
+      if (mockLab().tests.some((t) => t.path === path)) throw new Error(`${path} already exists`);
+      const plan: LabTest["plan"] = [{ kind: "launch", id: null }];
+      const values: LabTest["values"] = [];
+      for (const { visible, tap, equals } of args?.path as MapTestStep[]) {
+        plan.push({ kind: "visible", id: visible }, { kind: "idle", id: null });
+        if (equals) {
+          values.push({ name: equals, default: "", kind: "text", moving: false, uses: [{ step: plan.length, role: "checked" }] });
+          plan.push({ kind: "text", id: visible });
+        }
+        if (tap) {
+          if (typeof tap === "object") {
+            values.push({ name: tap.text, default: "", kind: "text", moving: false, uses: [{ step: plan.length, role: "picked" }] });
+          }
+          plan.push({ kind: "tap", id: typeof tap === "string" ? tap : null });
+        }
+      }
+      createdTests.push({ path, last: null, app: String(args?.app), steps: plan.length, plan, values });
+      return path as T;
+    }
     case "lab_argent":
       return { found: true, ok: true, version: "0.38.0", minimum: "0.38", command: "/bin/zsh -lic 'argent --version'", output: "0.38.0" } as T;
     case "lab_ready":

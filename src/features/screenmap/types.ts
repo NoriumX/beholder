@@ -52,6 +52,7 @@ export interface ScreenMapStatus {
   map: ScreenMap;
   projectError: string | null;
   steps: Record<string, string[]>;
+  arrivals: Record<string, { from: string; tap: string | null }>;
   live: boolean;
   sessionStartedAt: number | null;
   tapError: string | null;

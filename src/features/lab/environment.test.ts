@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { belongsTo, environmentTitle, fromRecipe, guardPath, missingSecrets, recordPrompt, scenarioName, stored, toRecipe } from "./environment";
+import { accountFields, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, recordPrompt, scenarioName, stored, toRecipe } from "./environment";
 import type { LabEnvironment } from "./types";
 
 const env: LabEnvironment = {
@@ -13,6 +13,20 @@ const env: LabEnvironment = {
 };
 
 describe("environment helpers", () => {
+  it("suggests separate login fields and keeps existing account references", () => {
+    expect(accountFields({ file: "environments/shop-qa.toml" })).toEqual(["SHOP_QA_USER", "SHOP_QA_PASSWORD"]);
+    expect(accountFields({ ...env, secrets: ["SALES_USER", "SALES_PASSWORD", "API_KEY"] })).toEqual(["SALES_USER", "SALES_PASSWORD", "U", "P", "API_KEY"]);
+    expect(accountFields({ ...env, secretsNeeded: ["WORK_PASSWORD"] })).toEqual(["WORK_USER", "WORK_PASSWORD"]);
+  });
+
+  it("does not treat employee numbers as new key names or include them in recording prompts", () => {
+    expect(isSecretName("123456")).toBe(false);
+    expect(isSecretName("1USER")).toBe(false);
+    expect(accountFields({ file: "qa", secrets: ["123456"] })).toEqual(["QA_USER", "QA_PASSWORD"]);
+    expect(isSecretName("QA_LOGIN_2")).toBe(true);
+    expect(recordPrompt("/lab", "test", { ...env, sign_in: undefined, secrets: ["123456"] })).not.toContain("123456");
+  });
+
   it("titles an environment from its file name", () => {
     expect(environmentTitle(env.file)).toBe("Advisor QA MX");
   });

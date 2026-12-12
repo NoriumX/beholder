@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, Save, Trash2, Waypoints } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronUp, Save, Search, Trash2, Waypoints } from "lucide-react";
 import { Button } from "../../components/ui/Button";
+import { Input } from "../../components/ui/Input";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 import { Modal } from "../../components/ui/Modal";
 import { EmptyState } from "../../components/ui/primitives";
@@ -11,10 +12,12 @@ import { invoke, pickScreenMapDestination } from "../../lib/tauri";
 import { qError } from "../../lib/query";
 import { screenmapAppsQueryKey, screenmapQueryKey, useScreenMap } from "../../queries/screenmap";
 import { AppsDashboard, LiveDot } from "./AppsDashboard";
+import { MapTestDialog } from "./MapTestDialog";
 import { ScreenDetails } from "./ScreenDetails";
 import { ScreenGraph } from "./ScreenGraph";
 import { saveScreenMap } from "./save";
-import { appLabel, countsLabel, mapCounts } from "./summary";
+import { appLabel, countsLabel, mapCounts, matchesFilter, plural } from "./summary";
+import { matchesSearch, testPath, type Draft } from "./testPath";
 import type { MapFilter } from "./types";
 
 const FILTERS = [
@@ -23,17 +26,7 @@ const FILTERS = [
   { value: "new", label: "New this session" },
 ] as const satisfies readonly { value: MapFilter; label: string }[];
 
-function ResetDialog({
-  app,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  app: string;
-  busy: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
+function ResetDialog({ app, busy, onCancel, onConfirm }: { app: string; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
   return (
     <Modal open onClose={onCancel} width={400} ariaLabel="Reset map">
       <div className="flex flex-col gap-3 p-4">
@@ -59,6 +52,9 @@ export function AppMap({ app, onBack }: { app: string; onBack: () => void }) {
   const client = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<MapFilter>("all");
+  const [search, setSearch] = useState("");
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const closeBuilder = useCallback(() => setDraft(null), []);
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -68,15 +64,24 @@ export function AppMap({ app, onBack }: { app: string; onBack: () => void }) {
   const current = screens.find((s) => s.name === selected);
   const live = status?.live ?? false;
   const sessionStartedAt = live ? (status?.sessionStartedAt ?? null) : null;
+  const path = useMemo(() => (status && selected ? testPath(status, selected) : []), [status, selected]);
+  const matches = screens.filter((s) => matchesFilter(s, filter, sessionStartedAt) && matchesSearch(s, search));
+  const filtering = search.trim() !== "" || filter !== "all";
+  const position = matches.findIndex((s) => s.name === selected);
+  function jump(delta: number) {
+    if (!matches.length) return;
+    const start = position < 0 && delta < 0 ? 0 : position;
+    setSelected(matches[(start + delta + matches.length) % matches.length].name);
+  }
 
   useEffect(() => {
-    if (selected == null || confirming) return;
+    if (selected == null || confirming || draft) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSelected(null);
+      if (e.key === "Escape" && !e.defaultPrevented) setSelected(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, confirming]);
+  }, [selected, confirming, draft]);
 
   async function onSave() {
     setSaving(true);
@@ -111,14 +116,14 @@ export function AppMap({ app, onBack }: { app: string; onBack: () => void }) {
         <Button variant="ghost" size="sm" icon={ChevronLeft} aria-label="Back to apps" onClick={onBack}>
           Apps
         </Button>
-        <h1 className="text-[13px] font-semibold text-txt">Screen map</h1>
+        <h1 className="shrink-0 text-[13px] font-semibold text-txt">Screen map</h1>
         <span
           className="min-w-0 max-w-[240px] truncate rounded-full bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-txt shadow-[inset_0_0_0_1px_var(--line)]"
           title={appLabel(app)}
         >
           {appLabel(app)}
         </span>
-        {map != null && <span className="min-w-0 truncate text-[12px] text-muted">{countsLabel(mapCounts(map))}</span>}
+        {map != null && <span className="hidden min-w-0 truncate text-[12px] text-muted min-[1024px]:inline">{countsLabel(mapCounts(map))}</span>}
         {live && (
           <span className="flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-accent">
             <LiveDot />
@@ -126,12 +131,11 @@ export function AppMap({ app, onBack }: { app: string; onBack: () => void }) {
           </span>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <SegmentedControl ariaLabel="Filter screens" options={FILTERS} value={filter} onChange={setFilter} />
           <Button variant="ghost" icon={Trash2} onClick={() => setConfirming(true)}>
             Reset map
           </Button>
           <Button
-            variant="primary"
+            variant="subtle"
             icon={Save}
             disabled={saving || screens.length === 0}
             title="Saving over an existing map merges both"
@@ -152,18 +156,65 @@ export function AppMap({ app, onBack }: { app: string; onBack: () => void }) {
           hint="Start capture and move through the app. Screen views are read as set in [screenmap] in config.toml."
         />
       ) : (
-        <div className="flex min-h-0 flex-1">
-          <ScreenGraph map={map} selected={selected} filter={filter} sessionStartedAt={sessionStartedAt} onSelect={setSelected} />
-          {current != null && (
-            <aside aria-label="Screen details" className="flex w-[320px] shrink-0 flex-col border-l border-line">
-              <ScreenDetails map={map} screen={current} steps={status?.steps[current.name]} live={live} onClose={() => setSelected(null)} />
-            </aside>
-          )}
-        </div>
+        <>
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+            <div className="w-[230px]">
+              <Input
+                type="search"
+                trailingIcon={Search}
+                aria-label="Find screen or element"
+                placeholder="Find screen or element"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") jump(e.shiftKey ? -1 : 1);
+                  if (e.key === "Escape" && search) {
+                    e.preventDefault();
+                    setSearch("");
+                  }
+                }}
+              />
+            </div>
+            {filtering ? (
+              <div className="flex items-center gap-1">
+                <span role="status" className="text-[11px] tabular-nums text-muted">
+                  {position >= 0 ? `${position + 1} / ${matches.length}` : matches.length ? plural(matches.length, "result") : "No results"}
+                </span>
+                <Button size="icon" icon={ChevronUp} aria-label="Previous match" disabled={!matches.length} onClick={() => jump(-1)} />
+                <Button size="icon" icon={ChevronDown} aria-label="Next match" disabled={!matches.length} onClick={() => jump(1)} />
+              </div>
+            ) : (
+              <span className="min-w-0 flex-1 truncate text-[12px] text-muted">Select a screen to build a test.</span>
+            )}
+            <SegmentedControl className="ml-auto" ariaLabel="Filter screens" options={FILTERS} value={filter} onChange={setFilter} />
+          </div>
+          <div className="flex min-h-0 flex-1">
+            <ScreenGraph
+              map={map}
+              selected={selected}
+              matches={new Set(matches.map((s) => s.name))}
+              path={path.map((stop) => stop.screen.name)}
+              sessionStartedAt={sessionStartedAt}
+              onSelect={setSelected}
+            />
+            {current != null && (
+              <aside aria-label="Screen details" className="anim-slide-in-right flex w-[320px] shrink-0 flex-col border-l border-line">
+                <ScreenDetails
+                  key={current.name}
+                  map={map}
+                  screen={current}
+                  steps={status?.steps[current.name]}
+                  live={live}
+                  onCreate={path.length ? () => setDraft({ map, path }) : undefined}
+                  onClose={() => setSelected(null)}
+                />
+              </aside>
+            )}
+          </div>
+          {draft && <MapTestDialog draft={draft} onClose={closeBuilder} />}
+        </>
       )}
-      {confirming && (
-        <ResetDialog app={app} busy={resetting} onCancel={() => setConfirming(false)} onConfirm={() => void onReset()} />
-      )}
+      {confirming && <ResetDialog app={app} busy={resetting} onCancel={() => setConfirming(false)} onConfirm={() => void onReset()} />}
     </div>
   );
 }
