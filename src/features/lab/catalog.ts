@@ -33,7 +33,14 @@ export interface CatalogModule {
   name: string;
   app: string;
   version_name?: string;
-  fresh_install?: { avd: string; apk: string; version_code: number; grant?: string[] };
+  fresh_install?: {
+    avd: string;
+    apk: string;
+    version_code: number;
+    grant?: string[];
+    required_packages?: string[];
+    location?: { latitude: number; longitude: number };
+  };
   cockpit: {
     environment: string;
     services: string[];

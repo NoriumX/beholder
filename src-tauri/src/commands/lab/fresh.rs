@@ -111,6 +111,13 @@ impl Install {
 
     fn install(&self, runner: &dyn CommandRunner, serial: &str) -> Result<(), String> {
         verify_device(runner, serial, &self.spec.avd)?;
+        for package in &self.spec.required_packages {
+            let list = adb(runner, serial, &["shell", "pm", "list", "packages", "-e", package])?;
+            let expected = format!("package:{package}");
+            if !list.lines().any(|line| line.trim() == expected) {
+                return Err(format!("{} needs {package} enabled before installation. adb -s {serial} shell pm list packages -e {package}: {list}", self.spec.avd));
+            }
+        }
         let packages = adb(
             runner,
             serial,
@@ -143,6 +150,14 @@ impl Install {
         }
         for permission in &self.spec.grant {
             adb(runner, serial, &["shell", "pm", "grant", &self.package, permission])?;
+        }
+        if let Some(point) = &self.spec.location {
+            let result = adb(runner, serial, &[
+                "emu", "geo", "fix", &point.longitude.to_string(), &point.latitude.to_string(),
+            ])?;
+            if result.trim() != "OK" {
+                return Err(format!("adb -s {serial} emu geo fix: {result}"));
+            }
         }
         Ok(())
     }
@@ -226,6 +241,8 @@ mod tests {
                 apk: "demo.apk".into(),
                 version_code: 12,
                 grant: vec![],
+                required_packages: vec![],
+                location: None,
             },
             package: "com.example.demo".into(),
             version: "1.2".into(),
@@ -253,6 +270,34 @@ mod tests {
         runner.enqueue_ok("package:com.example.demo");
         assert!(app.install(&runner, "emulator-5554").is_err());
         assert_eq!(runner.calls.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn requires_exact_enabled_packages_before_installing() {
+        let mut app = installer();
+        app.spec.required_packages.push("com.example.maps".into());
+        let runner = FakeRunner::new();
+        runner.enqueue_ok("Sample\nOK");
+        runner.enqueue_ok("package:com.example.maps.extra\n");
+        let err = app.install(&runner, "emulator-5554").unwrap_err();
+        assert!(err.contains("needs com.example.maps enabled"));
+        assert!(err.contains("package:com.example.maps.extra"));
+        assert_eq!(runner.calls.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn sets_a_location_on_the_temporary_emulator_in_longitude_first_order() {
+        let mut app = installer();
+        app.spec.required_packages.push("com.example.maps".into());
+        app.spec.location = Some(bh_agent::lab_catalog::Location { latitude: -23.5, longitude: -46.6 });
+        for response in ["OK\r\n", "KO: missing GPS"] {
+            let runner = FakeRunner::new();
+            for output in ["Sample\nOK", "package:com.example.maps", "", "Success", "versionCode=12\nversionName=1.2", response] {
+                runner.enqueue_ok(output);
+            }
+            assert_eq!(app.install(&runner, "emulator-5554").is_ok(), response.trim() == "OK");
+            assert_eq!(&runner.calls.lock().unwrap()[5][..], ["-s", "emulator-5554", "emu", "geo", "fix", "-46.6", "-23.5"]);
+        }
     }
 
     #[test]

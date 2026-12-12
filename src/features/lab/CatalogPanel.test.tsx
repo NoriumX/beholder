@@ -22,11 +22,16 @@ describe("Lab catalog", () => {
   it("runs the temporary profile without borrowing the selected device", async () => {
     const module = await shop();
     module.scenarios.shift();
-    module.fresh_install = { avd: "Sample_Lab", apk: "sample.apk", version_code: 12 };
+    module.fresh_install = {
+      avd: "Sample_Lab", apk: "sample.apk", version_code: 12,
+      required_packages: ["com.example.maps"], location: { latitude: -23.5, longitude: -46.6 },
+    };
     const view = render(module, null);
     expect(view).toContain("Run clean install");
     expect(view).toContain("Temporary emulator · Build 12");
     expect(view).toContain("sample.apk");
+    expect(view).toContain("Required packages · com.example.maps");
+    expect(view).toContain("Test location · -23.5, -46.6");
     expect(view).not.toContain("Select an Android device");
     expect(view).not.toContain("Current session");
     expect(render(module, "emulator-5556")).not.toContain("emulator-5556");

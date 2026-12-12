@@ -123,6 +123,18 @@ fresh_install = { avd = "Example_Lab", apk = "example-qa.apk", version_code = 42
 
 Choose **Run clean install**. Lab checks the local APK package, version name and build number, then starts a temporary read-only instance through Argent. A running instance of that profile, an existing installation or an active capture stops preparation. The selected device stays untouched. The APK is installed without replacement. To exercise features that require runtime permissions, list them in the optional `grant` array inside `fresh_install`. Leave it empty to test the permission dialogs.
 
+For a map or route scenario, use a table in place of the inline `fresh_install` field. List the packages that must already be enabled in the emulator image. Lab checks each exact package before APK installation. Use a synthetic point for the emulator's location. The emulator must acknowledge the location command. Verify the app's response to the fix in your scenario.
+
+```toml
+[fresh_install]
+avd = "Example_Lab"
+apk = "example-qa.apk"
+version_code = 42
+required_packages = ["com.google.android.gms"]
+grant = ["android.permission.ACCESS_FINE_LOCATION"]
+location = { latitude = -23.55, longitude = -46.63 }
+```
+
 The plan launches the app under local capture and checks the first screen. After the run, Lab stops its own capture and closes the temporary instance. The profile needs its own test data on every run. A local fixture does not sign the user in. Keep onboarding and authentication in separate cases so a blocked identity service cannot be mistaken for a successful sign-in.
 
 ## Results and limits

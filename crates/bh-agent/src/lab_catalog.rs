@@ -34,6 +34,17 @@ pub struct FreshInstall {
     pub version_code: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grant: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_packages: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Location {
+    pub latitude: f64,
+    pub longitude: f64,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -142,6 +153,14 @@ fn parse(text: &str) -> Result<Module, String> {
     if let Some(fresh) = &module.fresh_install {
         identifier(&fresh.avd)?;
         fixed_value(&fresh.apk)?;
+        for package in &fresh.required_packages {
+            valid_app(package)?;
+        }
+        if let Some(location) = &fresh.location {
+            if !(-90.0..=90.0).contains(&location.latitude) || !(-180.0..=180.0).contains(&location.longitude) {
+                return Err("Use a latitude within ±90 and a longitude within ±180 degrees".into());
+            }
+        }
         for permission in &fresh.grant {
             let name = permission.strip_prefix("android.permission.").ok_or("Expected an Android permission")?;
             if name.is_empty() || !name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
@@ -476,6 +495,12 @@ values = { amount = "50" }
         assert!(cold.yaml.contains("steps:\n  - launch: \"com.example.shop\"\n  - await:"));
         assert!(!cold.yaml.contains("executionPrerequisite:"));
         assert_ne!(cold.out, plan(&text.replace("app.apk", "other.apk")).out);
+        let geo = text.replace("version_code = 12", "version_code = 12, required_packages = [\"com.example.maps\"], location = { latitude = -23.5, longitude = -46.6 }");
+        assert_ne!(cold.out, plan(&geo).out);
+        assert_ne!(plan(&geo).out, plan(&geo.replace("-23.5", "-23.6")).out);
+        assert!(parse(&geo.replace("-23.5", "91.0")).is_err());
+        assert!(parse(&geo.replace("-46.6", "nan")).is_err());
+        assert!(parse(&geo.replace("com.example.maps", "bad argument")).is_err());
         assert!(parse(&text.replace("version_code = 12", "version_code = 12, grant = [\"android.permission.CAMERA extra\"]")).is_err());
         for bad in ["../app.apk", "/app.apk", "https://example.invalid/app.apk", "app.aab"] {
             assert!(parse(&text.replace("app.apk", bad)).is_err());

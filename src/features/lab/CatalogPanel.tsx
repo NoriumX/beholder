@@ -108,6 +108,8 @@ function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, 
             <div className="min-w-0 flex-1">
               <div className="font-medium">Temporary emulator · Build {fresh.version_code}</div>
               <div className="mt-1 break-all text-muted">{fresh.apk}</div>
+              {!!fresh.required_packages?.length && <div className="mt-1 break-words text-muted">Required packages · {fresh.required_packages.join(", ")}</div>}
+              {fresh.location && <div className="mt-1 text-muted">Test location · {fresh.location.latitude}, {fresh.location.longitude}</div>}
               {!!fresh.grant?.length && <div className="mt-1 break-words text-muted">Permissions · {fresh.grant.map((p) => p.replace("android.permission.", "")).join(", ")}</div>}
               <div className="mt-1 text-muted">Lab closes this instance after the run. Existing installations stay untouched.</div>
             </div>
