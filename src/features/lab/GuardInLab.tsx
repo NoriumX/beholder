@@ -20,7 +20,7 @@ export function GuardInLab({ method, path }: { method: string; path: string }) {
         const has = requests.some((r) => r.method === rule.method && r.path === rule.path);
         return {
           key: env.file,
-          label: has ? `${environmentTitle(env.file)} (guarded)` : `Guard in ${environmentTitle(env.file)}`,
+          label: has ? `${environmentTitle(env.file)} (already blocked)` : `Block in ${environmentTitle(env.file)}`,
           icon: Shield,
           disabled: has,
           onSelect: () =>
@@ -28,7 +28,7 @@ export function GuardInLab({ method, path }: { method: string; path: string }) {
               { file: env.file, environment: stored({ ...env, guard: { ...env.guard, requests: [...requests, rule] } }) },
               {
                 onSuccess: () => toast(`Lab runs in ${environmentTitle(env.file)} now refuse ${rule.method} ${rule.path}`),
-                onError: (e) => toast(qError(e) ?? "Could not add the guard", "danger"),
+                onError: (e) => toast(qError(e) ?? "Could not block the request", "danger"),
               },
             ),
         };
@@ -45,7 +45,7 @@ export function GuardInLab({ method, path }: { method: string; path: string }) {
           title={`Refuse ${rule.method} ${pattern} during Lab runs`}
           className="shrink-0 whitespace-nowrap"
         >
-          Guard in Lab
+          Block in Lab
           <ChevronDown size={12} />
         </Button>
       )}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { belongsTo, environmentTitle, fromRecipe, guardPath, missingSecrets, overrides, recordPrompt, scenarioName, stored, toRecipe } from "./environment";
+import { belongsTo, environmentTitle, fromRecipe, guardPath, missingSecrets, recordPrompt, scenarioName, stored, toRecipe } from "./environment";
 import type { LabEnvironment } from "./types";
 
 const env: LabEnvironment = {
@@ -44,13 +44,6 @@ describe("environment helpers", () => {
     expect(guardPath("/orders/58213?x=1")).toBe("/orders/*");
     expect(guardPath("/api/orders")).toBe("/api/orders");
     expect(guardPath("/")).toBe("/");
-  });
-
-  it("keeps only the settings that differ from the environment", () => {
-    const inherited = toRecipe(env);
-    expect(overrides({ ...inherited, apk: "/apks/b.apk" }, inherited)).toEqual({ apk: "/apks/b.apk" });
-    expect(overrides({ ...inherited, setup: undefined, clear_data: false }, inherited)).toEqual({ setup: "", clear_data: false });
-    expect(overrides(inherited, inherited)).toEqual({});
   });
 
   it("names a scenario after its test without clashing", () => {

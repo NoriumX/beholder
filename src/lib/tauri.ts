@@ -92,9 +92,9 @@ function mockLab() {
   const steps = [
     step(0, "await", "visible id=btn_nav_to_shopping_cart_home_360", 1900),
     step(2, "tap", "id=btn_nav_to_shopping_cart_home_360", 3500),
-    step(6, "tap", "id=txt_Ver productos", 400),
-    step(10, "tap", "id=category_1_image_category", 600),
-    step(15, "tap", "id=btn_order_entry_product_0_counter_counter_initial", 900),
+    { ...step(6, "tap", "id=txt_Ver productos", 400), requests: ["GET /v1/catalog/categories 200"] },
+    { ...step(10, "tap", "id=category_1_image_category", 600), requests: ["GET /v1/catalog/products?category=1 200", "GET /v1/stock 200"] },
+    { ...step(15, "tap", "id=btn_order_entry_product_0_counter_counter_initial", 900), requests: ["POST /orders/draft 403"] },
     step(16, "await", "visible id=btn_order_entry_product_0_counter_counter_solid", 5000),
     step(23, "tap", "id=txt_shopping_cart_product_0_delete_text", 600, true),
   ];
@@ -105,7 +105,15 @@ function mockLab() {
     dir: "/Users/me/e2e-lab",
     tests: [
       { path: ".argent/e2e/shop/auth/sign-in.yaml", last: null, vars: [{ name: "user", default: "", secret: true }, { name: "password", default: "", secret: true }], app: "com.example.shop" },
-      { path: ".argent/e2e/shop/checkout/add-to-cart.yaml", last: null, vars: [{ name: "category", default: "1", secret: false }, { name: "product", default: "0", secret: false }], app: "com.example.shop" },
+      { path: ".argent/e2e/shop/checkout/add-to-cart.yaml", last: null, vars: [{ name: "category", default: "1", secret: false }, { name: "product", default: "0", secret: false }], app: "com.example.shop", values: [
+        { name: "category", kind: "var", default: "1", moving: false, uses: [{ step: 2, role: "picked" }] },
+        { name: "product", kind: "var", default: "0", moving: false, uses: [{ step: 3, role: "picked" }, { step: 4, role: "checked" }] },
+        { name: "12 items", kind: "text", default: "", moving: true, uses: [{ step: 4, role: "checked" }] },
+      ] },
+      { path: ".argent/e2e/shop/open-app.yaml", last: null, vars: [], app: "com.example.shop", steps: 6, values: [
+        { name: "MX", kind: "text", default: "", moving: false, uses: [{ step: 1, role: "typed" }] },
+        { name: "Conoce a tus clientes", kind: "text", default: "", moving: false, uses: [{ step: 3, role: "checked" }, { step: 4, role: "picked" }] },
+      ] },
     ],
     problems: [],
     running: null,
@@ -138,7 +146,7 @@ function mockLab() {
         rows: [
           { name: "first", vars: { category: "1", product: "0" }, last: run(31400, { category: "1", product: "0" }) },
           { name: "second", vars: { category: "1", product: "1" }, last: { ...run(34800, { category: "1", product: "1" }), guard: ["POST /orders/58213"] } },
-          { name: "third", vars: { category: "2", product: "0" }, last: null },
+          { name: "with-debt", vars: { category: { live: "client with debt", db: "shop.db", sql: "select category from clients where debt > 0 limit 1" }, product: "0" }, last: null },
         ],
       },
     ],

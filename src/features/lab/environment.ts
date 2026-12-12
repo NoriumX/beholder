@@ -25,11 +25,11 @@ export function belongsTo(matrix: LabMatrix, env: LabEnvironment): boolean {
 }
 
 export function toRecipe(env: LabEnvironment): LabRunOptions {
-  return { app: env.app, apk: env.apk, avd: env.avd, clear_data: env.clear_data, setup: env.sign_in };
+  return { app: env.app, apk: env.apk, avd: env.avd, clear_data: env.clear_data, grant: env.grant, setup: env.sign_in };
 }
 
 export function fromRecipe(env: LabEnvironment, recipe: LabRunOptions): LabEnvironment {
-  return { ...env, app: recipe.app || env.app, apk: recipe.apk, avd: recipe.avd, clear_data: recipe.clear_data, sign_in: recipe.setup };
+  return { ...env, app: recipe.app || env.app, apk: recipe.apk, avd: recipe.avd, clear_data: recipe.clear_data, grant: recipe.grant, sign_in: recipe.setup };
 }
 
 export function stored(env: LabEnvironment): Omit<LabEnvironment, "file" | "secretsNeeded"> {
@@ -56,14 +56,6 @@ export function guardPath(path: string): string {
   const last = parts[parts.length - 1];
   if (parts.length > 2 && /\d|^[0-9a-f-]{16,}$/i.test(last)) parts[parts.length - 1] = "*";
   return parts.join("/") || "/";
-}
-
-export function overrides(next: LabRunOptions, inherited: LabRunOptions): LabRunOptions {
-  const out: LabRunOptions = {};
-  for (const key of Object.keys(next) as (keyof LabRunOptions)[]) {
-    if (next[key] !== inherited[key]) Object.assign(out, { [key]: next[key] ?? (typeof inherited[key] === "boolean" ? false : "") });
-  }
-  return out;
 }
 
 export function scenarioName(test: string, taken: string[]): string {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { failedStep, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, rowState, testLabel, testState, usedValues, varColumns } from "./summary";
-import type { LabMatrix, LabRow, LabRun, LabRunning } from "./types";
+import { failedStep, requestFailed, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues } from "./summary";
+import type { LabMatrix, LabRow, LabRun, LabRunning, LabTestValue } from "./types";
 
 const run = (ok: boolean, durationMs: number): LabRun => ({ ok, passed: 1, failed: ok ? 0 : 1, errored: 0, skipped: 0, startedAt: 0, durationMs });
 
@@ -41,16 +41,26 @@ describe("lab summary", () => {
     expect(testState(tests[1], null)).toBe("never");
   });
 
-  it("builds one column per var the test declares, then vars only rows use", () => {
-    const test = { path: "t.yaml", last: null, vars: [{ name: "category", default: "1", secret: false }] };
+  it("lists the values a variant can set and what it changes", () => {
+    const value = (name: string, kind: LabTestValue["kind"], fallback = ""): LabTestValue => ({ name, kind, default: fallback, moving: false, uses: [] });
+    const test = { path: "t.yaml", last: null, values: [value("category", "var", "1"), value("password", "secret"), value("Save", "text")] };
     const rows: LabRow[] = [
-      { name: "a", vars: { category: "2", extra: "x" }, last: null },
+      { name: "a", vars: { category: "1", extra: "x", password: "no" }, last: null },
       { name: "b", vars: { category: "2" }, last: null },
-      { name: "c", vars: { category: "5" }, last: null },
+      { name: "c", vars: { category: { live: "top category" } }, last: null },
     ];
-    expect(varColumns(test, rows).map((c) => c.name)).toEqual(["category", "extra"]);
-    expect(usedValues(rows, "category")).toEqual(["2", "5"]);
-    expect(nextRowName([{ name: "row-4", last: null }, { name: "x", last: null }, { name: "y", last: null }])).toBe("row-5");
+    const values = variantValues(test, rows);
+    expect(values.map((v) => v.name)).toEqual(["category", "extra"]);
+    expect(rows.map((row) => variantChanges(row, values).map((c) => `${c.name}=${c.text}`))).toEqual([["extra=x"], ["category=2"], ["category=live: top category"]]);
+    expect(usedValues(rows, "category")).toEqual(["1", "2"]);
+    expect(nextRowName([{ name: "variant-4", last: null }, { name: "x", last: null }, { name: "y", last: null }])).toBe("variant-5");
+  });
+
+  it("says where a run failed, counting the steps it never reached", () => {
+    const step = (index: number, kind: string, status: string) => ({ index, kind, status });
+    expect(resultText(run(true, 7800))).toBe("Passed in 7.8s");
+    expect(resultText({ ...run(false, 1), steps: [step(0, "launch", "pass"), step(1, "idle", "pass"), step(2, "tap", "fail"), step(3, "tap", "skip")] })).toBe("Failed at step 2 of 3");
+    expect(resultText({ ...run(false, 0), steps: [step(0, "prepare", "error")] })).toBe("Failed before the first step");
   });
 
   it("finds the failing step and the latest run", () => {
@@ -62,6 +72,7 @@ describe("lab summary", () => {
     expect(failedStep(failing)?.target).toBe("home");
     expect(failedStep({ ...run(false, 1), steps: [{ index: 0, kind: "tap", status: "skip" }] })).toBeNull();
     expect(failedStep(run(true, 1))).toBeNull();
+    expect(failedStep({ ...run(false, 0), steps: [{ index: 0, kind: "prepare", status: "error", reason: "no captured response" }] })?.reason).toBe("no captured response");
     expect(lastRunOf(matrix.rows!.concat({ name: "d", last: failing }))).toBe(failing);
   });
 
@@ -71,5 +82,92 @@ describe("lab summary", () => {
     expect(testLabel({ path: "e.yaml", last: null, steps: 0 }, null, "s.yaml").text).toBe("no steps");
     expect(testLabel({ path: "p.yaml", last: run(true, 1), steps: 4 }, null, undefined).text).toBe("passed");
     expect(testLabel({ path: "n.yaml", last: null, steps: 4 }, null, undefined).text).toBe("not run");
+  });
+});
+
+describe("valueName", () => {
+  it("names a value after the text it replaces and avoids names in use", () => {
+    expect(valueName("txt_country_item_label_1", [])).toBe("country_item_label_1");
+    expect(valueName("Conoce a tus clientes", [])).toBe("conoce_a_tus_clientes");
+    expect(valueName("123", [])).toBe("value_123");
+    expect(valueName("!!", [])).toBe("value");
+    expect(valueName("Client", ["client", "client_2"])).toBe("client_3");
+  });
+});
+
+describe("stepNumber", () => {
+  it("counts only the steps the list shows", () => {
+    const steps = [0, 1, 2, 3].map((index) => ({ index, kind: index % 2 ? "idle" : "tap", status: "pass" }));
+    expect(stepNumber(steps, 2)).toBe(2);
+    expect(stepNumber(steps, 0)).toBe(1);
+    expect(stepNumber(undefined, 6)).toBe(7);
+  });
+});
+
+describe("visibleSteps", () => {
+  it("hides waits and keeps their requests on the step before", () => {
+    const steps = [
+      { index: 0, kind: "tap", status: "pass", requests: ["GET /a 200"] },
+      { index: 1, kind: "idle", status: "pass", requests: ["POST /b 201"] },
+      { index: 2, kind: "assert", status: "pass" },
+    ];
+    const shown = visibleSteps(steps);
+    expect(shown.map((s) => s.index)).toEqual([0, 2]);
+    expect(shown[0].requests).toEqual(["GET /a 200", "POST /b 201"]);
+  });
+});
+
+describe("testLabel with one variant", () => {
+  it("reports the variant's last run", () => {
+    const last = { ok: false, passed: 1, failed: 1, errored: 0, skipped: 0, startedAt: 0, durationMs: 1 };
+    const matrix = { file: "matrices/t.toml", test: "t.yaml", rows: [{ name: "default", vars: {}, last }] };
+    expect(testLabel({ path: "t.yaml", last: null, steps: 3 }, null, undefined, matrix).text).toBe("failed");
+  });
+});
+
+describe("requestFailed", () => {
+  it("flags errors and refusals but not pending requests", () => {
+    expect(requestFailed("POST /orders 403")).toBe(true);
+    expect(requestFailed("GET /a connection reset")).toBe(true);
+    expect(requestFailed("GET /a 200")).toBe(false);
+    expect(requestFailed("POST /report/download pending")).toBe(false);
+  });
+});
+
+describe("test values", () => {
+  const value = (name: string, kind: LabTestValue["kind"], uses: LabTestValue["uses"] = []): LabTestValue => ({ name, kind, default: "", moving: false, uses });
+  const step = (index: number, kind: string, e2eTest = "order") => ({ index, kind, e2eTest, status: "pass" });
+  const ran = (steps: ReturnType<typeof step>[]) => ({ ok: true, passed: 1, failed: 0, errored: 0, skipped: 0, startedAt: 0, durationMs: 1, steps });
+
+  it("finds the steps of a value past the steps of a nested test", () => {
+    const run = ran([step(0, "launch"), step(1, "run"), step(2, "tap", "visit"), step(3, "type"), step(4, "assert")]);
+    expect(valueSteps(value("client", "var", [{ step: 2, role: "typed" }, { step: 3, role: "checked" }]), run)).toEqual([3, 4]);
+  });
+
+  it("marks nothing when the test changed since the run", () => {
+    const run = ran([step(0, "launch"), step(1, "tap")]);
+    expect(valueSteps(value("client", "var", [{ step: 1, role: "typed" }]), run)).toEqual([]);
+    expect(valueSteps(value("client", "var", [{ step: 5, role: "typed" }]), run)).toEqual([]);
+    expect(valueSteps(value("client", "var", [{ step: 0, role: "typed" }]), null)).toEqual([]);
+  });
+
+  it("groups values by what the test does with them", () => {
+    const values = [
+      value("client", "var", [{ step: 1, role: "typed" }, { step: 2, role: "checked" }]),
+      value("title", "var", [{ step: 2, role: "checked" }]),
+      value("debt", "var", [{ step: 1, role: "typed" }]),
+      value("password", "secret"),
+      value("Save", "text", [{ step: 3, role: "picked" }]),
+      value("spare", "var"),
+    ];
+    const row = { name: "a", vars: { debt: { live: "with debt" } }, last: null };
+    expect(valueGroups(values, row).map((g) => [g.title, g.values.map((v) => v.name)])).toEqual([
+      ["What the test types or picks", ["client"]],
+      ["What it expects on screen", ["title"]],
+      ["Looked up before each run", ["debt"]],
+      ["Secrets", ["password"]],
+      ["Fixed text, the same in every run", ["Save"]],
+      ["Other values", ["spare"]],
+    ]);
   });
 });

@@ -1,4 +1,4 @@
-import type { LabMatrix, LabRow, LabRun, LabRunning, LabStep, LabTest, LabVar } from "./types";
+import type { LabMatrix, LabRow, LabRun, LabRunning, LabStep, LabTest, LabTestValue } from "./types";
 
 export type RowState = "pass" | "fail" | "running" | "queued" | "never";
 
@@ -61,39 +61,119 @@ export function isRunActive(running: LabRunning | null): running is LabRunning {
   return Boolean(running && !running.done);
 }
 
-export function varColumns(test: LabTest | undefined, rows: LabRow[]): LabVar[] {
-  const columns = [...(test?.vars ?? [])];
-  for (const row of rows) {
-    for (const name of Object.keys(row.vars ?? {})) {
-      if (!columns.some((c) => c.name === name)) columns.push({ name, default: "", secret: false });
-    }
+export function variantValues(test: LabTest, rows: LabRow[]): LabTestValue[] {
+  const values = (test.values ?? []).filter((v) => v.kind === "var");
+  const known = new Set((test.values ?? []).filter((v) => v.kind !== "text").map((v) => v.name));
+  for (const name of rows.flatMap((row) => Object.keys(row.vars ?? {}))) {
+    if (known.has(name)) continue;
+    known.add(name);
+    values.push({ name, kind: "var", default: "", moving: false, uses: [] });
   }
-  return columns;
+  return values;
+}
+
+export function variantChanges(row: LabRow, values: LabTestValue[]): { name: string; text: string; live: boolean }[] {
+  return values.flatMap<{ name: string; text: string; live: boolean }>((v) => {
+    const own = row.vars?.[v.name];
+    if (!own || own === v.default) return [];
+    return typeof own === "object" ? [{ name: v.name, text: `live: ${own.live ?? "from the app"}`, live: true }] : [{ name: v.name, text: own, live: false }];
+  });
+}
+
+export function resultText(run: LabRun): string {
+  if (run.ok) return `Passed in ${seconds(run.durationMs)}`;
+  const broken = failedStep(run);
+  if (!broken) return "Failed";
+  if (broken.kind === "prepare") return "Failed before the first step";
+  return `Failed at step ${stepNumber(run.steps, broken.index)} of ${visibleSteps(run.steps ?? []).length}`;
+}
+
+export function valueName(text: string, taken: string[]): string {
+  const base = text.toLowerCase().replace(/^(txt|btn|lbl|id)_/, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "value";
+  let name = /^[0-9]/.test(base) ? `value_${base}` : base;
+  for (let n = 2; taken.includes(name); n += 1) name = `${base}_${n}`;
+  return name;
 }
 
 export function usedValues(rows: LabRow[], name: string): string[] {
-  return [...new Set(rows.map((r) => r.vars?.[name]).filter((v): v is string => Boolean(v)))].sort();
+  return [...new Set(rows.map((r) => r.vars?.[name]).filter((v): v is string => typeof v === "string" && v !== ""))].sort();
 }
 
 export function nextRowName(rows: LabRow[]): string {
   const taken = new Set(rows.map((r) => r.name));
   let n = rows.length + 1;
-  while (taken.has(`row-${n}`)) n += 1;
-  return `row-${n}`;
+  while (taken.has(`variant-${n}`)) n += 1;
+  return `variant-${n}`;
+}
+
+export function requestFailed(line: string): boolean {
+  return /\s[45]\d\d$/.test(line) || (!/\s\d{3}$/.test(line) && !line.endsWith(" pending"));
+}
+
+export function visibleSteps(steps: LabStep[]): LabStep[] {
+  const shown: LabStep[] = [];
+  for (const step of steps) {
+    const prev = shown[shown.length - 1];
+    if (step.kind !== "idle") shown.push(step);
+    else if (prev && step.requests?.length) shown[shown.length - 1] = { ...prev, requests: [...(prev.requests ?? []), ...step.requests] };
+  }
+  return shown;
+}
+
+export function stepNumber(steps: LabStep[] | undefined, index: number): number {
+  return (steps ?? []).filter((s) => s.kind !== "idle" && s.index <= index).length || index + 1;
+}
+
+const ROLE_KINDS: Record<string, string[]> = {
+  typed: ["type"],
+  picked: ["tap", "long-press", "scroll-to", "swipe", "pinch", "rotate"],
+  checked: ["await", "assert", "when", "idle"],
+};
+
+export function valueSteps(value: LabTestValue, run: LabRun | null): number[] {
+  const steps = run?.steps ?? [];
+  const own = steps.filter((s) => !s.shutdown && s.e2eTest === steps[0]?.e2eTest);
+  const used = value.uses.map((use) => ({ role: use.role, step: own[use.step] }));
+  const current = used.every(({ role, step }) => step && (ROLE_KINDS[role]?.includes(step.kind) ?? true));
+  return current ? [...new Set(used.map(({ step }) => step.index))] : [];
+}
+
+export function valueGroups(values: LabTestValue[], row?: LabRow): { title: string; values: LabTestValue[] }[] {
+  const uses = (value: LabTestValue, ...roles: string[]) => value.uses.some((u) => roles.includes(u.role));
+  const titles = [
+    "What the test types or picks",
+    "What it expects on screen",
+    "Looked up before each run",
+    "Secrets",
+    "Filled in during the run",
+    "Fixed text, the same in every run",
+    "Other values",
+  ];
+  const place = (value: LabTestValue) => {
+    if (value.kind === "secret") return 3;
+    if (value.kind === "output") return 4;
+    if (value.kind === "text") return 5;
+    if (typeof row?.vars?.[value.name] === "object") return 2;
+    if (uses(value, "typed", "picked")) return 0;
+    return uses(value, "checked") ? 1 : 6;
+  };
+  return titles.map((title, i) => ({ title, values: values.filter((v) => place(v) === i) })).filter((g) => g.values.length);
 }
 
 export function failedStep(run: LabRun | null): LabStep | null {
-  return run?.steps?.find((s) => s.status === "fail") ?? null;
+  return run?.steps?.find((s) => s.status === "fail" || s.status === "error") ?? null;
 }
 
 export function lastRunOf(rows: LabRow[]): LabRun | null {
   return rows.reduce<LabRun | null>((latest, row) => (row.last && (!latest || row.last.startedAt > latest.startedAt) ? row.last : latest), null);
 }
 
-export function testLabel(test: LabTest, running: LabRunning | null, signIn: string | undefined): { text: string; tone: string } {
+export function testLabel(test: LabTest, running: LabRunning | null, signIn: string | undefined, matrix?: LabMatrix): { text: string; tone: string } {
   if (test.path === signIn) return { text: "sign-in", tone: "text-muted" };
   if (test.steps === 0) return { text: "no steps", tone: "text-warn" };
-  const state = testState(test, running);
+  const stats = matrix?.rows?.length ? matrixStats(matrix, running) : null;
+  if (stats && stats.rows > 1) return stats.failing ? { text: `${stats.failing} of ${stats.rows} failed`, tone: "text-danger" } : { text: `${stats.rows} variants`, tone: "text-muted" };
+  const state = stats ? stats.states[0] : testState(test, running);
   if (state === "running") return { text: "running", tone: "text-accent" };
   if (state === "pass") return { text: "passed", tone: "text-ok" };
   if (state === "fail") return { text: "failed", tone: "text-danger" };

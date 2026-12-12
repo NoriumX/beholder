@@ -35,7 +35,7 @@ describe("LabSetup", () => {
 
   it("lists the six steps when open", () => {
     const html = render(true);
-    for (const title of ["Device", "Test robot", "Lab folder", "Environment", "Test account", "First scenario"]) {
+    for (const title of ["Device", "Argent", "Lab folder", "Environment", "Test account", "Sign-in test"]) {
       expect(html).toContain(title);
     }
     expect(html).toContain("Pick a device or start an emulator in the top bar");

@@ -1,6 +1,7 @@
 export interface LabStep {
   index: number;
   kind: string;
+  e2eTest?: string;
   target?: string;
   message?: string;
   status: string;
@@ -8,6 +9,7 @@ export interface LabStep {
   shutdown?: boolean;
   reason?: string;
   artifacts?: { screen?: string };
+  requests?: string[];
 }
 
 export interface LabRun {
@@ -24,9 +26,19 @@ export interface LabRun {
   guard?: string[];
 }
 
+export interface LiveValue {
+  live?: string;
+  db?: string;
+  sql?: string;
+  request?: string;
+  pick?: string;
+}
+
+export type LabValue = string | LiveValue;
+
 export interface LabRow {
   name: string;
-  vars?: Record<string, string>;
+  vars?: Record<string, LabValue>;
   last: LabRun | null;
 }
 
@@ -35,6 +47,7 @@ export interface LabRunOptions {
   apk?: string;
   app?: string;
   clear_data?: boolean;
+  grant?: string[];
   setup?: string;
 }
 
@@ -45,7 +58,6 @@ export interface LabMatrix {
   app?: string;
   prerequisite?: string;
   rows?: LabRow[];
-  run?: LabRunOptions;
 }
 
 export interface LabVar {
@@ -54,12 +66,21 @@ export interface LabVar {
   secret: boolean;
 }
 
+export interface LabTestValue {
+  name: string;
+  kind: "var" | "secret" | "output" | "text";
+  default: string;
+  moving: boolean;
+  uses: { step: number; role: "typed" | "picked" | "checked" | "passed" }[];
+}
+
 export interface LabTest {
   path: string;
   last: LabRun | null;
   vars?: LabVar[];
   app?: string | null;
   steps?: number;
+  values?: LabTestValue[];
 }
 
 export interface LabRunning {
