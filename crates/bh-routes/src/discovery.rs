@@ -64,12 +64,22 @@ pub async fn document(address: &str) -> Result<(String, bh_core::Discovery), Dis
 }
 
 pub async fn check_fixture(target: &str, environment: &str, fixture: &str) -> Result<(), String> {
+    check_fixture_reads(target, environment, fixture, &[]).await
+}
+
+pub async fn check_fixture_reads(target: &str, environment: &str, fixture: &str, reads: &[bh_core::routes::PostRead]) -> Result<(), String> {
     let base = bh_core::discovery_base(target).ok_or("Expected a loopback fixture provider")?;
     let body = fetch(&format!("{base}/.well-known/beholder-lab")).await
         .map_err(|_| "Local data is unavailable or has changed. Check the Lab environment before running.")?;
     let data: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "Invalid Lab inventory")?;
     if data["version"] != 1 || data["environment"] != environment || data["fixture"] != fixture || data["ready"] != true {
         return Err(format!("Expected a ready {fixture} fixture in {environment}"));
+    }
+    for read in reads {
+        let expected = serde_json::json!(read);
+        if !data["postReads"].as_array().is_some_and(|allowed| allowed.contains(&expected)) {
+            return Err(format!("The fixture does not declare POST {} on {} as a read", read.path, read.service));
+        }
     }
     Ok(())
 }
@@ -245,6 +255,15 @@ mod tests {
 
     fn ok(body: &str) -> Vec<u8> {
         http("200 OK", "content-type: application/json\r\n", body)
+    }
+
+    #[tokio::test]
+    async fn post_reads_must_be_advertised_by_the_live_fixture() {
+        let server = serve(ok(r#"{"version":1,"environment":"demo","fixture":"v1","ready":true,"postReads":[{"service":"catalog","path":"/query"}]}"#)).await;
+        let mut read = bh_core::routes::PostRead { service: "catalog".into(), path: "/query".into() };
+        assert!(check_fixture_reads(&server.address, "demo", "v1", &[read.clone()]).await.is_ok());
+        read.service = "orders".into();
+        assert!(check_fixture_reads(&server.address, "demo", "v1", &[read]).await.is_err());
     }
 
     #[tokio::test]

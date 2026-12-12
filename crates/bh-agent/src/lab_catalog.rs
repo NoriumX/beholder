@@ -50,6 +50,8 @@ pub struct Cockpit {
 pub struct Fixture {
     pub id: String,
     pub service: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub post_reads: Vec<bh_core::routes::PostRead>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -169,6 +171,14 @@ fn parse(text: &str) -> Result<Module, String> {
             identifier(&fixture.id)?;
             if !cockpit.services.contains(&fixture.service) {
                 return Err("The fixture provider must be a required Cockpit service".into());
+            }
+            for read in &fixture.post_reads {
+                let valid = read.path.strip_prefix('/').is_some_and(|path| path.split('/').all(|segment| {
+                    !segment.is_empty() && segment.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                }));
+                if !valid || !cockpit.services.contains(&read.service) {
+                    return Err("A POST read requires a selected service and an exact path".into());
+                }
             }
         }
     }
@@ -514,6 +524,11 @@ values = { amount = "50" }
         assert_ne!(location(SAMPLE), location(&base));
         assert_ne!(location(&base), location(&format!("version_name = \"2.0\"\n{base}")));
         assert!(parse(&base.replace("service = \"cart\"", "service = \"missing\"")).is_err());
+        let read = base.replace("demo-v1\",", "demo-v1\", post_reads = [{ service = \"cart\", path = \"/cart/items\" }],");
+        assert_ne!(location(&base), location(&read));
+        for path in ["/cart/*", "/cart/../orders", "/cart/a?x=b", "/cart//items", "/cart/%2f", "cart/items"] {
+            assert!(parse(&read.replace("/cart/items", path)).is_err());
+        }
     }
 
     #[test]

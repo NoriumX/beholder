@@ -15,6 +15,7 @@ struct State {
     seen: Option<Vec<String>>,
     catalog: bool,
     local: Option<Vec<(String, String)>>,
+    reads: Vec<bh_core::routes::PostRead>,
 }
 
 #[derive(Debug, Default)]
@@ -51,8 +52,12 @@ impl RequestGuard {
     }
 
     pub fn catalog(&self, rules: Vec<GuardRule>, local: Option<&[bh_core::Route]>) {
+        self.catalog_reads(rules, local, &[]);
+    }
+
+    pub fn catalog_reads(&self, rules: Vec<GuardRule>, local: Option<&[bh_core::Route]>, reads: &[bh_core::routes::PostRead]) {
         let local = local.map(|routes| routes.iter().map(|r| (r.id.clone(), r.target.clone())).collect());
-        *self.lock() = State { rules, local, catalog: true, ..Default::default() };
+        *self.lock() = State { rules, local, reads: reads.to_vec(), catalog: true, ..Default::default() };
     }
 
     pub fn local_only(&self) -> bool {
@@ -83,7 +88,10 @@ impl RequestGuard {
         if !hit {
             if let Some(local) = &state.local {
                 let allowed = route.is_some_and(|r| local.iter().any(|(id, target)| id == &r.route_id && target == &r.target));
-                if !allowed || method != "GET" {
+                let query = method == "POST" && route.is_some_and(|r| {
+                    state.reads.iter().any(|read| read.service == r.route_id && read.path == path)
+                });
+                if !allowed || !(method == "GET" || query) {
                     return Some("outside the local read set".into());
                 }
             }

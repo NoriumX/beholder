@@ -34,7 +34,11 @@ export interface CatalogModule {
   app: string;
   version_name?: string;
   fresh_install?: { avd: string; apk: string; version_code: number; grant?: string[] };
-  cockpit: { environment: string; services: string[]; fixture?: { id: string; service: string } } | null;
+  cockpit: {
+    environment: string;
+    services: string[];
+    fixture?: { id: string; service: string; post_reads?: { service: string; path: string }[] };
+  } | null;
   block: string[];
   inspect_only: string[];
   actions: CatalogAction[];

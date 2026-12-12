@@ -141,7 +141,9 @@ function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, 
       {module.cockpit?.fixture ? (
         <p className="mb-4 flex items-center gap-2 text-[12px] text-muted">
           <ShieldCheck size={15} className="shrink-0 text-accent" />
-          Lab checks the fixture before and after the run. Only GET requests to selected local services can pass through the proxy.
+          Lab checks the fixture before and after the run. {module.cockpit.fixture.post_reads?.length
+            ? "The proxy allows local GET requests and the verified POST queries listed above."
+            : "Only GET requests to selected local services can pass through the proxy."}
         </p>
       ) : !inspect && <p className="mb-4 text-[12px] text-warn">Cockpit is checked again before navigation. Other traffic may still reach external services.</p>}
       <section className="mb-4 overflow-hidden rounded-xl bg-surface ring-1 ring-line">
@@ -175,6 +177,11 @@ function CockpitStatus({ module }: { module: CatalogModule }) {
         <h3 className="text-[13px] font-medium">Cockpit · {module.cockpit.environment}</h3>
         <p className="mt-0.5 break-words text-[11px] text-muted">{module.cockpit.services.join(" · ")}</p>
         {module.cockpit.fixture && <p className="mt-1 text-[12px] font-medium text-accent">Required fixture · {module.cockpit.fixture.id}</p>}
+        {module.cockpit.fixture?.post_reads?.map((read) => (
+          <code className="mt-1 block break-all text-[11px] text-muted" key={read.service + read.path}>
+            POST {read.path} · {read.service}
+          </code>
+        ))}
       </div>
       <Button size="sm" onClick={connect}>Connect services</Button>
       <Button size="sm" disabled={check.isPending} onClick={() => check.mutate({ file: module.file, revision: module.revision, address: loadDiscoveryAddress() })}>

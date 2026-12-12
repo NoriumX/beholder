@@ -100,7 +100,15 @@ The fixture provider must be one of the selected services. It serves `GET /.well
 { "version": 1, "environment": "br-s2", "fixture": "draft-v1", "ready": true }
 ```
 
-With a fixture, even read-only scenarios require local capture. Lab checks the service list and fixture before starting. The proxy allows only GET requests routed to those local services. Explicitly blocked paths still fail the run, including local requests. Unrelated background traffic through the proxy is denied. After each scenario Lab asks the provider again. A failed check marks the result failed and stops the remaining scenarios. The report records the environment, fixture, required version and final check.
+With a fixture, even read-only scenarios require local capture. Lab checks the service list and fixture before starting. By default the proxy allows only GET requests routed to those local services. Explicitly blocked paths still fail the run, including local requests. Unrelated background traffic through the proxy is denied. After each scenario Lab asks the provider again. A failed check marks the result failed and stops the remaining scenarios. The report records the environment, fixture, required version and final check.
+
+Some batch lookups send filters in a POST body. For an isolated read-only handler, replace the fixture line with a declaration of its exact service and path.
+
+```toml
+fixture = { id = "draft-v1", service = "catalog", post_reads = [{ service = "catalog", path = "/catalog/lookup" }] }
+```
+
+The provider must include the same pair in its `postReads` array before and after the run. The path must belong to the selected route. Enter the path without a query string, wildcards or encoded segments. Lab verifies the destination and path. The provider must enforce read-only behavior for all request bodies.
 
 The provider owns the data checks. A healthy inventory alone cannot establish which rows a device has cached. Verify the starting screen, existing quantities and prices in the scenario. Confirm the actual network calls before attributing UI results to local data.
 

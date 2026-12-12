@@ -65,6 +65,10 @@ describe("Lab catalog", () => {
     expect(view).toContain("Required fixture · draft-v1");
     expect(view).toContain("1.2.3");
     expect(view).toContain("Only GET requests");
+    module.cockpit!.fixture.post_reads = [{ service: "cart", path: "/cart/lookup" }];
+    const withReads = render(module, "emulator");
+    expect(withReads).toContain("POST /cart/lookup");
+    expect(withReads).not.toContain("Only GET requests");
     expect(view).not.toContain("Services and fixture verified");
     expect(view).not.toContain("Fixture verified after last run");
     const baseline = { environment: "br-s2", fixture: "draft-v1", versionName: "1.2.3", verifiedAfter: false };

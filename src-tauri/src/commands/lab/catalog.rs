@@ -3,7 +3,7 @@ use crate::state::{AgentState, AppState};
 use bh_agent::lab_catalog::{self, Addition, Cockpit};
 use bh_core::Route;
 use bh_device::CommandRunner;
-use bh_routes::discovery::{check_fixture, document, DiscoverFailure};
+use bh_routes::discovery::{check_fixture_reads, document, DiscoverFailure};
 use bh_routes::routes::{load_file, probe_required, Health};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -30,12 +30,13 @@ pub(super) struct Baseline {
     target: String,
     environment: String,
     fixture: String,
+    reads: Vec<bh_core::routes::PostRead>,
     version: Option<String>,
 }
 
 impl Baseline {
     pub(super) async fn check(&self) -> Result<(), String> {
-        check_fixture(&self.target, &self.environment, &self.fixture).await
+        check_fixture_reads(&self.target, &self.environment, &self.fixture, &self.reads).await
     }
 
     pub(super) fn annotate(&self, report: &mut Value, status: &Result<(), String>) {
@@ -101,10 +102,16 @@ async fn resolve(address: &str, spec: &Cockpit) -> Result<Selection, String> {
     }
     let baseline = if let Some(fixture) = &spec.fixture {
         let provider = routes.iter().find(|r| r.id == fixture.service).ok_or("Unknown fixture provider")?;
+        for read in &fixture.post_reads {
+            if !routes.iter().any(|r| r.id == read.service && bh_core::prefix_matches(&r.matcher.path_prefix, &read.path)) {
+                return Err(format!("{} is outside the {} route", read.path, read.service));
+            }
+        }
         let baseline = Baseline {
             target: provider.target.clone(),
             environment: spec.environment.clone(),
             fixture: fixture.id.clone(),
+            reads: fixture.post_reads.clone(),
             version: None,
         };
         baseline.check().await?;
@@ -276,7 +283,8 @@ pub async fn lab_catalog_run(
         let mut active = state.routes.write().unwrap_or_else(|e| e.into_inner());
         verify(&active, &selection)?;
         let keys = selection.routes.iter().map(|r| r.key.clone()).collect();
-        state.host_stats.guard.catalog(options.guard_rules(), offline.then_some(selection.routes.as_slice()));
+        let reads = options.baseline.as_ref().map(|b| b.reads.as_slice()).unwrap_or_default();
+        state.host_stats.guard.catalog_reads(options.guard_rules(), offline.then_some(selection.routes.as_slice()), reads);
         Ok(Some(std::mem::replace(&mut active.enabled, keys)))
     };
     let previous = prepare().inspect_err(|_| store.finish_lab_run())?;
@@ -294,6 +302,7 @@ mod tests {
             target: "http://127.0.0.1:8123".into(),
             environment: "br-s1".into(),
             fixture: "sample".into(),
+            reads: vec![],
             version: Some("2.0".into()),
         };
         let mut report = json!({"ok": true, "steps": [], "failed": 0});

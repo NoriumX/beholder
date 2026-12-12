@@ -90,6 +90,25 @@ async fn a_request_sent_to_a_local_route_is_not_guarded() {
 }
 
 #[tokio::test]
+async fn only_explicit_local_post_reads_can_pass_and_blocks_win() {
+    let file = bh_core::parse_route_file(
+        r#"{"version":1,"name":"local","routes":[{"id":"catalog","match":{"pathPrefix":"/catalog"},"target":"http://127.0.0.1:1"}]}"#,
+    ).unwrap();
+    let stats = bh_proxy::HostStats::default();
+    let path = "/catalog/query";
+    let read = bh_core::routes::PostRead { service: "catalog".into(), path: path.into() };
+    let route = bh_core::types::RoutedTo { route_id: "catalog".into(), target: file.routes[0].target.clone() };
+    stats.guard.catalog_reads(vec![], Some(&file.routes), &[read.clone()]);
+    assert!(stats.guard.check_route("POST", "example.invalid", path, Some(&route)).is_none());
+    assert!(stats.guard.check_route("POST", "example.invalid", path, None).is_some());
+    assert!(stats.guard.check_route("POST", "example.invalid", "/catalog/query/submit", Some(&route)).is_some());
+    assert!(stats.guard.check_route("PUT", "example.invalid", path, Some(&route)).is_some());
+    stats.guard.catalog_reads(vec![bh_proxy::GuardRule { method: "*".into(), path: "/catalog/*".into(), host: None }], Some(&file.routes), &[read]);
+    assert!(stats.guard.check_route("POST", "example.invalid", path, Some(&route)).is_some());
+    assert_eq!(stats.guard.take_hits(), ["POST /catalog/query"]);
+}
+
+#[tokio::test]
 async fn offline_catalog_blocks_protected_local_calls_and_unrouted_reads() {
     let file = bh_core::parse_route_file(
         r#"{"version":1,"name":"local","routes":[{"id":"cart","match":{"pathPrefix":"/cart"},"target":"http://127.0.0.1:1"}]}"#,

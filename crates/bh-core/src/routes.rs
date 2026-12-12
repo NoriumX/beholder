@@ -4,6 +4,13 @@ use thiserror::Error;
 
 pub const ROUTE_FILE_VERSION: u64 = 1;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PostRead {
+    pub service: String,
+    pub path: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RouteFile {
     pub version: u32,
