@@ -63,6 +63,8 @@ pub struct Fixture {
     pub service: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub post_reads: Vec<bh_core::routes::PostRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simulate_post: Option<bh_core::routes::PostEndpoint>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -191,12 +193,20 @@ fn parse(text: &str) -> Result<Module, String> {
             if !cockpit.services.contains(&fixture.service) {
                 return Err("The fixture provider must be a required Cockpit service".into());
             }
-            for read in &fixture.post_reads {
+            if let Some(sim) = &fixture.simulate_post {
+                if module.fresh_install.is_none() {
+                    return Err("Simulated submissions require a disposable device so queued requests cannot outlive local capture".into());
+                }
+                if fixture.post_reads.contains(sim) {
+                    return Err("A simulated POST cannot also be a read".into());
+                }
+            }
+            for read in fixture.post_reads.iter().chain(&fixture.simulate_post) {
                 let valid = read.path.strip_prefix('/').is_some_and(|path| path.split('/').all(|segment| {
                     !segment.is_empty() && segment.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
                 }));
                 if !valid || !cockpit.services.contains(&read.service) {
-                    return Err("A POST read requires a selected service and an exact path".into());
+                    return Err("A local POST requires a selected service and an exact path".into());
                 }
             }
         }
@@ -544,6 +554,16 @@ values = { amount = "50" }
             assert!(parse(&SAMPLE.replace(from, to)).is_err(), "accepted {to}");
         }
         assert!(path(Path::new("."), "catalog/../outside.toml").is_err());
+    }
+
+    #[test]
+    fn simulated_submissions_are_exact_and_isolated_from_reads() {
+        let base = SAMPLE.replace("services = [\"cart\"]", r#"services = ["cart"], fixture = { id = "demo-v1", service = "cart", simulate_post = { service = "cart", path = "/cart/save" } }"#);
+        assert!(parse(&base).is_err());
+        let source = format!("fresh_install = {{ avd = \"Lab_1\", apk = \"app.apk\", version_code = 12 }}\nversion_name = \"1.2\"\n{base}");
+        assert!(parse(&source).is_ok());
+        assert!(parse(&source.replace("/cart/save", "/cart/*")).is_err());
+        assert!(parse(&source.replace("simulate_post =", r#"post_reads = [{ service = "cart", path = "/cart/save" }], simulate_post ="#)).is_err());
     }
 
     #[test]

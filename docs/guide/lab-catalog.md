@@ -137,6 +137,26 @@ location = { latitude = -23.55, longitude = -46.63 }
 
 The plan launches the app under local capture and checks the first screen. After the run, Lab stops its own capture and closes the temporary instance. The profile needs its own test data on every run. A local fixture does not sign the user in. Keep onboarding and authentication in separate cases so a blocked identity service cannot be mistaken for a successful sign-in.
 
+## Simulate one submission
+
+Keep draft checks in their original module. For a separate clean-install module with synthetic data and a dedicated local receiver, replace the fixture line under `[cockpit]` with the following declaration.
+
+```toml
+fixture = { id = "draft-v1", service = "catalog", simulate_post = { service = "cart", path = "/cart/submit" } }
+```
+
+Select both services and keep other write paths blocked. Use an exact path belonging to the receiver's route. A matching block rule takes precedence. A simulated submission cannot also be a POST lookup. Use a disposable emulator with an app that honors the proxy. Direct connections outside Beholder are beyond the scope of these checks.
+
+The receiver must serve `GET /.well-known/beholder-lab/simulate` on the selected loopback target. A sample reply follows.
+
+```json
+{ "version": 1, "environment": "br-s2", "fixture": "draft-v1", "ready": true, "service": "cart", "path": "/cart/submit", "accepted": 0 }
+```
+
+Beholder sends the first matching POST body only to `/.well-known/beholder-lab/simulate` on that target. It drops the original headers and query, sets JSON content type and omits the request body, headers and query from capture. The receiver must validate the synthetic payload, keep only a count and never forward the request. Give each run exclusive use of the receiver. A second attempt is blocked and fails the scenario.
+
+Lab waits up to five seconds after the UI steps for a response. Verification requires an intercepted HTTP 2xx, exactly one additional receipt and a passing fixture check. A saved or queued order in the app alone cannot pass. Check the last result in Lab and the `baseline.simulation` field in the report. The temporary device keeps its proxy setting until shutdown to contain pending retries.
+
 ## Results and limits
 
 Each compiled scenario keeps its plan and last result under `runs/_catalog/<module>/<scenario>/<revision>/`. A change to the compiled steps, package, request rules or Cockpit requirements creates a separate result. Refresh and review a changed file before saving or running again. The browser preview uses example data and cannot run device tests.

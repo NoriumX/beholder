@@ -587,7 +587,7 @@ fn run_job(
     let mut result = result.map_err(JobError::Fatal)?;
     let verification = if let Some(baseline) = &options.baseline {
         phase(store, "Verifying local data".into());
-        tauri::async_runtime::block_on(baseline.check())
+        tauri::async_runtime::block_on(baseline.check(stats.map(|s| &s.guard)))
     } else {
         Ok(())
     };

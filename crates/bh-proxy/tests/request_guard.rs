@@ -137,3 +137,70 @@ async fn offline_catalog_blocks_protected_local_calls_and_unrouted_reads() {
     assert!(!stats.guard.local_only());
     handle.stop().await;
 }
+
+#[tokio::test]
+async fn simulated_post_only_reaches_the_private_receiver_without_credentials() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let file = bh_core::parse_route_file(&format!(
+        r#"{{"version":1,"name":"lab","routes":[{{"id":"shop","match":{{"pathPrefix":"/shop"}},"target":"http://127.0.0.1:{port}"}}]}}"#
+    )).unwrap();
+    let stats = Arc::new(bh_proxy::HostStats::default());
+    let endpoint = bh_core::routes::PostEndpoint { service: "shop".into(), path: "/shop/submit".into() };
+    assert!(!stats.guard.simulating());
+    stats.guard.catalog_fixture(vec![], Some(&file.routes), &[], Some(&endpoint));
+    assert!(stats.guard.simulating());
+    let routes: bh_proxy::SharedRoutes = Arc::new(std::sync::RwLock::new(bh_proxy::ActiveRoutes {
+        routes: file.routes.clone(), enabled: ["shop".to_owned()].into(), ..Default::default()
+    }));
+    let sink = Arc::new(bh_core::RecordingSink::default());
+    let handle = bh_proxy::start_mitm_with_stats(
+        0, &bh_ca::generate_ca().unwrap(), 1024, sink.clone(), bh_proxy::MetroBypass { port: 8081, enabled: false },
+        Default::default(), stats.clone(), routes.clone(),
+    ).await.unwrap();
+    let client = reqwest::Client::builder()
+        .proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{}", handle.port)).unwrap())
+        .build().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut input = vec![];
+        while !input.ends_with(b"{}") {
+            let mut chunk = [0; 2048];
+            let n = socket.read(&mut chunk).await.unwrap();
+            assert!(n > 0);
+            input.extend_from_slice(&chunk[..n]);
+        }
+        let text = String::from_utf8(input).unwrap();
+        assert!(text.starts_with("POST /.well-known/beholder-lab/simulate HTTP/1.1"));
+        assert!(!text.contains("private"));
+        socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await.unwrap();
+    });
+    let url = "http://demo.invalid/shop/submit";
+    let response = client.post(format!("{url}?private")).header("authorization", "private")
+        .header("x-client", "private").body("{}").send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    server.await.unwrap();
+    assert!(sink.events.lock().unwrap().iter().any(|e| matches!(e, bh_core::TrafficEvent::ExchangeStarted { request, .. }
+        if request.headers.is_empty() && request.body.is_none() && !request.url.contains("private"))));
+    assert_eq!(client.post(url).body("private").send().await.unwrap().status(), 403);
+    assert_eq!(stats.guard.simulation_status(), Some(200));
+    assert_eq!(stats.guard.take_hits(), ["POST /shop/submit"]);
+    stats.guard.catalog_fixture(vec![], Some(&file.routes), &[], Some(&endpoint));
+    assert_eq!(stats.guard.simulation_status(), None);
+    assert_eq!(client.post(format!("{url}/other")).send().await.unwrap().status(), 403);
+    assert_eq!(client.put(url).send().await.unwrap().status(), 403);
+    routes.write().unwrap().enabled.clear();
+    assert_eq!(client.post(url).body("private").send().await.unwrap().status(), 403);
+    assert!(sink.events.lock().unwrap().iter().all(|event| !matches!(event,
+        bh_core::TrafficEvent::ExchangeStarted { request, .. } if request.body.is_some()
+    )));
+    routes.write().unwrap().enabled.insert("shop".into());
+    assert_eq!(client.post(url).send().await.unwrap().status(), 502);
+    stats.guard.catalog_fixture(vec![bh_proxy::GuardRule { method: "*".into(), path: "/shop/*".into(), host: None }],
+        Some(&file.routes), &[], Some(&endpoint));
+    assert_eq!(client.post(url).send().await.unwrap().status(), 403);
+    handle.stop().await;
+    stats.guard.clear();
+    assert!(!stats.guard.simulating());
+}

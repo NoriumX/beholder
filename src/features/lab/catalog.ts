@@ -44,7 +44,12 @@ export interface CatalogModule {
   cockpit: {
     environment: string;
     services: string[];
-    fixture?: { id: string; service: string; post_reads?: { service: string; path: string }[] };
+    fixture?: {
+      id: string;
+      service: string;
+      post_reads?: { service: string; path: string }[];
+      simulate_post?: { service: string; path: string };
+    };
   } | null;
   block: string[];
   inspect_only: string[];

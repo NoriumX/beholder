@@ -12,7 +12,11 @@ The [action catalog](./lab-catalog) supports authoring, compilation, grouped che
 
 A fresh device passed onboarding, separate sign-in, synthetic synchronization and route start. The first guided run exposed an empty catalog. The configuration service was missing at synchronization time. Enabling the selling tab after synchronization left the product cache empty. The next clean run received the configuration, customers and event stream over local HTTP before opening the route. Both synthetic stores were visible. The visit and all three guided stages passed. Standard search returned one matching product at the expected price. The earlier prepared draft remains separate evidence for cart and payment.
 
-The fresh-device run used a temporary runner and separate steps for authentication, route start and the visit gesture. During guided search, the UI checks passed but Screen Map recorded no screens. The Android hierarchy dump returned `Killed` while Argent was active. Keep the UI result and the missing map separate. Recheck the capture helper during the next run. Keep service image digests with each run when comparing results.
+The fresh-device run used a temporary runner and separate steps for authentication, route start and the visit gesture. The Android hierarchy dump returned `Killed` while Argent was active. Screen Map now retries the helper once. The next guided run loaded an existing map without recording a change. Screen coverage still needs independent verification.
+
+The next staged run reached payment on the synthetic fixture. One box below the delivery minimum, the cart showed the exact shortfall. Adding two boxes and removing one restored the expected minimum. Repeated taps proved unreliable when the quantity control collapsed. The replacement used a position-dependent keyboard gesture that still needs coverage on a second device layout.
+
+A separate local submission pilot reached the saved-order screen. The receiver count remained zero after a manual sync and retry. The SQL fixture stayed unchanged. The submission is unverified. The [simulation contract](./lab-catalog#simulate-one-submission) now requires both a successful intercepted response and one matching receipt. Retain the image digests with each run when comparing results.
 
 ## Delivery sequence
 
@@ -25,10 +29,10 @@ The fresh-device run used a temporary runner and separate steps for authenticati
 
 ## Pilot acceptance
 
-Start with Brazilian order entry and the three guided selling stages. Test an empty catalog, a delayed SKU search and a prepared cart through the payment screen. Derive a second set of fixtures one unit below, at and above the delivery minimum. Check recalculation after reducing the quantity. Declare expected prices independently of the implementation. Keep confirmation outside the permitted action set.
+Start with Brazilian order entry and the three guided selling stages. Test an empty catalog, a delayed SKU search and a prepared cart through the payment screen. Derive a second set of fixtures one unit below, at and above the delivery minimum. Check recalculation after reducing the quantity. Declare expected prices independently of the implementation. Keep confirmation outside draft scenarios. Run submission simulations separately on disposable profiles with a dedicated receiver.
 
 Expand into eligibility, promotions, rounding, returnables, credit, connectivity and service contracts. Use isolated synthetic events to test projections. Treat a working fragment as evidence for its stated starting screen. Count a full regression only after two uninterrupted runs from equivalent verified baselines with no manual intervention or accumulating side effects.
 
 ## Handoff
 
-Start with the Lab guide, the catalog in the configured private Lab and the latest run reports. Check the current branch and workspace before editing. Verify local services separately from test results. The next acceptance test should start on a fresh isolated device profile, match a synthetic catalog row to a captured local read and end at payment twice with unchanged posting and outbox counts. A session transcript is optional.
+Start with the Lab guide, the configured private catalog and the latest run reports. Check the current branch and workspace before editing. Trace the pending upload through its local prerequisites and check for a successful intercepted submission. Keep business APIs isolated and preserve zero posting and outbox counts. Repeat the draft flow twice from fresh baselines and confirm that Screen Map identifies the guided stages. A session transcript is optional.

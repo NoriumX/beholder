@@ -74,6 +74,11 @@ describe("Lab catalog", () => {
     const withReads = render(module, "emulator");
     expect(withReads).toContain("POST /cart/lookup");
     expect(withReads).not.toContain("Only GET requests");
+    module.cockpit!.fixture.simulate_post = { service: "cart", path: "/cart/save" };
+    const simulation = render(module, "emulator");
+    expect(simulation).toContain("Local simulation · POST /cart/save");
+    expect(simulation).toContain("One local simulation receipt is required");
+    expect(simulation).not.toContain("Only GET requests");
     expect(view).not.toContain("Services and fixture verified");
     expect(view).not.toContain("Fixture verified after last run");
     const baseline = { environment: "br-s2", fixture: "draft-v1", versionName: "1.2.3", verifiedAfter: false };
@@ -81,6 +86,10 @@ describe("Lab catalog", () => {
     expect(render(module, "emulator")).toContain("Fixture check failed after last run");
     baseline.verifiedAfter = true;
     expect(render(module, "emulator")).toContain("Fixture verified after last run");
+    module.scenarios[0].last.baseline = { ...baseline, simulation: { path: "/cart/save", verified: false } };
+    expect(render(module, "emulator")).toContain("Local submission unverified");
+    module.scenarios[0].last.baseline.simulation!.verified = true;
+    expect(render(module, "emulator")).toContain("Local submission verified");
   });
 
   it("offers a batch only when another read-only scenario stays on this screen", async () => {

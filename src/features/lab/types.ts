@@ -24,7 +24,13 @@ export interface LabRun {
   steps?: LabStep[];
   vars?: Record<string, string>;
   guard?: string[];
-  baseline?: { environment: string; fixture: string; versionName: string | null; verifiedAfter: boolean };
+  baseline?: {
+    environment: string;
+    fixture: string;
+    versionName: string | null;
+    verifiedAfter: boolean;
+    simulation?: { path: string; verified: boolean };
+  };
 }
 
 export interface LiveValue {

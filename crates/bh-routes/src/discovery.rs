@@ -84,6 +84,23 @@ pub async fn check_fixture_reads(target: &str, environment: &str, fixture: &str,
     Ok(())
 }
 
+pub async fn simulation_count(
+    target: &str,
+    environment: &str,
+    fixture: &str,
+    endpoint: &bh_core::routes::PostEndpoint,
+) -> Result<u64, String> {
+    let base = bh_core::discovery_base(target).ok_or("Expected a loopback simulation receiver")?;
+    let body = fetch(&format!("{base}{}", bh_core::routes::SIMULATION_PATH)).await
+        .map_err(|_| "Local simulation receiver unavailable")?;
+    let data: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "Invalid simulation response")?;
+    if data["version"] != 1 || data["ready"] != true || data["environment"] != environment ||
+        data["fixture"] != fixture || data["service"] != endpoint.service || data["path"] != endpoint.path {
+        return Err("The local simulation receiver does not match this fixture and POST path".into());
+    }
+    data["accepted"].as_u64().ok_or_else(|| "Missing simulation receipt count".into())
+}
+
 pub async fn discover(address: &str) -> Result<DiscoveryResult, DiscoverFailure> {
     let (base, document) = document(address).await?;
     let mut files = Vec::with_capacity(document.files.len());
@@ -255,6 +272,17 @@ mod tests {
 
     fn ok(body: &str) -> Vec<u8> {
         http("200 OK", "content-type: application/json\r\n", body)
+    }
+
+    #[tokio::test]
+    async fn simulation_requires_a_matching_local_receiver_and_receipt_count() {
+        let server = serve(ok(r#"{"version":1,"ready":true,"environment":"demo","fixture":"v1","service":"shop","path":"/shop/submit","accepted":2}"#)).await;
+        let mut endpoint = bh_core::routes::PostEndpoint { service: "shop".into(), path: "/shop/submit".into() };
+        assert_eq!(simulation_count(&server.address, "demo", "v1", &endpoint).await.unwrap(), 2);
+        assert!(simulation_count(&server.address, "other", "v1", &endpoint).await.is_err());
+        endpoint.path.push_str("/extra");
+        assert!(simulation_count(&server.address, "demo", "v1", &endpoint).await.is_err());
+        assert!(simulation_count("http://example.invalid", "demo", "v1", &endpoint).await.is_err());
     }
 
     #[tokio::test]

@@ -77,6 +77,8 @@ function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, 
   const target = fresh ? "" : serial;
   const actions = selected.actions.map((id) => module.actions.find((a) => a.id === id)!);
   const last = selected.last;
+  const baseline = last?.baseline;
+  const verified = baseline?.simulation?.verified ?? baseline?.verifiedAfter;
   return (
     <div className="anim-view-enter">
       <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-surface px-4 py-4 ring-1 ring-line">
@@ -115,11 +117,13 @@ function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, 
             </div>
           ) : <span className="text-muted">Current session · No reset or sign-in</span>}
           <RunStatus last={last} />
-          {last?.baseline && (
-            <span className={clsx("flex w-full items-center gap-1.5", last.baseline.verifiedAfter ? "text-ok" : "text-danger")}>
-              {last.baseline.verifiedAfter ? <ShieldCheck size={14} /> : <CircleAlert size={14} />}
-              {last.baseline.verifiedAfter ? "Fixture verified after last run" : "Fixture check failed after last run"}
-              <span className="text-muted">{last.baseline.environment} · {last.baseline.fixture}</span>
+          {baseline && (
+            <span className={clsx("flex w-full flex-wrap items-center gap-1.5", verified ? "text-ok" : "text-danger")}>
+              {verified ? <ShieldCheck size={14} /> : <CircleAlert size={14} />}
+              {baseline.simulation
+                ? verified ? "Local submission verified" : "Local submission unverified"
+                : verified ? "Fixture verified after last run" : "Fixture check failed after last run"}
+              <span className="text-muted">{baseline.environment} · {baseline.fixture}</span>
             </span>
           )}
         </div>
@@ -143,7 +147,9 @@ function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, 
       {module.cockpit?.fixture ? (
         <p className="mb-4 flex items-center gap-2 text-[12px] text-muted">
           <ShieldCheck size={15} className="shrink-0 text-accent" />
-          Lab checks the fixture before and after the run. {module.cockpit.fixture.post_reads?.length
+          Lab checks the fixture before and after the run. {module.cockpit.fixture.simulate_post
+            ? "One local simulation receipt is required. Lab checks the intercepted response and discards the temporary session."
+            : module.cockpit.fixture.post_reads?.length
             ? "The proxy allows local GET requests and the verified POST queries listed above."
             : "Only GET requests to selected local services can pass through the proxy."}
         </p>
@@ -184,6 +190,11 @@ function CockpitStatus({ module }: { module: CatalogModule }) {
             POST {read.path} · {read.service}
           </code>
         ))}
+        {module.cockpit.fixture?.simulate_post && (
+          <p className="mt-2 break-all text-[12px] font-medium text-warn">
+            Local simulation · POST {module.cockpit.fixture.simulate_post.path} · {module.cockpit.fixture.simulate_post.service}
+          </p>
+        )}
       </div>
       <Button size="sm" onClick={connect}>Connect services</Button>
       <Button size="sm" disabled={check.isPending} onClick={() => check.mutate({ file: module.file, revision: module.revision, address: loadDiscoveryAddress() })}>

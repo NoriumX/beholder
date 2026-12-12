@@ -3,7 +3,7 @@ use crate::state::{AgentState, AppState};
 use bh_agent::lab_catalog::{self, Addition, Cockpit};
 use bh_core::Route;
 use bh_device::CommandRunner;
-use bh_routes::discovery::{check_fixture_reads, document, DiscoverFailure};
+use bh_routes::discovery::{check_fixture_reads, document, simulation_count, DiscoverFailure};
 use bh_routes::routes::{load_file, probe_required, Health};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -31,12 +31,48 @@ pub(super) struct Baseline {
     environment: String,
     fixture: String,
     reads: Vec<bh_core::routes::PostRead>,
+    simulation: Option<Simulation>,
     version: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+struct Simulation {
+    target: String,
+    endpoint: bh_core::routes::PostEndpoint,
+    before: u64,
+}
+
+impl Simulation {
+    fn verify(&self, after: u64, status: Option<u16>) -> Result<(), String> {
+        match status {
+            None => return Err("Beholder did not observe a completed POST to the local simulation receiver.".into()),
+            Some(200..=299) => (),
+            Some(code) => return Err(format!("The local simulation receiver returned HTTP {code}.")),
+        }
+        if after.checked_sub(self.before) != Some(1) {
+            return Err(format!("Expected one local simulation receipt. Count changed from {} to {after}.", self.before));
+        }
+        Ok(())
+    }
+}
+
 impl Baseline {
-    pub(super) async fn check(&self) -> Result<(), String> {
-        check_fixture_reads(&self.target, &self.environment, &self.fixture, &self.reads).await
+    pub(super) async fn check(&self, guard: Option<&bh_proxy::RequestGuard>) -> Result<(), String> {
+        if self.simulation.is_some() {
+            let guard = guard.ok_or("Missing local simulation guard")?;
+            for _ in 0..20 {
+                if guard.simulation_status().is_some() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+        }
+        check_fixture_reads(&self.target, &self.environment, &self.fixture, &self.reads).await?;
+        if let Some(sim) = &self.simulation {
+            let after = simulation_count(&sim.target, &self.environment, &self.fixture, &sim.endpoint).await?;
+            sim.verify(after, guard.and_then(bh_proxy::RequestGuard::simulation_status))?;
+        }
+        Ok(())
     }
 
     pub(super) fn annotate(&self, report: &mut Value, status: &Result<(), String>) {
@@ -44,6 +80,12 @@ impl Baseline {
             "environment": self.environment, "fixture": self.fixture,
             "versionName": self.version, "verifiedAfter": status.is_ok()
         });
+        if let Some(sim) = &self.simulation {
+            report["baseline"]["simulation"] = json!({
+                "path": sim.endpoint.path,
+                "verified": status.is_ok() && report["guard"].as_array().is_none_or(Vec::is_empty)
+            });
+        }
         if let Err(reason) = status {
             *report = failed_report(report.take(), "fixture", reason);
         }
@@ -56,7 +98,12 @@ struct Selection {
     baseline: Option<Baseline>,
 }
 
-async fn resolve(address: &str, spec: &Cockpit) -> Result<Selection, String> {
+async fn resolve(address: &str, spec: &Cockpit, blocked: &[String]) -> Result<Selection, String> {
+    if let Some(sim) = spec.fixture.as_ref().and_then(|f| f.simulate_post.as_ref()) {
+        if blocked.iter().any(|rule| bh_proxy::guard::path_matches(&rule.to_ascii_lowercase(), &sim.path.to_ascii_lowercase())) {
+            return Err("The simulated POST conflicts with a protected path. Check the module before running.".into());
+        }
+    }
     let (_, discovery) = document(address).await.map_err(|e| match e {
         DiscoverFailure::InvalidAddress { message } | DiscoverFailure::InvalidResponse { message } => message,
         DiscoverFailure::Unreachable { .. } => "Cockpit is unavailable. Start it locally and check the address in Connect services.".to_string(),
@@ -102,19 +149,27 @@ async fn resolve(address: &str, spec: &Cockpit) -> Result<Selection, String> {
     }
     let baseline = if let Some(fixture) = &spec.fixture {
         let provider = routes.iter().find(|r| r.id == fixture.service).ok_or("Unknown fixture provider")?;
-        for read in &fixture.post_reads {
+        for read in fixture.post_reads.iter().chain(&fixture.simulate_post) {
             if !routes.iter().any(|r| r.id == read.service && bh_core::prefix_matches(&r.matcher.path_prefix, &read.path)) {
                 return Err(format!("{} is outside the {} route", read.path, read.service));
             }
         }
+        check_fixture_reads(&provider.target, &spec.environment, &fixture.id, &fixture.post_reads).await?;
+        let simulation = if let Some(endpoint) = &fixture.simulate_post {
+            let target = &routes.iter().find(|r| r.id == endpoint.service).ok_or("Missing simulation route")?.target;
+            let before = simulation_count(target, &spec.environment, &fixture.id, endpoint).await?;
+            Some(Simulation { target: target.clone(), endpoint: endpoint.clone(), before })
+        } else {
+            None
+        };
         let baseline = Baseline {
             target: provider.target.clone(),
             environment: spec.environment.clone(),
             fixture: fixture.id.clone(),
             reads: fixture.post_reads.clone(),
+            simulation,
             version: None,
         };
-        baseline.check().await?;
         Some(baseline)
     } else {
         None
@@ -146,7 +201,7 @@ pub async fn lab_catalog_check(
     address: String,
 ) -> Result<String, String> {
     let module = lab_catalog::load(&lab_dir(&agent.store)?, &file, &revision)?;
-    let selection = resolve(&address, module.cockpit.as_ref().ok_or("No Cockpit services declared")?).await?;
+    let selection = resolve(&address, module.cockpit.as_ref().ok_or("No Cockpit services declared")?, &module.block).await?;
     crate::commands::routes::list_routes(state.clone(), app).await?;
     verify(&state.routes.read().unwrap_or_else(|e| e.into_inner()), &selection)?;
     Ok(selection.label)
@@ -195,7 +250,7 @@ pub async fn lab_catalog_run(
     };
     let selection = if offline || plans.iter().any(|plan| plan.navigate) {
         let spec = module.cockpit.as_ref().ok_or("Missing Cockpit requirements")?;
-        let selection = resolve(&address, spec).await?;
+        let selection = resolve(&address, spec, &module.block).await?;
         crate::commands::routes::list_routes(state.clone(), app.clone()).await?;
         options.capture = true;
         options.baseline = selection.baseline.clone().map(|mut baseline| {
@@ -284,7 +339,8 @@ pub async fn lab_catalog_run(
         verify(&active, &selection)?;
         let keys = selection.routes.iter().map(|r| r.key.clone()).collect();
         let reads = options.baseline.as_ref().map(|b| b.reads.as_slice()).unwrap_or_default();
-        state.host_stats.guard.catalog_reads(options.guard_rules(), offline.then_some(selection.routes.as_slice()), reads);
+        let simulation = options.baseline.as_ref().and_then(|b| b.simulation.as_ref()).map(|s| &s.endpoint);
+        state.host_stats.guard.catalog_fixture(options.guard_rules(), offline.then_some(selection.routes.as_slice()), reads, simulation);
         Ok(Some(std::mem::replace(&mut active.enabled, keys)))
     };
     let previous = prepare().inspect_err(|_| store.finish_lab_run())?;
@@ -297,12 +353,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_new_receipt_is_required_even_after_a_passing_ui_check() {
+        let simulation = Simulation {
+            target: "http://127.0.0.1:5000".into(),
+            endpoint: bh_core::routes::PostEndpoint { service: "shop".into(), path: "/shop/submit".into() },
+            before: 3,
+        };
+        assert!(simulation.verify(4, Some(200)).is_ok());
+        assert!(simulation.verify(4, None).is_err());
+        assert!(simulation.verify(4, Some(400)).is_err());
+        for count in [0, 3, 5] {
+            assert!(simulation.verify(count, Some(200)).is_err());
+        }
+    }
+
+    #[test]
     fn a_changed_fixture_fails_the_report_and_keeps_existing_failures() {
         let baseline = Baseline {
             target: "http://127.0.0.1:8123".into(),
             environment: "br-s1".into(),
             fixture: "sample".into(),
             reads: vec![],
+            simulation: None,
             version: Some("2.0".into()),
         };
         let mut report = json!({"ok": true, "steps": [], "failed": 0});
@@ -332,6 +404,17 @@ mod tests {
         assert_eq!(report["failed"], 1);
         assert_eq!(report["guard"][0], "POST /orders");
         assert_eq!(report["steps"][1]["reason"], BLOCKED);
+    }
+
+    #[tokio::test]
+    async fn rejects_protected_simulation_paths_before_connecting() {
+        let spec: Cockpit = serde_json::from_value(json!({
+            "environment":"lab", "services":["shop"], "fixture":{
+                "id":"demo", "service":"shop", "simulate_post":{"service":"shop","path":"/shop/submit"}
+            }
+        })).unwrap();
+        let error = resolve("", &spec, &["/Shop/*".into()]).await.err().unwrap();
+        assert!(error.contains("protected path"));
     }
 
     #[tokio::test]
@@ -367,12 +450,12 @@ mod tests {
             services: vec!["cart".into()],
             fixture: None,
         };
-        let selected = resolve(&address, &spec).await.unwrap();
+        let selected = resolve(&address, &spec, &[]).await.unwrap();
         assert_eq!(selected.routes.len(), 1);
         assert_eq!(selected.routes[0].id, "cart");
         local["routes"][0]["target"] = json!("http://127.0.0.1:1");
         std::fs::write(&path, local.to_string()).unwrap();
-        assert!(resolve(&address, &spec).await.err().unwrap().contains("differ"));
+        assert!(resolve(&address, &spec, &[]).await.err().unwrap().contains("differ"));
         server.await.unwrap();
         std::fs::remove_file(path).unwrap();
     }
