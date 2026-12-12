@@ -177,9 +177,6 @@ pub async fn lab_catalog_run(
     address: String,
     serial: String,
 ) -> Result<(), String> {
-    if serial.trim().is_empty() {
-        return Err("Select an Android device".into());
-    }
     let store = agent.store.clone();
     let dir = lab_dir(&store)?;
     let module = lab_catalog::load(&dir, &file, &revision)?;
@@ -212,27 +209,40 @@ pub async fn lab_catalog_run(
         None
     };
     let runner = state.get_runner().await.map_err(|e| e.to_string())?;
-    if let Some(expected) = &module.version_name {
-        let package = runner.run(&["-s", &serial, "shell", "dumpsys", "package", &module.app]).map_err(|e| e.to_string())?;
-        if !package.success {
-            return Err(format!("adb -s {serial} shell dumpsys package {}: {}", module.app, package.stderr));
+    if let Some(spec) = &module.fresh_install {
+        if state.proxy.lock().await.is_some() {
+            return Err("Stop the current capture before starting a clean emulator.".into());
         }
-        let actual = installed_version(&package.stdout).unwrap_or("unknown");
-        if actual != expected {
-            return Err(format!("Expected {} {expected}, found {actual}", module.app));
+        let root = crate::apks::resolve_apks_dir(&app)?;
+        options.fresh = Some(super::fresh::Install::prepare(
+            &root, spec, &module.app, module.version_name.as_deref().ok_or("Missing app version")?,
+        )?);
+    } else {
+        if serial.trim().is_empty() {
+            return Err("Select an Android device".into());
         }
-    }
-    let dump = runner
-        .run(&["-s", &serial, "shell", "dumpsys", "activity", "activities"])
-        .map_err(|e| e.to_string())?;
-    if !dump.success {
-        return Err(format!(
-            "adb -s {serial} shell dumpsys activity activities: {}{}",
-            dump.stdout, dump.stderr
-        ));
-    }
-    if !foreground(&dump.stdout, &module.app) {
-        return Err(format!("Open {} on the selected Android device first.", module.app));
+        if let Some(expected) = &module.version_name {
+            let package = runner.run(&["-s", &serial, "shell", "dumpsys", "package", &module.app]).map_err(|e| e.to_string())?;
+            if !package.success {
+                return Err(format!("adb -s {serial} shell dumpsys package {}: {}", module.app, package.stderr));
+            }
+            let actual = installed_version(&package.stdout).unwrap_or("unknown");
+            if actual != expected {
+                return Err(format!("Expected {} {expected}, found {actual}", module.app));
+            }
+        }
+        let dump = runner
+            .run(&["-s", &serial, "shell", "dumpsys", "activity", "activities"])
+            .map_err(|e| e.to_string())?;
+        if !dump.success {
+            return Err(format!(
+                "adb -s {serial} shell dumpsys activity activities: {}{}",
+                dump.stdout, dump.stderr
+            ));
+        }
+        if !foreground(&dump.stdout, &module.app) {
+            return Err(format!("Open {} on the selected Android device first.", module.app));
+        }
     }
     let jobs = plans
         .iter()

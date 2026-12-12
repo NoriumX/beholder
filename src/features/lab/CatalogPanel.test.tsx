@@ -19,6 +19,19 @@ function render(module: CatalogModule, serial: string | null) {
 }
 
 describe("Lab catalog", () => {
+  it("runs the temporary profile without borrowing the selected device", async () => {
+    const module = await shop();
+    module.scenarios.shift();
+    module.fresh_install = { avd: "Sample_Lab", apk: "sample.apk", version_code: 12 };
+    const view = render(module, null);
+    expect(view).toContain("Run clean install");
+    expect(view).toContain("Temporary emulator · Build 12");
+    expect(view).toContain("sample.apk");
+    expect(view).not.toContain("Select an Android device");
+    expect(view).not.toContain("Current session");
+    expect(render(module, "emulator-5556")).not.toContain("emulator-5556");
+  });
+
   it("displays read-only checks, protected controls and current evidence before running", async () => {
     const module = await shop();
     module.scenarios[0].last = { ok: true, passed: 5, failed: 0, skipped: 0, errored: 0, durationMs: 1520, startedAt: 1 };

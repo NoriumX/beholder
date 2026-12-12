@@ -13,6 +13,8 @@ pub struct Module {
     pub app: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fresh_install: Option<FreshInstall>,
     pub cockpit: Option<Cockpit>,
     #[serde(default)]
     pub block: Vec<String>,
@@ -22,6 +24,16 @@ pub struct Module {
     actions: Vec<Action>,
     #[serde(default)]
     scenarios: Vec<Scenario>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FreshInstall {
+    pub avd: String,
+    pub apk: String,
+    pub version_code: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grant: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -125,6 +137,22 @@ fn parse(text: &str) -> Result<Module, String> {
     if let Some(version) = &module.version_name {
         fixed_value(version)?;
     }
+    if let Some(fresh) = &module.fresh_install {
+        identifier(&fresh.avd)?;
+        fixed_value(&fresh.apk)?;
+        for permission in &fresh.grant {
+            let name = permission.strip_prefix("android.permission.").ok_or("Expected an Android permission")?;
+            if name.is_empty() || !name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+                return Err("Invalid Android permission".into());
+            }
+        }
+        if !fresh.apk.ends_with(".apk") || fresh.apk.contains(['/', '\\', ':']) || fresh.apk.starts_with('.') {
+            return Err("Choose an APK filename from the local Beholder library".into());
+        }
+        if fresh.version_code == 0 || module.version_name.is_none() || module.cockpit.as_ref().and_then(|c| c.fixture.as_ref()).is_none() {
+            return Err("A fresh install requires version_name, version_code and a local fixture".into());
+        }
+    }
     if let Some(cockpit) = &module.cockpit {
         identifier(&cockpit.environment)?;
         if cockpit.services.is_empty() {
@@ -195,13 +223,19 @@ impl Module {
         fixed_value(&case.feature)?;
         let requires = fixed_value(&case.requires)?;
         let mut body = format!("version: 2\nrequires:\n  platform: android\nexecutionPrerequisite: {requires}\nsteps:\n");
+        if self.fresh_install.is_some() {
+            if case.mode != Mode::Navigate {
+                return Err("A fresh install must run as a navigation scenario".into());
+            }
+            body.push_str(&format!("  - launch: {}\n", fixed_value(&self.app)?));
+        }
         let mut state = None;
         let mut used = BTreeSet::new();
         let mut input = |name: &str| {
             used.insert(name.to_owned());
             fixed_value(case.values.get(name).ok_or_else(|| format!("{} needs a value for {name}", case.id))?)
         };
-        let mut interacts = false;
+        let mut interacts = self.fresh_install.is_some();
         let mut settle = true;
         for id in &case.actions {
             let action = self.actions.iter().find(|a| a.id == *id).ok_or_else(|| format!("Unknown action {id}"))?;
@@ -253,6 +287,9 @@ impl Module {
         let mut scope = serde_json::to_string(&(&self.app, &self.block, &self.cockpit, &yaml)).map_err(|e| e.to_string())?;
         if let Some(version) = &self.version_name {
             scope.push_str(version);
+        }
+        if let Some(fresh) = &self.fresh_install {
+            scope.push_str(&serde_json::to_string(fresh).map_err(|e| e.to_string())?);
         }
         let file = path(dir, file)?;
         let out = dir
@@ -415,6 +452,24 @@ mode = "navigate"
 actions = ["next", "verify"]
 values = { amount = "50" }
 "#;
+
+    #[test]
+    fn fresh_launch_is_versioned_and_bound_to_local_inputs() {
+        let spec = "fresh_install = { avd = \"Lab_1\", apk = \"app.apk\", version_code = 12 }\nversion_name = \"1.2\"\n";
+        let no_data = format!("{spec}{SAMPLE}");
+        assert!(parse(&no_data).is_err());
+        let text = no_data.replace("services = [\"cart\"]", "services = [\"cart\"], fixture = { id = \"demo-v1\", service = \"cart\" }");
+        let plan = |src: &str| parse(src).unwrap().plan(Path::new("."), "catalog/shop.toml", "cart").unwrap();
+        let cold = plan(&text);
+        assert!(cold.yaml.contains("steps:\n  - launch: \"com.example.shop\"\n  - await:"));
+        assert_ne!(cold.out, plan(&text.replace("app.apk", "other.apk")).out);
+        assert!(parse(&text.replace("version_code = 12", "version_code = 12, grant = [\"android.permission.CAMERA extra\"]")).is_err());
+        for bad in ["../app.apk", "/app.apk", "https://example.invalid/app.apk", "app.aab"] {
+            assert!(parse(&text.replace("app.apk", bad)).is_err());
+        }
+        assert!(parse(&text.replace("version_code = 12", "version_code = 0")).is_err());
+        assert!(parse(&text.replace("mode = \"navigate\"", "mode = \"inspect\"")).is_err());
+    }
 
     #[test]
     fn navigation_checks_both_sides_and_stops_before_submission() {

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
 
 pub mod catalog;
+mod fresh;
 
 fn argent_program() -> Vec<String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
@@ -51,6 +52,8 @@ pub struct RunOptions {
     routes: Vec<String>,
     #[serde(skip)]
     baseline: Option<catalog::Baseline>,
+    #[serde(skip)]
+    fresh: Option<fresh::Install>,
 }
 
 impl RunOptions {
@@ -292,7 +295,25 @@ fn launch_jobs(
     previous: Option<std::collections::HashSet<String>>,
 ) {
     std::thread::spawn(move || {
-        let outcome = execute(&app, &store, &dir, runner, &jobs, serial, &base);
+        let outcome = match (&base.fresh, &runner) {
+            (Some(install), Some(adb)) => {
+                phase(&store, "Starting a clean emulator and checking the APK".into());
+                install.run(adb.as_ref(), &argent_program(), |target| {
+                    if stopped(&store) {
+                        return Ok(());
+                    }
+                    store.update_lab_run(|r| r["device"] = json!(target));
+                    phase(&store, "Starting local capture".into());
+                    let port = tauri::async_runtime::block_on(super::capture::start_fresh(&app, target))?;
+                    let _ = app.emit("lab-capture-started", json!({ "serial": target, "port": port }));
+                    let result = execute(&app, &store, &dir, runner.clone(), &jobs, Some(target.into()), &base);
+                    let cleanup = tauri::async_runtime::block_on(super::capture::stop_fresh(&app, target, port));
+                    result.and(cleanup)
+                })
+            }
+            (Some(_), None) => Err("Missing Android tools for fresh install".into()),
+            (None, _) => execute(&app, &store, &dir, runner, &jobs, serial, &base),
+        };
         if let Some(state) = app.try_state::<AppState>() {
             if let Some(previous) = previous {
                 state.routes.write().unwrap_or_else(|e| e.into_inner()).enabled = previous;
@@ -399,7 +420,7 @@ fn execute(
             sync_clock(runner, target)?;
         }
     }
-    if base.capture || !guard.is_empty() || !base.routes.is_empty() || jobs.iter().any(|j| j.options.wait_updates) {
+    if base.fresh.is_none() && (base.capture || !guard.is_empty() || !base.routes.is_empty() || jobs.iter().any(|j| j.options.wait_updates)) {
         let target = serial.clone().ok_or("choose a device or an emulator to capture its traffic")?;
         phase(store, "Starting capture".into());
         let port = tauri::async_runtime::block_on(crate::commands::capture::ensure_capture(app, &target))?;

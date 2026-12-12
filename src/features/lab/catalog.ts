@@ -33,6 +33,7 @@ export interface CatalogModule {
   name: string;
   app: string;
   version_name?: string;
+  fresh_install?: { avd: string; apk: string; version_code: number; grant?: string[] };
   cockpit: { environment: string; services: string[]; fixture?: { id: string; service: string } } | null;
   block: string[];
   inspect_only: string[];
@@ -81,7 +82,7 @@ export function makeScenario(module: CatalogModule, path: CatalogAction[], name:
     feature: feature.trim(),
     requires: requires.trim(),
     actions: path.map((a) => a.id),
-    mode: actionMode(path),
+    mode: module.fresh_install ? "navigate" : actionMode(path),
     values: Object.fromEntries(parameters(path).map((key) => [key, inputs[key] ?? ""])),
   };
 }

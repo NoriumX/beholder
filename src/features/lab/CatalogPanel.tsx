@@ -73,6 +73,8 @@ function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, 
   const others = scope === "feature" ? groups.feature : scope === "module" ? groups.available : [];
   const scenarios = [selected.id, ...others.map((s) => s.id)];
   const inspect = selected.mode === "inspect";
+  const fresh = module.fresh_install;
+  const target = fresh ? "" : serial;
   const actions = selected.actions.map((id) => module.actions.find((a) => a.id === id)!);
   const last = selected.last;
   return (
@@ -95,14 +97,21 @@ function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, 
           )}
         </div>
         <div className="flex flex-col items-end gap-1.5">
-          <Button icon={Play} variant="primary" disabled={!serial || busy || run.isPending}
-            onClick={() => serial && run.mutate({ serial, file: module.file, revision: module.revision, scenarios, address: loadDiscoveryAddress() })}>
-            {run.isPending ? "Checking…" : others.length ? `Run ${scenarios.length} scenarios` : inspect ? "Run checks" : "Run scenario"}
+          <Button icon={Play} variant="primary" disabled={(!fresh && !serial) || busy || run.isPending}
+            onClick={() => target !== null && run.mutate({ serial: target, file: module.file, revision: module.revision, scenarios, address: loadDiscoveryAddress() })}>
+            {run.isPending ? "Checking…" : fresh ? "Run clean install" : others.length ? `Run ${scenarios.length} scenarios` : inspect ? "Run checks" : "Run scenario"}
           </Button>
-          <span className="text-[11px] text-muted">{serial || "Select an Android device"}</span>
+          <span className="text-[11px] text-muted">{fresh?.avd ?? (serial || "Select an Android device")}</span>
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 border-t border-line pt-3 text-[12px]">
-          <span className="text-muted">Current session · No reset or sign-in</span>
+          {fresh ? (
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">Temporary emulator · Build {fresh.version_code}</div>
+              <div className="mt-1 break-all text-muted">{fresh.apk}</div>
+              {!!fresh.grant?.length && <div className="mt-1 break-words text-muted">Permissions · {fresh.grant.map((p) => p.replace("android.permission.", "")).join(", ")}</div>}
+              <div className="mt-1 text-muted">Lab closes this instance after the run. Existing installations stay untouched.</div>
+            </div>
+          ) : <span className="text-muted">Current session · No reset or sign-in</span>}
           <RunStatus last={last} />
           {last?.baseline && (
             <span className={clsx("flex w-full items-center gap-1.5", last.baseline.verifiedAfter ? "text-ok" : "text-danger")}>

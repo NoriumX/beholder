@@ -104,6 +104,19 @@ With a fixture, even read-only scenarios require local capture. Lab checks the s
 
 The provider owns the data checks. A healthy inventory alone cannot establish which rows a device has cached. Verify the starting screen, existing quantities and prices in the scenario. Confirm the actual network calls before attributing UI results to local data.
 
+## Run from a clean installation
+
+Create a dedicated Android virtual device with a Google APIs image and leave it closed. Put the test APK in the Beholder APK library. In a separate module, add the following fields above `[cockpit]`. Keep a pinned fixture, blocked paths and navigation scenarios in this module.
+
+```toml
+version_name = "2.0.0"
+fresh_install = { avd = "Example_Lab", apk = "example-qa.apk", version_code = 42 }
+```
+
+Choose **Run clean install**. Lab checks the local APK package, version name and build number, then starts a temporary read-only instance through Argent. A running instance of that profile, an existing installation or an active capture stops preparation. The selected device stays untouched. The APK is installed without replacement. To exercise features that require runtime permissions, list them in the optional `grant` array inside `fresh_install`. Leave it empty to test the permission dialogs.
+
+The plan launches the app under local capture and checks the first screen. After the run, Lab stops its own capture and closes the temporary instance. The profile needs its own test data on every run. A local fixture does not sign the user in. Keep onboarding and authentication in separate cases so a blocked identity service cannot be mistaken for a successful sign-in.
+
 ## Results and limits
 
 Each compiled scenario keeps its plan and last result under `runs/_catalog/<module>/<scenario>/<revision>/`. A change to the compiled steps, package, request rules or Cockpit requirements creates a separate result. Refresh and review a changed file before saving or running again. The browser preview uses example data and cannot run device tests.

@@ -77,7 +77,7 @@ export function NewScenario(props: Props) {
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const params = parameters(path);
   const eligible = compatibleActions(module, path);
-  const navigate = actionMode(path) === "navigate";
+  const navigate = !!module.fresh_install || actionMode(path) === "navigate";
   const missing = navigate && (!module.cockpit || !module.block.length);
   return (
     <Editor title="Compose scenario" onClose={onClose} error={error} pending={pending}
