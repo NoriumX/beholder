@@ -32,7 +32,8 @@ export interface CatalogModule {
   revision: string;
   name: string;
   app: string;
-  cockpit: { environment: string; services: string[] } | null;
+  version_name?: string;
+  cockpit: { environment: string; services: string[]; fixture?: { id: string; service: string } } | null;
   block: string[];
   inspect_only: string[];
   actions: CatalogAction[];

@@ -104,6 +104,13 @@ function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, 
         <div className="flex w-full flex-wrap items-center gap-2 border-t border-line pt-3 text-[12px]">
           <span className="text-muted">Current session · No reset or sign-in</span>
           <RunStatus last={last} />
+          {last?.baseline && (
+            <span className={clsx("flex w-full items-center gap-1.5", last.baseline.verifiedAfter ? "text-ok" : "text-danger")}>
+              {last.baseline.verifiedAfter ? <ShieldCheck size={14} /> : <CircleAlert size={14} />}
+              {last.baseline.verifiedAfter ? "Fixture verified after last run" : "Fixture check failed after last run"}
+              <span className="text-muted">{last.baseline.environment} · {last.baseline.fixture}</span>
+            </span>
+          )}
         </div>
       </div>
       {run.error != null && <ErrorBox message={qError(run.error) ?? "Could not run scenario"} compact className="mb-4" />}
@@ -122,7 +129,12 @@ function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, 
           ))}
         </section>
       )}
-      {!inspect && <p className="mb-4 text-[12px] text-warn">Cockpit is checked again before navigation. Other traffic may still reach external services.</p>}
+      {module.cockpit?.fixture ? (
+        <p className="mb-4 flex items-center gap-2 text-[12px] text-muted">
+          <ShieldCheck size={15} className="shrink-0 text-accent" />
+          Lab checks the fixture before and after the run. Only GET requests to selected local services can pass through the proxy.
+        </p>
+      ) : !inspect && <p className="mb-4 text-[12px] text-warn">Cockpit is checked again before navigation. Other traffic may still reach external services.</p>}
       <section className="mb-4 overflow-hidden rounded-xl bg-surface ring-1 ring-line">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-[12px]">
           <strong className="font-semibold">Action path</strong>
@@ -153,15 +165,16 @@ function CockpitStatus({ module }: { module: CatalogModule }) {
       <div className="min-w-[150px] flex-1">
         <h3 className="text-[13px] font-medium">Cockpit · {module.cockpit.environment}</h3>
         <p className="mt-0.5 break-words text-[11px] text-muted">{module.cockpit.services.join(" · ")}</p>
+        {module.cockpit.fixture && <p className="mt-1 text-[12px] font-medium text-accent">Required fixture · {module.cockpit.fixture.id}</p>}
       </div>
       <Button size="sm" onClick={connect}>Connect services</Button>
       <Button size="sm" disabled={check.isPending} onClick={() => check.mutate({ file: module.file, revision: module.revision, address: loadDiscoveryAddress() })}>
         {check.isPending ? "Checking…" : "Check services"}
       </Button>
-      {check.isSuccess && <p className="w-full text-[12px] text-ok" role="status">Local services ready · {check.data}</p>}
+      {check.isSuccess && <p className="w-full text-[12px] text-ok" role="status">{module.cockpit.fixture ? "Services and fixture verified" : "Local services ready"} · {check.data}</p>}
       {check.error != null && <ErrorBox className="w-full" compact message={qError(check.error) ?? "Check failed"} />}
       <details className="w-full border-t border-line pt-2 text-[12px] text-muted">
-        <summary className="focus-ring cursor-pointer">Protected paths during navigation · {module.block.length}</summary>
+        <summary className="focus-ring cursor-pointer">Protected paths during {module.cockpit.fixture ? "runs" : "navigation"} · {module.block.length}</summary>
         {module.block.map((path) => <code className="mt-1 block break-all" key={path}>{path}</code>)}
       </details>
     </section>
@@ -183,7 +196,7 @@ export function CatalogPanel({ module, serial, running, runBar, renderResult }: 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
           <h2 className="break-words text-[18px] font-semibold">{module.name}</h2>
-          <p className="mt-1 truncate font-mono text-[11px] text-muted">{module.app}</p>
+          <p className="mt-1 truncate font-mono text-[11px] text-muted">{module.app}{module.version_name && " · " + module.version_name}</p>
         </div>
         <Button icon={RefreshCw} size="icon" aria-label="Refresh catalog" title="Refresh catalog" onClick={() => void query.invalidateQueries({ queryKey: labQueryKey })} />
         <Button icon={FileCode2} onClick={() => open.mutate({ path: module.file })}>Open definition</Button>

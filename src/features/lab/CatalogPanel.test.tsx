@@ -44,6 +44,23 @@ describe("Lab catalog", () => {
     await expect(invoke("lab_catalog_run")).rejects.toThrow("desktop app");
   });
 
+  it("shows the required build and fixture without claiming readiness before checks", async () => {
+    const module = await shop();
+    module.version_name = "1.2.3";
+    module.cockpit!.fixture = { id: "draft-v1", service: "cart" };
+    const view = render(module, "emulator");
+    expect(view).toContain("Required fixture · draft-v1");
+    expect(view).toContain("1.2.3");
+    expect(view).toContain("Only GET requests");
+    expect(view).not.toContain("Services and fixture verified");
+    expect(view).not.toContain("Fixture verified after last run");
+    const baseline = { environment: "br-s2", fixture: "draft-v1", versionName: "1.2.3", verifiedAfter: false };
+    module.scenarios[0].last = { ok: false, passed: 5, failed: 1, skipped: 0, errored: 0, durationMs: 123, startedAt: 1, baseline };
+    expect(render(module, "emulator")).toContain("Fixture check failed after last run");
+    baseline.verifiedAfter = true;
+    expect(render(module, "emulator")).toContain("Fixture verified after last run");
+  });
+
   it("offers a batch only when another read-only scenario stays on this screen", async () => {
     const module = await shop();
     expect(render(module, "emulator")).not.toContain("Run scope");

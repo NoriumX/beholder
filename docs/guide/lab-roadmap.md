@@ -4,7 +4,11 @@ The goal is to request a business behavior, inspect the plan that would exercise
 
 ## Current milestone
 
-The [action catalog](./lab-catalog) supports authoring, compilation, grouped checks on a prepared Android screen and navigation with local service checks. The pilot includes five scenarios built from eleven actions. Two read-only payment cases passed twice individually and once together on a prepared draft. Three navigation cases passed syntax validation and still need an isolated running stack. The producer and consumer agree on both country route files. End-to-end replay from a clean baseline is pending.
+The [action catalog](./lab-catalog) supports authoring, compilation, grouped checks on a prepared Android screen and navigation with local service checks.
+
+**Phase 2 is complete for the local pilot.** Cockpit publishes route contracts and the Lab verifies the environment, route file, service targets and health. A dedicated local stack publishes three services. The proxy restricts fixture runs to local reads and checks protected paths even for routed requests. The pilot uses a prepared device draft to revisit planning, all three guided selling stages, product search, cart and payment. The final control is inspection-only.
+
+**Phase 3 is in progress.** The stack provisions two synthetic stores on an empty SQL database and verifies priced and empty catalog results. The Lab can pin an Android version and verify the fixture before and after a run. The offline pilot uses an existing synchronized visit on the device. Its cached product data and the local API fixture are separate evidence. A clean-device regression still needs a local synchronization source, verified queue and cache state, and a repeatable device reset. Keep service image digests with each run when comparing results.
 
 ## Delivery sequence
 
@@ -23,4 +27,4 @@ Expand into eligibility, promotions, rounding, returnables, credit, connectivity
 
 ## Handoff
 
-Start with the Lab guide, the catalog in the configured private Lab and the latest run reports. Check the current branch and workspace before editing. Verify local services separately from test results. A session transcript is optional.
+Start with the Lab guide, the catalog in the configured private Lab and the latest run reports. Check the current branch and workspace before editing. Verify local services separately from test results. The next acceptance test should start on a fresh isolated device profile, match a synthetic catalog row to a captured local read and end at payment twice with unchanged posting and outbox counts. A session transcript is optional.

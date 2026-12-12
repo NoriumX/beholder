@@ -49,6 +49,8 @@ pub struct RunOptions {
     guard: GuardOptions,
     #[serde(default)]
     routes: Vec<String>,
+    #[serde(skip)]
+    baseline: Option<catalog::Baseline>,
 }
 
 impl RunOptions {
@@ -295,7 +297,7 @@ fn launch_jobs(
             if let Some(previous) = previous {
                 state.routes.write().unwrap_or_else(|e| e.into_inner()).enabled = previous;
             }
-            if !base.guard.requests.is_empty() || base.wait_updates {
+            if !base.guard.requests.is_empty() || base.wait_updates || state.host_stats.guard.local_only() {
                 state.host_stats.guard.clear();
             }
         }
@@ -554,13 +556,27 @@ fn run_job(
     if catalog && !options.capture {
         return result.map(|report| report["ok"] == true).map_err(JobError::Fatal);
     }
+    let mut result = result.map_err(JobError::Fatal)?;
+    let verification = if let Some(baseline) = &options.baseline {
+        phase(store, "Verifying local data".into());
+        tauri::async_runtime::block_on(baseline.check())
+    } else {
+        Ok(())
+    };
     let hits = stats.map(|s| s.guard.take_hits()).unwrap_or_default();
-    let result = result.map_err(JobError::Fatal)?;
     if catalog && !hits.is_empty() {
-        let report = catalog::blocked_report(result, &hits);
-        std::fs::write(job.out.join("run.json"), report.to_string()).map_err(|e| JobError::Fatal(e.to_string()))?;
+        result = catalog::blocked_report(result, &hits);
+    }
+    if let Some(baseline) = &options.baseline {
+        baseline.annotate(&mut result, &verification);
+    }
+    if catalog && (!hits.is_empty() || options.baseline.is_some()) {
+        std::fs::write(job.out.join("run.json"), result.to_string()).map_err(|e| JobError::Fatal(e.to_string()))?;
+    }
+    if catalog && !hits.is_empty() {
         return Err(JobError::Fatal(catalog::BLOCKED.into()));
     }
+    verification.map_err(JobError::Fatal)?;
     annotate_run(&job.out, &hits, &bh_agent::lab_data::requests_since(store, started));
     Ok(result["ok"] == true)
 }

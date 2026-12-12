@@ -63,6 +63,17 @@ pub async fn document(address: &str) -> Result<(String, bh_core::Discovery), Dis
     Ok((base, document))
 }
 
+pub async fn check_fixture(target: &str, environment: &str, fixture: &str) -> Result<(), String> {
+    let base = bh_core::discovery_base(target).ok_or("Expected a loopback fixture provider")?;
+    let body = fetch(&format!("{base}/.well-known/beholder-lab")).await
+        .map_err(|_| "Local data is unavailable or has changed. Check the Lab environment before running.")?;
+    let data: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "Invalid Lab inventory")?;
+    if data["version"] != 1 || data["environment"] != environment || data["fixture"] != fixture || data["ready"] != true {
+        return Err(format!("Expected a ready {fixture} fixture in {environment}"));
+    }
+    Ok(())
+}
+
 pub async fn discover(address: &str) -> Result<DiscoveryResult, DiscoverFailure> {
     let (base, document) = document(address).await?;
     let mut files = Vec::with_capacity(document.files.len());
@@ -234,6 +245,18 @@ mod tests {
 
     fn ok(body: &str) -> Vec<u8> {
         http("200 OK", "content-type: application/json\r\n", body)
+    }
+
+    #[tokio::test]
+    async fn requires_a_live_matching_fixture_and_environment() {
+        let server = serve(ok(r#"{"version":1,"environment":"br-s4","fixture":"cart-v1","ready":true}"#)).await;
+        assert!(check_fixture(&server.address, "br-s4", "cart-v1").await.is_ok());
+        assert!(server.requests.lock().unwrap()[0].starts_with("GET /.well-known/beholder-lab "));
+        assert!(check_fixture(&server.address, "br", "cart-v1").await.is_err());
+        assert!(check_fixture(&server.address, "br-s4", "cart-v2").await.is_err());
+        let dirty = serve(ok(r#"{"version":1,"environment":"br-s4","fixture":"cart-v1","ready":false}"#)).await;
+        assert!(check_fixture(&dirty.address, "br-s4", "cart-v1").await.is_err());
+        assert!(check_fixture("http://other.invalid:8222", "br", "cart").await.is_err());
     }
 
     fn document(files: serde_json::Value) -> String {

@@ -3,7 +3,7 @@ use crate::state::{AgentState, AppState};
 use bh_agent::lab_catalog::{self, Addition, Cockpit};
 use bh_core::Route;
 use bh_device::CommandRunner;
-use bh_routes::discovery::{document, DiscoverFailure};
+use bh_routes::discovery::{check_fixture, document, DiscoverFailure};
 use bh_routes::routes::{load_file, probe_required, Health};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -12,18 +12,47 @@ use tauri::State;
 pub(super) const BLOCKED: &str = "A protected request was attempted. Check the draft before continuing.";
 
 pub(super) fn blocked_report(mut report: Value, hits: &[String]) -> Value {
+    report["guard"] = json!(hits);
+    failed_report(report, "guard", BLOCKED)
+}
+
+fn failed_report(mut report: Value, kind: &str, reason: &str) -> Value {
     report["ok"] = json!(false);
     report["failed"] = json!(report["failed"].as_u64().unwrap_or(0) + 1);
-    report["guard"] = json!(hits);
     if let Some(steps) = report["steps"].as_array_mut() {
-        steps.push(json!({"kind":"guard", "status":"fail", "index":steps.len(), "reason":BLOCKED}));
+        steps.push(json!({"kind":kind, "status":"fail", "index":steps.len(), "reason":reason}));
     }
     report
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Baseline {
+    target: String,
+    environment: String,
+    fixture: String,
+    version: Option<String>,
+}
+
+impl Baseline {
+    pub(super) async fn check(&self) -> Result<(), String> {
+        check_fixture(&self.target, &self.environment, &self.fixture).await
+    }
+
+    pub(super) fn annotate(&self, report: &mut Value, status: &Result<(), String>) {
+        report["baseline"] = json!({
+            "environment": self.environment, "fixture": self.fixture,
+            "versionName": self.version, "verifiedAfter": status.is_ok()
+        });
+        if let Err(reason) = status {
+            *report = failed_report(report.take(), "fixture", reason);
+        }
+    }
 }
 
 struct Selection {
     label: String,
     routes: Vec<Route>,
+    baseline: Option<Baseline>,
 }
 
 async fn resolve(address: &str, spec: &Cockpit) -> Result<Selection, String> {
@@ -70,9 +99,23 @@ async fn resolve(address: &str, spec: &Cockpit) -> Result<Selection, String> {
     if !down.is_empty() {
         return Err(format!("{} failed local health checks for {}", file.label, down.join(", ")));
     }
+    let baseline = if let Some(fixture) = &spec.fixture {
+        let provider = routes.iter().find(|r| r.id == fixture.service).ok_or("Unknown fixture provider")?;
+        let baseline = Baseline {
+            target: provider.target.clone(),
+            environment: spec.environment.clone(),
+            fixture: fixture.id.clone(),
+            version: None,
+        };
+        baseline.check().await?;
+        Some(baseline)
+    } else {
+        None
+    };
     Ok(Selection {
         label: file.label.clone(),
         routes,
+        baseline,
     })
 }
 
@@ -119,6 +162,10 @@ fn foreground(dump: &str, package: &str) -> bool {
         .is_some_and(|(name, _)| name == package)
 }
 
+fn installed_version(dump: &str) -> Option<&str> {
+    dump.lines().find_map(|line| line.trim().strip_prefix("versionName="))
+}
+
 #[tauri::command]
 pub async fn lab_catalog_run(
     app: tauri::AppHandle,
@@ -137,15 +184,20 @@ pub async fn lab_catalog_run(
     let dir = lab_dir(&store)?;
     let module = lab_catalog::load(&dir, &file, &revision)?;
     let plans = module.plans(&dir, &file, &scenarios)?;
+    let offline = module.cockpit.as_ref().is_some_and(|c| c.fixture.is_some());
     let mut options = RunOptions {
         app: Some(module.app.clone()),
         ..RunOptions::default()
     };
-    let selection = if plans.iter().any(|plan| plan.navigate) {
+    let selection = if offline || plans.iter().any(|plan| plan.navigate) {
         let spec = module.cockpit.as_ref().ok_or("Missing Cockpit requirements")?;
         let selection = resolve(&address, spec).await?;
         crate::commands::routes::list_routes(state.clone(), app.clone()).await?;
         options.capture = true;
+        options.baseline = selection.baseline.clone().map(|mut baseline| {
+            baseline.version = module.version_name.clone();
+            baseline
+        });
         options.guard.requests = module
             .block
             .iter()
@@ -160,6 +212,16 @@ pub async fn lab_catalog_run(
         None
     };
     let runner = state.get_runner().await.map_err(|e| e.to_string())?;
+    if let Some(expected) = &module.version_name {
+        let package = runner.run(&["-s", &serial, "shell", "dumpsys", "package", &module.app]).map_err(|e| e.to_string())?;
+        if !package.success {
+            return Err(format!("adb -s {serial} shell dumpsys package {}: {}", module.app, package.stderr));
+        }
+        let actual = installed_version(&package.stdout).unwrap_or("unknown");
+        if actual != expected {
+            return Err(format!("Expected {} {expected}, found {actual}", module.app));
+        }
+    }
     let dump = runner
         .run(&["-s", &serial, "shell", "dumpsys", "activity", "activities"])
         .map_err(|e| e.to_string())?;
@@ -203,8 +265,8 @@ pub async fn lab_catalog_run(
         let Some(selection) = selection else { return Ok(None) };
         let mut active = state.routes.write().unwrap_or_else(|e| e.into_inner());
         verify(&active, &selection)?;
-        let keys = selection.routes.into_iter().map(|r| r.key).collect();
-        state.host_stats.guard.set(options.guard_rules());
+        let keys = selection.routes.iter().map(|r| r.key.clone()).collect();
+        state.host_stats.guard.catalog(options.guard_rules(), offline.then_some(selection.routes.as_slice()));
         Ok(Some(std::mem::replace(&mut active.enabled, keys)))
     };
     let previous = prepare().inspect_err(|_| store.finish_lab_run())?;
@@ -215,6 +277,34 @@ pub async fn lab_catalog_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_fixture_fails_the_report_and_keeps_existing_failures() {
+        let baseline = Baseline {
+            target: "http://127.0.0.1:8123".into(),
+            environment: "br-s1".into(),
+            fixture: "sample".into(),
+            version: Some("2.0".into()),
+        };
+        let mut report = json!({"ok": true, "steps": [], "failed": 0});
+        baseline.annotate(&mut report, &Ok(()));
+        assert_eq!(report["ok"], true);
+        assert_eq!(report["baseline"]["verifiedAfter"], true);
+        let mut report = blocked_report(report, &["POST /orders".into()]);
+        baseline.annotate(&mut report, &Err("Changed inventory".into()));
+        assert_eq!(report["ok"], false);
+        assert_eq!(report["failed"], 2);
+        assert_eq!(report["steps"][0]["kind"], "guard");
+        assert_eq!(report["steps"][1]["reason"], "Changed inventory");
+        assert_eq!(report["baseline"]["verifiedAfter"], false);
+        assert_eq!(report["baseline"]["versionName"], "2.0");
+    }
+
+    #[test]
+    fn reads_the_installed_version_without_matching_version_codes() {
+        assert_eq!(installed_version(" versionCode=12\n versionName=2.1.0\n"), Some("2.1.0"));
+        assert_eq!(installed_version("versionCode=12"), None);
+    }
 
     #[test]
     fn a_protected_request_fails_an_otherwise_passing_run() {
@@ -256,6 +346,7 @@ mod tests {
         let spec = Cockpit {
             environment: "br".into(),
             services: vec!["cart".into()],
+            fixture: None,
         };
         let selected = resolve(&address, &spec).await.unwrap();
         assert_eq!(selected.routes.len(), 1);
@@ -287,6 +378,7 @@ mod tests {
         let selected = Selection {
             label: "BR".into(),
             routes: vec![route.clone()],
+            baseline: None,
         };
         assert!(verify(&active, &selected).is_ok());
         active.routes[0].key = "mx.json::cart".into();

@@ -81,6 +81,29 @@ Navigation requires a Cockpit file ID, at least one service ID and a nonempty li
 
 Lab temporarily enables the required routes and restores the previous selection afterward. Navigation uses the normal capture pipeline. A protected path matching any HTTP method fails the scenario even if every UI step passes. An asterisk in a path matches any string. These rules only apply to requests that pass through Beholder. Other traffic and server-side effects can still reach external services. Use isolated fixtures, exclude submission actions and end at a verified draft.
 
+## Pin a build and local data
+
+Use `version_name` to require an exact Android version name. To use an isolated data set, replace the inline `cockpit` setting in the example with a table. Put it after the module fields and before the first action.
+
+```toml
+version_name = "2.0.0"
+
+[cockpit]
+environment = "br-s2"
+services = ["cart", "catalog"]
+fixture = { id = "draft-v1", service = "catalog" }
+```
+
+The fixture provider must be one of the selected services. It serves `GET /.well-known/beholder-lab` on its loopback target. The provider queries its own data and returns HTTP 200 when ready.
+
+```json
+{ "version": 1, "environment": "br-s2", "fixture": "draft-v1", "ready": true }
+```
+
+With a fixture, even read-only scenarios require local capture. Lab checks the service list and fixture before starting. The proxy allows only GET requests routed to those local services. Explicitly blocked paths still fail the run, including local requests. Unrelated background traffic through the proxy is denied. After each scenario Lab asks the provider again. A failed check marks the result failed and stops the remaining scenarios. The report records the environment, fixture, required version and final check.
+
+The provider owns the data checks. A healthy inventory alone cannot establish which rows a device has cached. Verify the starting screen, existing quantities and prices in the scenario. Confirm the actual network calls before attributing UI results to local data.
+
 ## Results and limits
 
 Each compiled scenario keeps its plan and last result under `runs/_catalog/<module>/<scenario>/<revision>/`. A change to the compiled steps, package, request rules or Cockpit requirements creates a separate result. Refresh and review a changed file before saving or running again. The browser preview uses example data and cannot run device tests.

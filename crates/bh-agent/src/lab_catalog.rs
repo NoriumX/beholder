@@ -11,6 +11,8 @@ pub struct Module {
     version: u8,
     pub name: String,
     pub app: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version_name: Option<String>,
     pub cockpit: Option<Cockpit>,
     #[serde(default)]
     pub block: Vec<String>,
@@ -27,6 +29,15 @@ pub struct Module {
 pub struct Cockpit {
     pub environment: String,
     pub services: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fixture: Option<Fixture>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fixture {
+    pub id: String,
+    pub service: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -111,6 +122,9 @@ fn parse(text: &str) -> Result<Module, String> {
     }
     valid_app(&module.app)?;
     fixed_value(&module.name)?;
+    if let Some(version) = &module.version_name {
+        fixed_value(version)?;
+    }
     if let Some(cockpit) = &module.cockpit {
         identifier(&cockpit.environment)?;
         if cockpit.services.is_empty() {
@@ -121,6 +135,12 @@ fn parse(text: &str) -> Result<Module, String> {
             identifier(id)?;
             if !seen.insert(id) {
                 return Err(format!("Duplicate service {id}"));
+            }
+        }
+        if let Some(fixture) = &cockpit.fixture {
+            identifier(&fixture.id)?;
+            if !cockpit.services.contains(&fixture.service) {
+                return Err("The fixture provider must be a required Cockpit service".into());
             }
         }
     }
@@ -230,7 +250,10 @@ impl Module {
     pub fn plan(&self, dir: &Path, file: &str, id: &str) -> Result<Plan, String> {
         let case = self.scenarios.iter().find(|s| s.id == id).ok_or("Unknown catalog scenario")?;
         let yaml = self.compile(case)?;
-        let scope = serde_json::to_string(&(&self.app, &self.block, &self.cockpit, &yaml)).map_err(|e| e.to_string())?;
+        let mut scope = serde_json::to_string(&(&self.app, &self.block, &self.cockpit, &yaml)).map_err(|e| e.to_string())?;
+        if let Some(version) = &self.version_name {
+            scope.push_str(version);
+        }
         let file = path(dir, file)?;
         let out = dir
             .join("runs/_catalog")
@@ -427,6 +450,15 @@ values = { amount = "50" }
             assert!(parse(&SAMPLE.replace(from, to)).is_err(), "accepted {to}");
         }
         assert!(path(Path::new("."), "catalog/../outside.toml").is_err());
+    }
+
+    #[test]
+    fn pins_results_to_the_app_build_and_fixture() {
+        let base = SAMPLE.replace("services = [\"cart\"]", "services = [\"cart\"], fixture = { id = \"demo-v1\", service = \"cart\" }");
+        let location = |text: &str| parse(text).unwrap().plan(Path::new("."), "catalog/shop.toml", "cart").unwrap().out;
+        assert_ne!(location(SAMPLE), location(&base));
+        assert_ne!(location(&base), location(&format!("version_name = \"2.0\"\n{base}")));
+        assert!(parse(&base.replace("service = \"cart\"", "service = \"missing\"")).is_err());
     }
 
     #[test]
