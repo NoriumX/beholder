@@ -243,6 +243,29 @@ impl Module {
             navigate: case.mode == Mode::Navigate,
         })
     }
+
+    pub fn plans(&self, dir: &Path, file: &str, ids: &[String]) -> Result<Vec<Plan>, String> {
+        if ids.is_empty() || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+            return Err("Select distinct catalog scenarios".into());
+        }
+        if ids.len() > 1 {
+            let mut screen = None;
+            for id in ids {
+                let case = self.scenarios.iter().find(|s| s.id == *id).ok_or("Unknown catalog scenario")?;
+                if case.mode != Mode::Inspect {
+                    return Err("Run navigation scenarios individually".into());
+                }
+                for action in &case.actions {
+                    let step = self.actions.iter().find(|a| a.id == *action).ok_or("Unknown catalog action")?;
+                    if step.from != step.to || screen.is_some_and(|state| state != &step.from) {
+                        return Err("Grouped checks must stay on the same screen".into());
+                    }
+                    screen = Some(&step.from);
+                }
+            }
+        }
+        ids.iter().map(|id| self.plan(dir, file, id)).collect()
+    }
 }
 
 fn source(dir: &Path, file: &str) -> Result<String, String> {
@@ -404,6 +427,43 @@ values = { amount = "50" }
             assert!(parse(&SAMPLE.replace(from, to)).is_err(), "accepted {to}");
         }
         assert!(path(Path::new("."), "catalog/../outside.toml").is_err());
+    }
+
+    #[test]
+    fn grouped_checks_cannot_include_navigation_or_another_screen() {
+        let mut module = parse(SAMPLE).unwrap();
+        let check = |id: &str| Scenario {
+            id: id.into(),
+            feature: "Review".into(),
+            name: "Inspect".into(),
+            requires: "Open a draft".into(),
+            mode: Mode::Inspect,
+            actions: vec!["verify".into()],
+            values: BTreeMap::from([("amount".into(), "50".into())]),
+        };
+        module.scenarios.extend([check("amount"), check("summary")]);
+        let plans = |module: &Module, ids: &[&str]| {
+            module.plans(
+                Path::new("."),
+                "catalog/shop.toml",
+                &ids.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            )
+        };
+        let batch = plans(&module, &["amount", "summary"]).unwrap();
+        assert_eq!(batch.len(), 2);
+        assert!(batch.iter().all(|plan| !plan.navigate));
+        assert_ne!(batch[0].out, batch[1].out);
+        for ids in [&[][..], &["amount", "amount"], &["amount", "missing"], &["amount", "cart"]] {
+            assert!(plans(&module, ids).is_err());
+        }
+        assert!(plans(&module, &["cart"]).unwrap()[0].navigate);
+        let mut other = parse(SAMPLE).unwrap().actions.pop().unwrap();
+        other.id = "other".into();
+        other.from = "home".into();
+        other.to = "home".into();
+        module.actions.push(other);
+        module.scenarios[2].actions = vec!["other".into()];
+        assert!(plans(&module, &["amount", "summary"]).is_err());
     }
 
     #[test]

@@ -44,6 +44,19 @@ export function compatibleActions(module: CatalogModule, path: CatalogAction[]) 
   return module.actions.filter((action) => !state || action.from === state);
 }
 
+export function inspectionGroups(module: CatalogModule, selected: CatalogScenario) {
+  const actions = new Map(module.actions.map((action) => [action.id, action]));
+  const screen = actions.get(selected.actions[0])?.from;
+  const sameScreen = (scenario: CatalogScenario) =>
+    scenario.mode === "inspect" && scenario.actions.every((id) => {
+      const action = actions.get(id);
+      return action && action.from === screen && action.to === screen;
+    });
+  const available = sameScreen(selected) ? module.scenarios.filter((s) => s.id !== selected.id && sameScreen(s)) : [];
+  const feature = available.filter((s) => s.feature === selected.feature);
+  return { screen, feature, available };
+}
+
 export function actionMode(path: CatalogAction[]): CatalogScenario["mode"] {
   return path.some((action) => action.steps.some((step) => step.tap || step.type_var)) ? "navigate" : "inspect";
 }

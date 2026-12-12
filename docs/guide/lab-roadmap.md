@@ -4,7 +4,7 @@ The goal is to request a business behavior, inspect the plan that would exercise
 
 ## Current milestone
 
-The [action catalog](./lab-catalog) supports authoring, compilation, checks on a prepared Android screen and navigation with local service checks. The pilot includes five scenarios built from eleven actions. Two read-only payment cases passed twice on a prepared draft. Three navigation cases passed syntax validation and still need an isolated running stack. The producer and consumer agree on both country route files. End-to-end replay from a clean baseline is pending.
+The [action catalog](./lab-catalog) supports authoring, compilation, grouped checks on a prepared Android screen and navigation with local service checks. The pilot includes five scenarios built from eleven actions. Two read-only payment cases passed twice individually and once together on a prepared draft. Three navigation cases passed syntax validation and still need an isolated running stack. The producer and consumer agree on both country route files. End-to-end replay from a clean baseline is pending.
 
 ## Delivery sequence
 

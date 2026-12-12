@@ -39,8 +39,19 @@ describe("Lab catalog", () => {
     expect(view).toContain("Check services");
     expect(view).toContain("Run scenario");
     expect(view).toContain("Other traffic");
+    expect(view).not.toContain("Run scope");
     expect(view).toContain("/orders*");
     await expect(invoke("lab_catalog_run")).rejects.toThrow("desktop app");
+  });
+
+  it("offers a batch only when another read-only scenario stays on this screen", async () => {
+    const module = await shop();
+    expect(render(module, "emulator")).not.toContain("Run scope");
+    module.scenarios.push({ ...module.scenarios[0], id: "again", name: "Check again" });
+    const view = render(module, "emulator");
+    expect(view).toContain("Run scope");
+    expect(view).toContain("Cart · 2 checks on Cart");
+    expect(view).not.toContain("3 checks on Cart");
   });
 
   it("keeps preview edits and refuses a stale editor", async () => {

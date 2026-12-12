@@ -12,7 +12,7 @@ import { labQueryKey, useLabCommand } from "../../queries/lab";
 import { useConnect } from "../routes/connectStore";
 import { NewAction, NewScenario } from "./CatalogEditors";
 import { isRunActive, seconds } from "./summary";
-import type { CatalogAction, CatalogModule, CatalogScenario } from "./catalog";
+import { inspectionGroups, type CatalogAction, type CatalogModule, type CatalogScenario } from "./catalog";
 import type { LabRun, LabRunning } from "./types";
 
 interface Props {
@@ -67,7 +67,11 @@ function ActionPath({ actions, values, module }: { actions: CatalogAction[]; val
 }
 
 function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, "module" | "serial" | "renderResult"> & { selected: CatalogScenario; busy: boolean }) {
-  const run = useLabCommand<{ file: string; revision: string; scenario: string; serial: string; address: string }>("lab_catalog_run");
+  const run = useLabCommand<{ file: string; revision: string; scenarios: string[]; serial: string; address: string }>("lab_catalog_run");
+  const [scope, setScope] = useState("single");
+  const groups = inspectionGroups(module, selected);
+  const others = scope === "feature" ? groups.feature : scope === "module" ? groups.available : [];
+  const scenarios = [selected.id, ...others.map((s) => s.id)];
   const inspect = selected.mode === "inspect";
   const actions = selected.actions.map((id) => module.actions.find((a) => a.id === id)!);
   const last = selected.last;
@@ -80,22 +84,44 @@ function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, 
           </div>
           <h3 className="mt-1 text-[16px] font-semibold">{selected.name}</h3>
           <p className="mt-1 text-[12px] text-muted">{selected.requires}</p>
+          {groups.available.length > 0 && (
+            <div className="mt-3 max-w-[380px]">
+              <Select label="Run scope" value={scope} disabled={busy || run.isPending} onChange={(e) => setScope(e.target.value)}>
+                <option value="single">This scenario</option>
+                {groups.feature.length > 0 && <option value="feature">{selected.feature} · {groups.feature.length + 1} checks on {groups.screen}</option>}
+                {groups.available.length > groups.feature.length && <option value="module">Across features · {groups.available.length + 1} checks on {groups.screen}</option>}
+              </Select>
+            </div>
+          )}
         </div>
         <div className="flex flex-col items-end gap-1.5">
           <Button icon={Play} variant="primary" disabled={!serial || busy || run.isPending}
-            onClick={() => serial && run.mutate({ serial, file: module.file, revision: module.revision, scenario: selected.id, address: loadDiscoveryAddress() })}>
-            {run.isPending ? "Checking…" : inspect ? "Run checks" : "Run scenario"}
+            onClick={() => serial && run.mutate({ serial, file: module.file, revision: module.revision, scenarios, address: loadDiscoveryAddress() })}>
+            {run.isPending ? "Checking…" : others.length ? `Run ${scenarios.length} scenarios` : inspect ? "Run checks" : "Run scenario"}
           </Button>
           <span className="text-[11px] text-muted">{serial || "Select an Android device"}</span>
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 border-t border-line pt-3 text-[12px]">
           <span className="text-muted">Current session · No reset or sign-in</span>
-          <span className={clsx("ml-auto flex items-center gap-1", last ? last.ok ? "text-ok" : "text-danger" : "text-muted")}>
-            {last ? <>{last.ok ? <CheckCircle2 size={14} /> : <CircleAlert size={14} />}{last.ok ? "Passed" : "Failed"} · {seconds(last.durationMs)}</> : "Not run yet"}
-          </span>
+          <RunStatus last={last} />
         </div>
       </div>
       {run.error != null && <ErrorBox message={qError(run.error) ?? "Could not run scenario"} compact className="mb-4" />}
+      {others.length > 0 && (
+        <section className="anim-view-enter mb-4 divide-y divide-line overflow-hidden rounded-xl bg-surface text-[12px] ring-1 ring-line">
+          <h4 className="px-4 py-2.5 font-semibold">Also running on {groups.screen}</h4>
+          {others.map((scenario) => (
+            <details key={scenario.id}>
+              <summary className="focus-ring cursor-pointer px-4 py-3 hover:bg-surface-2">
+                <span className="font-medium">{scenario.name}</span>
+                <span className="mt-1 flex flex-wrap items-center gap-2 text-muted">{scenario.requires}<RunStatus last={scenario.last} /></span>
+              </summary>
+              <ActionPath actions={scenario.actions.map((id) => module.actions.find((a) => a.id === id)!)} values={scenario.values} module={module} />
+              {scenario.last && <div className="px-4 pb-2">{renderResult(scenario.last)}</div>}
+            </details>
+          ))}
+        </section>
+      )}
       {!inspect && <p className="mb-4 text-[12px] text-warn">Cockpit is checked again before navigation. Other traffic may still reach external services.</p>}
       <section className="mb-4 overflow-hidden rounded-xl bg-surface ring-1 ring-line">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-[12px]">
@@ -106,6 +132,14 @@ function Scenario({ module, serial, selected, busy, renderResult }: Pick<Props, 
       </section>
       {last && renderResult(last)}
     </div>
+  );
+}
+
+function RunStatus({ last }: { last?: LabRun | null }) {
+  return (
+    <span className={clsx("ml-auto flex items-center gap-1", last ? last.ok ? "text-ok" : "text-danger" : "text-muted")}>
+      {last ? <>{last.ok ? <CheckCircle2 size={14} /> : <CircleAlert size={14} />}{last.ok ? "Passed" : "Failed"} · {seconds(last.durationMs)}</> : "Not run yet"}
+    </span>
   );
 }
 
@@ -175,7 +209,7 @@ export function CatalogPanel({ module, serial, running, runBar, renderResult }: 
               {features.map((feature) => (
                 <optgroup key={feature} label={feature}>
                   {module.scenarios.filter((s) => s.feature === feature).map((s) => (
-                    <option value={s.id} key={s.id}>{s.name} · {s.mode === "inspect" ? "Read only" : "Navigation"}</option>
+                    <option value={s.id} key={s.id}>{s.name} · {s.mode === "inspect" ? "Read only" : "Navigation"} · {s.last ? s.last.ok ? "Passed" : "Failed" : "Not run"}</option>
                   ))}
                 </optgroup>
               ))}

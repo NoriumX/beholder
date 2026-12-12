@@ -126,7 +126,7 @@ pub async fn lab_catalog_run(
     agent: State<'_, AgentState>,
     file: String,
     revision: String,
-    scenario: String,
+    scenarios: Vec<String>,
     address: String,
     serial: String,
 ) -> Result<(), String> {
@@ -136,12 +136,12 @@ pub async fn lab_catalog_run(
     let store = agent.store.clone();
     let dir = lab_dir(&store)?;
     let module = lab_catalog::load(&dir, &file, &revision)?;
-    let plan = module.plan(&dir, &file, &scenario)?;
+    let plans = module.plans(&dir, &file, &scenarios)?;
     let mut options = RunOptions {
         app: Some(module.app.clone()),
         ..RunOptions::default()
     };
-    let selection = if plan.navigate {
+    let selection = if plans.iter().any(|plan| plan.navigate) {
         let spec = module.cockpit.as_ref().ok_or("Missing Cockpit requirements")?;
         let selection = resolve(&address, spec).await?;
         crate::commands::routes::list_routes(state.clone(), app.clone()).await?;
@@ -172,18 +172,34 @@ pub async fn lab_catalog_run(
     if !foreground(&dump.stdout, &module.app) {
         return Err(format!("Open {} on the selected Android device first.", module.app));
     }
-    let path = plan.out.join("plan.yaml");
-    let test = path.strip_prefix(&dir).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+    let jobs = plans
+        .iter()
+        .zip(&scenarios)
+        .map(|(plan, id)| {
+            let path = plan.out.join("plan.yaml");
+            let test = path.strip_prefix(&dir).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+            Ok(Job {
+                scenario: file.clone(),
+                row: id.clone(),
+                test,
+                vars: Value::Null,
+                out: plan.out.clone(),
+                options: options.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     if !store.try_start_lab_run(json!({
-        "catalog": file, "row": scenario, "test": test, "step": 0, "phase": "Preparing",
-        "queue": [], "results": [], "total": 1, "startedAt": now_ms(), "device": serial,
+        "catalog": file, "row": jobs[0].row, "test": jobs[0].test, "step": 0, "phase": "Preparing",
+        "queue": &scenarios[1..], "results": [], "total": jobs.len(), "startedAt": now_ms(), "device": serial,
     })) {
         return Err("A lab run is already in progress".into());
     }
     let prepare = || -> Result<Option<HashSet<String>>, String> {
-        std::fs::create_dir_all(&plan.out)
-            .and_then(|_| std::fs::write(&path, &plan.yaml))
-            .map_err(|e| e.to_string())?;
+        for plan in plans {
+            std::fs::create_dir_all(&plan.out)
+                .and_then(|_| std::fs::write(plan.out.join("plan.yaml"), &plan.yaml))
+                .map_err(|e| e.to_string())?;
+        }
         let Some(selection) = selection else { return Ok(None) };
         let mut active = state.routes.write().unwrap_or_else(|e| e.into_inner());
         verify(&active, &selection)?;
@@ -192,15 +208,7 @@ pub async fn lab_catalog_run(
         Ok(Some(std::mem::replace(&mut active.enabled, keys)))
     };
     let previous = prepare().inspect_err(|_| store.finish_lab_run())?;
-    let job = Job {
-        scenario: file,
-        row: scenario,
-        test,
-        vars: Value::Null,
-        out: plan.out,
-        options: options.clone(),
-    };
-    launch_jobs(app, store, dir, Some(runner), vec![job], Some(serial), options, previous);
+    launch_jobs(app, store, dir, Some(runner), jobs, Some(serial), options, previous);
     Ok(())
 }
 

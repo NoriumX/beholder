@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionMode, catalogId, compatibleActions, makeScenario, parameters, type CatalogAction, type CatalogModule } from "./catalog";
+import { actionMode, catalogId, compatibleActions, inspectionGroups, makeScenario, parameters, type CatalogAction, type CatalogModule } from "./catalog";
 
 const next: CatalogAction = {
   id: "next", name: "Next", from: "Cart", to: "Review",
@@ -29,5 +29,16 @@ describe("action composition", () => {
     expect(s.values).toEqual({ count: "5" });
     expect(s.actions).toEqual(["next"]);
     expect(catalogId("Révisão", ["revisao"], "case")).toEqual("revisao-2");
+  });
+
+  it("limits a feature or module run to checks on the selected screen", () => {
+    const draft = makeScenario(module, [check], "Draft", "Cart", "Review", { count: "2", price: "10" });
+    const other = { ...check, id: "other", from: "Home", to: "Home" };
+    const same = { ...draft, id: "minimum" };
+    const extra = { ...draft, id: "credit", feature: "Credit" };
+    const navigate = makeScenario(module, [next], "Open", "Cart", "Cart", { count: "2" });
+    const data = { ...module, actions: [...module.actions, other], scenarios: [draft, same, extra, navigate, { ...draft, id: "home", actions: ["other"] }] };
+    expect(inspectionGroups(data, draft)).toEqual({ screen: "Review", feature: [same], available: [same, extra] });
+    expect(inspectionGroups(data, navigate).available).toEqual([]);
   });
 });

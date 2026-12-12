@@ -12,6 +12,12 @@ A catalog module groups reusable actions and scenarios for one Android app. A sc
 
 The foreground package is verified. The starting conditions are instructions for the tester. Declare explicit checks for the screen and data that must be present. A passing check on a prepared screen covers that screen alone.
 
+## Run checks together
+
+When another read-only scenario stays on the same screen, **Run scope** offers the compatible scenarios for that feature or across features in the module. The selected scenario runs first. Expand the other scenarios to inspect their steps and review all data prerequisites before starting. Lab uses the same open screen and records each result separately. The scenario chooser shows each last result, including cases that have never run.
+
+Only group cases that can share the same draft. A total below a threshold and a total above it need different fixtures. Navigation, screen transitions and repeated scenario IDs are rejected in a batch.
+
 ## Example definition
 
 Use **Open definition** to edit `catalog/shop.toml` inside your Lab. Use **Refresh catalog** after external edits. Keep credentials, private customer data and tokens out of catalog definitions. Values appear in the plan and the report.
