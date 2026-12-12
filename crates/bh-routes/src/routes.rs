@@ -213,6 +213,31 @@ fn health_client() -> Option<&'static reqwest::Client> {
         .as_ref()
 }
 
+pub async fn connectivity_probe(routes: &[Route], service: &str) -> Result<String, String> {
+    const PATH: &str = "/.well-known/beholder-lab/generate_204";
+    let route = routes.iter().find(|r| r.id == service).ok_or("Missing connectivity service")?;
+    let (_, port) = bh_core::parse_target(&route.target).ok_or("Expected a loopback connectivity service")?;
+    let prefix = route.matcher.path_prefix.trim_end_matches('/');
+    if !route.matcher.path_prefix.starts_with('/') || !prefix.split('/').skip(1).all(|part| {
+        !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    }) {
+        return Err("Invalid connectivity route prefix".into());
+    }
+    let path = format!("{prefix}{PATH}");
+    let keys = routes.iter().map(|r| r.key.clone()).collect();
+    let resolved = bh_core::routes::resolve(routes, &keys, "10.0.2.2", &path);
+    if !resolved.is_some_and(|r| r.route_id == service && r.path_and_query == PATH) {
+        return Err("The connectivity probe must resolve to the selected local service".into());
+    }
+    let client = health_client().ok_or("Cannot start the local connectivity check")?;
+    let response = client.get(format!("http://127.0.0.1:{port}{PATH}")).send().await
+        .map_err(|_| format!("Cannot reach the local connectivity probe on {service}"))?;
+    if response.status() != reqwest::StatusCode::NO_CONTENT {
+        return Err(format!("Expected HTTP 204 from {service} for simulated connectivity, got {}", response.status()));
+    }
+    Ok(format!("http://10.0.2.2:{port}{path}"))
+}
+
 async fn probe_status(route: &Route, require_success: bool) -> Health {
     if bh_core::parse_target(&route.target).is_none() {
         return Health::Down;
@@ -450,6 +475,32 @@ mod tests {
             .local_addr()
             .unwrap()
             .port()
+    }
+
+    #[tokio::test]
+    async fn connectivity_requires_a_local_204_and_an_exact_forwarded_path() {
+        let (port, seen) = answering("204 No Content").await;
+        let mut config = route("config", &format!("http://127.0.0.1:{port}"), None);
+        config.matcher.path_prefix = "/v1/config".into();
+        let url = connectivity_probe(&[config.clone()], "config").await.unwrap();
+        assert_eq!(url, format!("http://10.0.2.2:{port}/v1/config/.well-known/beholder-lab/generate_204"));
+        assert!(seen.lock().unwrap()[0].starts_with("GET /.well-known/beholder-lab/generate_204 HTTP/"));
+        for prefix in ["/v1/config?x", "/v1/../config", "/v1/config;echo"] {
+            config.matcher.path_prefix = prefix.into();
+            assert!(connectivity_probe(&[config.clone()], "config").await.is_err());
+        }
+        config.matcher.path_prefix = "/v1/config".into();
+        config.strip_prefix = false;
+        assert!(connectivity_probe(&[config.clone()], "config").await.is_err());
+        config.strip_prefix = true;
+        config.target = "http://example.invalid:80".into();
+        assert!(connectivity_probe(&[config.clone()], "config").await.is_err());
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        for status in ["200 OK", "302 Found", "409 Conflict"] {
+            let (port, _) = answering(status).await;
+            config.target = format!("http://127.0.0.1:{port}");
+            assert!(connectivity_probe(&[config.clone()], "config").await.is_err());
+        }
     }
 
     #[tokio::test]

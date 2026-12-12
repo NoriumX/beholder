@@ -61,6 +61,8 @@ pub struct Cockpit {
 pub struct Fixture {
     pub id: String,
     pub service: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connectivity_service: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub post_reads: Vec<bh_core::routes::PostRead>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -192,6 +194,11 @@ fn parse(text: &str) -> Result<Module, String> {
             identifier(&fixture.id)?;
             if !cockpit.services.contains(&fixture.service) {
                 return Err("The fixture provider must be a required Cockpit service".into());
+            }
+            if let Some(service) = &fixture.connectivity_service {
+                if module.fresh_install.is_none() || !cockpit.services.contains(service) {
+                    return Err("Simulated connectivity requires a fresh install and a selected Cockpit service".into());
+                }
             }
             if let Some(sim) = &fixture.simulate_post {
                 if module.fresh_install.is_none() {
@@ -554,6 +561,17 @@ values = { amount = "50" }
             assert!(parse(&SAMPLE.replace(from, to)).is_err(), "accepted {to}");
         }
         assert!(path(Path::new("."), "catalog/../outside.toml").is_err());
+    }
+
+    #[test]
+    fn simulated_connectivity_requires_a_fresh_profile_and_a_selected_service() {
+        let source = SAMPLE.replace("services = [\"cart\"]", r#"services = ["cart"], fixture = { id = "demo-v1", service = "cart", connectivity_service = "cart" }"#);
+        assert!(parse(&source).is_err());
+        let fresh = format!("fresh_install = {{ avd = \"Lab_1\", apk = \"app.apk\", version_code = 12 }}\nversion_name = \"1.2\"\n{source}");
+        assert!(parse(&fresh).is_ok());
+        assert!(parse(&fresh.replace("connectivity_service = \"cart\"", "connectivity_service = \"other\"")).is_err());
+        let plan = |src: &str| parse(src).unwrap().plan(Path::new("."), "catalog/shop.toml", "cart").unwrap();
+        assert_ne!(plan(&fresh).out, plan(&fresh.replace(", connectivity_service = \"cart\"", "")).out);
     }
 
     #[test]

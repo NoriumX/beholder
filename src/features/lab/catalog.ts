@@ -47,6 +47,7 @@ export interface CatalogModule {
     fixture?: {
       id: string;
       service: string;
+      connectivity_service?: string;
       post_reads?: { service: string; path: string }[];
       simulate_post?: { service: string; path: string };
     };

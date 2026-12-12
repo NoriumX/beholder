@@ -312,6 +312,10 @@ fn launch_jobs(
                         }
                         phase(&store, "Checking the emulator and installing the APK".into());
                         install.install(adb.as_ref(), target)?;
+                        if let Some(url) = base.baseline.as_ref().and_then(|b| b.connectivity.as_deref()) {
+                            phase(&store, "Verifying simulated Android connectivity".into());
+                            install.simulate_connectivity(adb.as_ref(), target, port, url, || stopped(&store))?;
+                        }
                         execute(&app, &store, &dir, runner.clone(), &jobs, Some(target.into()), &base)
                     })();
                     let cleanup = tauri::async_runtime::block_on(super::capture::stop_fresh(&app, target, port));

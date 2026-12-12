@@ -137,6 +137,21 @@ location = { latitude = -23.55, longitude = -46.63 }
 
 The plan launches the app under local capture and checks the first screen. After the run, Lab stops its own capture and closes the temporary instance. The profile needs its own test data on every run. A local fixture does not sign the user in. Keep onboarding and authentication in separate cases so a blocked identity service cannot be mistaken for a successful sign-in.
 
+### Simulate Android connectivity
+
+If a clean emulator reports partial connectivity during a local run, add a probe service to the fixture. Keep the existing fixture options and select the probe service in `services`.
+
+```toml
+[cockpit]
+environment = "br-s5"
+services = ["catalog", "config"]
+fixture = { id = "draft-v1", service = "catalog", connectivity_service = "config" }
+```
+
+The selected loopback service must return HTTP 204 for `GET /.well-known/beholder-lab/generate_204`. Lab checks the route and response before boot. Only the temporary emulator uses the local HTTP endpoint for both Android network checks. Lab restarts mobile data, waits for Android to validate the active network and verifies both 204 responses and the capture proxy before launching the app.
+
+The catalog and run report mark this connectivity as simulated. This covers the Android connectivity signal. It does not verify public internet access, certificate trust or an app's own health endpoints. Leave the option out when testing those behaviors.
+
 ## Simulate one submission
 
 Keep draft checks in their original module. For a separate clean-install module with synthetic data and a dedicated local receiver, replace the fixture line under `[cockpit]` with the following declaration.

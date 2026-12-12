@@ -4,7 +4,7 @@ use bh_agent::lab_catalog::{self, Addition, Cockpit};
 use bh_core::Route;
 use bh_device::CommandRunner;
 use bh_routes::discovery::{check_fixture_reads, document, simulation_count, DiscoverFailure};
-use bh_routes::routes::{load_file, probe_required, Health};
+use bh_routes::routes::{connectivity_probe, load_file, probe_required, Health};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use tauri::State;
@@ -31,6 +31,7 @@ pub(super) struct Baseline {
     environment: String,
     fixture: String,
     reads: Vec<bh_core::routes::PostRead>,
+    pub(super) connectivity: Option<String>,
     simulation: Option<Simulation>,
     version: Option<String>,
 }
@@ -80,6 +81,9 @@ impl Baseline {
             "environment": self.environment, "fixture": self.fixture,
             "versionName": self.version, "verifiedAfter": status.is_ok()
         });
+        if self.connectivity.is_some() {
+            report["baseline"]["androidConnectivity"] = json!("simulated");
+        }
         if let Some(sim) = &self.simulation {
             report["baseline"]["simulation"] = json!({
                 "path": sim.endpoint.path,
@@ -155,6 +159,10 @@ async fn resolve(address: &str, spec: &Cockpit, blocked: &[String]) -> Result<Se
             }
         }
         check_fixture_reads(&provider.target, &spec.environment, &fixture.id, &fixture.post_reads).await?;
+        let connectivity = match &fixture.connectivity_service {
+            Some(service) => Some(connectivity_probe(&routes, service).await?),
+            None => None,
+        };
         let simulation = if let Some(endpoint) = &fixture.simulate_post {
             let target = &routes.iter().find(|r| r.id == endpoint.service).ok_or("Missing simulation route")?.target;
             let before = simulation_count(target, &spec.environment, &fixture.id, endpoint).await?;
@@ -167,6 +175,7 @@ async fn resolve(address: &str, spec: &Cockpit, blocked: &[String]) -> Result<Se
             environment: spec.environment.clone(),
             fixture: fixture.id.clone(),
             reads: fixture.post_reads.clone(),
+            connectivity,
             simulation,
             version: None,
         };
@@ -374,6 +383,7 @@ mod tests {
             environment: "br-s1".into(),
             fixture: "sample".into(),
             reads: vec![],
+            connectivity: Some("http://10.0.2.2:8123/probe".into()),
             simulation: None,
             version: Some("2.0".into()),
         };
@@ -381,6 +391,7 @@ mod tests {
         baseline.annotate(&mut report, &Ok(()));
         assert_eq!(report["ok"], true);
         assert_eq!(report["baseline"]["verifiedAfter"], true);
+        assert_eq!(report["baseline"]["androidConnectivity"], "simulated");
         let mut report = blocked_report(report, &["POST /orders".into()]);
         baseline.annotate(&mut report, &Err("Changed inventory".into()));
         assert_eq!(report["ok"], false);

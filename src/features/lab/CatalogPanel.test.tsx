@@ -50,6 +50,14 @@ describe("Lab catalog", () => {
     expect(view).not.toContain("Other traffic");
   });
 
+  it("discloses simulated connectivity only for opted-in fixtures", async () => {
+    const module = await shop();
+    module.cockpit!.fixture = { id: "demo", service: "cart" };
+    expect(render(module, null)).not.toContain("Simulated Android connectivity");
+    module.cockpit!.fixture.connectivity_service = "cart";
+    expect(render(module, null)).toContain("Simulated Android connectivity · cart");
+  });
+
   it("discloses navigation requirements and never simulates real execution", async () => {
     const module = await shop();
     module.scenarios.shift();

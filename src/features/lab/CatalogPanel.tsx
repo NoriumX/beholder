@@ -185,6 +185,11 @@ function CockpitStatus({ module }: { module: CatalogModule }) {
         <h3 className="text-[13px] font-medium">Cockpit · {module.cockpit.environment}</h3>
         <p className="mt-0.5 break-words text-[11px] text-muted">{module.cockpit.services.join(" · ")}</p>
         {module.cockpit.fixture && <p className="mt-1 text-[12px] font-medium text-accent">Required fixture · {module.cockpit.fixture.id}</p>}
+        {module.cockpit.fixture?.connectivity_service && (
+          <p className="mt-1 text-[12px] font-medium text-warn">
+            Simulated Android connectivity · {module.cockpit.fixture.connectivity_service}
+          </p>
+        )}
         {module.cockpit.fixture?.post_reads?.map((read) => (
           <code className="mt-1 block break-all text-[11px] text-muted" key={read.service + read.path}>
             POST {read.path} · {read.service}
