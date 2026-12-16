@@ -28,6 +28,11 @@ export function matrixStats(matrix: LabMatrix, running: LabRunning | null) {
   };
 }
 
+export function directTests(tests: LabTest[], folder: string): LabTest[] {
+  const prefix = `${folder}/`;
+  return tests.filter((t) => t.path.startsWith(prefix) && !t.path.slice(prefix.length).includes("/"));
+}
+
 export function suiteName(file: string): string {
   return file.replace(/^suites\//, "").replace(/\.toml$/, "");
 }

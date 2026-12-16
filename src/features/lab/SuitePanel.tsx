@@ -8,7 +8,7 @@ import { Menu } from "../../components/ui/Menu";
 import { toast } from "../../components/ui/toast";
 import { qError } from "../../lib/query";
 import { useLabCommand } from "../../queries/lab";
-import { failedStep, matrixStats, stepNumber, suiteName, testName } from "./summary";
+import { failedStep, directTests, matrixStats, stepNumber, suiteName, testName } from "./summary";
 import type { Lab, LabEnvironment, LabRun, LabRunning, LabSuite } from "./types";
 
 type LabResult = NonNullable<LabRunning["results"]>[number];
@@ -48,6 +48,22 @@ function describe(lab: Lab, scenario: string, results: LabResult[] | null): Item
       total: stats.rows,
       empty: false,
       error: fromRun ? `${fromRun.row}: ${fromRun.error ?? stepError(matrix.rows?.find((r) => r.name === fromRun.row)?.last) ?? "Failed"}` : failing ? `${failing.name}: ${stepError(failing.last)}` : null,
+    };
+  }
+  const folder = scenario.replace(/\/$/, "");
+  const inFolder = directTests(lab.tests, folder);
+  if (!lab.tests.some((t) => t.path === scenario) && inFolder.length > 0) {
+    const inGroup = results?.filter((r) => r.group === folder) ?? null;
+    const failedResult = inGroup?.find((r) => !r.ok && !r.skipped);
+    const failedTest = inFolder.find((t) => t.last && !t.last.ok);
+    return {
+      scenario,
+      title: testName(folder),
+      detail: `${inFolder.length} ${inFolder.length === 1 ? "test" : "tests"} in order`,
+      passing: inFolder.filter((t) => t.last?.ok).length,
+      total: inFolder.length,
+      empty: inFolder.every((t) => t.steps === 0),
+      error: failedResult ? `${testName(failedResult.row)}: ${failedResult.error ?? "Failed"}` : failedTest ? `${testName(failedTest.path)}: ${stepError(failedTest.last)}` : null,
     };
   }
   const test = lab.tests.find((t) => t.path === scenario);

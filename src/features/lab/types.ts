@@ -112,7 +112,7 @@ export interface LabRunning {
   suite?: string | null;
   index?: number;
   total?: number;
-  results?: { scenario: string; row: string; ok: boolean; error: string | null }[];
+  results?: { scenario: string; row: string; group?: string | null; ok: boolean; skipped?: boolean; error: string | null }[];
   warnings?: string[];
   update?: string | null;
 }

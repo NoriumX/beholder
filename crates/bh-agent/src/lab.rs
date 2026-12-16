@@ -11,7 +11,7 @@ fn tests_under(root: &Path, dir: &Path, out: &mut Vec<String>) {
     for path in paths {
         if path.is_dir() {
             tests_under(root, &path, out);
-        } else if path.extension().is_some_and(|ext| ext == "yaml") && path.file_name().is_some_and(|name| name != "suite.config.yaml") {
+        } else if path.extension().is_some_and(|ext| ext == "yaml") && path.file_name().is_some_and(|name| name != "suite.config.yaml" && name != "suite.config.yml") {
             out.push(path.strip_prefix(root).unwrap_or(&path).display().to_string());
         }
     }
@@ -784,6 +784,163 @@ pub fn valid_test_name(test: &str) -> Result<(), String> {
     test_path(Path::new(""), test).map(|_| ())
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArgentSuite {
+    pub tests: Vec<String>,
+    pub continue_on_failure: bool,
+}
+
+fn config_scalar(value: &str) -> String {
+    let value = value.trim();
+    for quote in ['"', '\''] {
+        if let Some(rest) = value.strip_prefix(quote) {
+            if let Some(end) = rest.find(quote) {
+                return rest[..end].to_string();
+            }
+        }
+    }
+    let value = match value.find(" #") {
+        Some(at) => &value[..at],
+        None => value,
+    };
+    value.trim().to_string()
+}
+
+fn config_flag(value: &str) -> Result<bool, String> {
+    match config_scalar(value).as_str() {
+        "true" | "True" | "TRUE" => Ok(true),
+        "false" | "False" | "FALSE" | "" => Ok(false),
+        other => Err(format!("continueOnFailure must be true or false, not {other}")),
+    }
+}
+
+fn strip_comment(line: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut previous = ' ';
+    for (at, c) in line.char_indices() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (None, '"') | (None, '\'') => quote = Some(c),
+            (None, '#') if previous.is_whitespace() => return &line[..at],
+            _ => {}
+        }
+        previous = c;
+    }
+    line
+}
+
+fn flow_items(text: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for c in text.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => {
+                quote = None;
+                current.push(c);
+            }
+            (Some(_), c) => current.push(c),
+            (None, '"') | (None, '\'') => {
+                quote = Some(c);
+                current.push(c);
+            }
+            (None, ',') => items.push(std::mem::take(&mut current)),
+            (None, c) => current.push(c),
+        }
+    }
+    items.push(current);
+    items.iter().map(|i| config_scalar(i)).filter(|i| !i.is_empty()).collect()
+}
+
+fn suite_config(text: &str) -> Result<(Option<Vec<String>>, bool), String> {
+    let text = text.trim_start_matches('\u{feff}');
+    let mut tests: Option<Vec<String>> = None;
+    let mut continue_on_failure = false;
+    let mut in_tests = false;
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "---" || trimmed == "..." {
+            continue;
+        }
+        if line.starts_with(char::is_whitespace) || trimmed.starts_with('-') {
+            if in_tests {
+                if let Some(item) = trimmed.strip_prefix('-') {
+                    tests.get_or_insert_with(Vec::new).push(config_scalar(item));
+                }
+            }
+            continue;
+        }
+        in_tests = false;
+        let Some((key, rest)) = trimmed.split_once(':') else { continue };
+        let rest = rest.trim();
+        match key.trim() {
+            "tests" => {
+                let list = tests.get_or_insert_with(Vec::new);
+                if let Some(first) = rest.strip_prefix('[') {
+                    let mut flow = first.to_string();
+                    while !flow.contains(']') {
+                        let Some(next) = lines.next() else { return Err("tests: the list is not closed with ]".into()) };
+                        flow.push('\n');
+                        flow.push_str(next);
+                    }
+                    let inner = flow.split(']').next().unwrap_or("");
+                    let inner: String = inner.lines().map(strip_comment).collect::<Vec<_>>().join(" ");
+                    list.extend(flow_items(&inner));
+                } else {
+                    in_tests = rest.is_empty() || rest.starts_with('#');
+                }
+            }
+            "continueOnFailure" => continue_on_failure = config_flag(rest)?,
+            _ => {}
+        }
+    }
+    Ok((tests, continue_on_failure))
+}
+
+fn suite_config_file(folder: &Path) -> Option<PathBuf> {
+    ["suite.config.yaml", "suite.config.yml"].iter().map(|name| folder.join(name)).find(|p| p.is_file())
+}
+
+pub fn argent_suite(dir: &Path, entry: &str) -> Result<Option<ArgentSuite>, String> {
+    let entry = entry.trim_end_matches('/');
+    let Some(inner) = entry.strip_prefix(E2E) else { return Ok(None) };
+    if inner.is_empty() || !inner.split('/').all(safe) {
+        return Ok(None);
+    }
+    let folder = dir.join(entry);
+    let Some(config) = suite_config_file(&folder) else { return Ok(None) };
+    let text = std::fs::read_to_string(&config).map_err(|e| format!("{entry}: {e}"))?;
+    let (listed, continue_on_failure) = suite_config(&text).map_err(|e| format!("{entry}: {e}"))?;
+    let names: Vec<String> = match listed {
+        Some(listed) => listed.into_iter().map(|t| t.strip_suffix(".yaml").unwrap_or(&t).to_string()).collect(),
+        None => {
+            let mut files: Vec<String> = std::fs::read_dir(&folder)
+                .map(|entries| entries.flatten().map(|e| e.path()).collect::<Vec<_>>())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|p| p.is_file() && p.extension().is_some_and(|ext| ext == "yaml") && p.file_name().is_some_and(|n| n != "suite.config.yaml" && n != "suite.config.yml"))
+                .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+                .collect();
+            files.sort();
+            files
+        }
+    };
+    if names.is_empty() {
+        return Err(format!("{entry} has no tests"));
+    }
+    let mut tests = Vec::new();
+    for name in names {
+        let test = format!("{entry}/{name}.yaml");
+        test_path(dir, &test).map_err(|_| format!("{entry}: invalid test name {name}"))?;
+        if !dir.join(&test).is_file() {
+            return Err(format!("{entry}: {name}.yaml does not exist"));
+        }
+        tests.push(test);
+    }
+    Ok(Some(ArgentSuite { tests, continue_on_failure }))
+}
+
 pub fn valid_test(dir: &Path, test: &str) -> Result<(), String> {
     test_path(dir, test).map(|_| ())
 }
@@ -795,6 +952,70 @@ pub fn valid_app(app: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_argent_suite_folder_expands_in_config_order_or_file_order() {
+        let dir = std::env::temp_dir().join(format!("bh-lab-argent-suite-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let folder = dir.join(".argent/e2e/app/flow");
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(folder.join(format!("{name}.yaml")), "version: 2\n").unwrap();
+        }
+        std::fs::write(folder.join("suite.config.yaml"), "tests:\n  - c\n  - a.yaml # first\ncontinueOnFailure: true\n").unwrap();
+        let suite = argent_suite(&dir, ".argent/e2e/app/flow/").unwrap().unwrap();
+        assert_eq!(suite.tests, vec![".argent/e2e/app/flow/c.yaml", ".argent/e2e/app/flow/a.yaml"]);
+        assert!(suite.continue_on_failure);
+        std::fs::write(folder.join("suite.config.yaml"), "tests: [b, a]\n").unwrap();
+        let suite = argent_suite(&dir, ".argent/e2e/app/flow").unwrap().unwrap();
+        assert_eq!(suite.tests, vec![".argent/e2e/app/flow/b.yaml", ".argent/e2e/app/flow/a.yaml"]);
+        assert!(!suite.continue_on_failure);
+        std::fs::write(folder.join("suite.config.yaml"), "name: flow\n").unwrap();
+        let suite = argent_suite(&dir, ".argent/e2e/app/flow").unwrap().unwrap();
+        assert_eq!(suite.tests.len(), 3);
+        assert!(suite.tests[0].ends_with("/a.yaml") && suite.tests[2].ends_with("/c.yaml"));
+        std::fs::write(folder.join("suite.config.yaml"), "tests: [missing]\n").unwrap();
+        assert!(argent_suite(&dir, ".argent/e2e/app/flow").is_err());
+        assert_eq!(argent_suite(&dir, ".argent/e2e/app").unwrap(), None);
+        assert_eq!(argent_suite(&dir, "../etc").unwrap(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn suite_config_edge_cases_are_parsed_or_rejected() {
+        let dir = std::env::temp_dir().join(format!("bh-lab-argent-edge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let folder = dir.join(".argent/e2e/flow");
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(folder.join(format!("{name}.yaml")), "version: 2\n").unwrap();
+        }
+        let tests = |config: &str| {
+            std::fs::write(folder.join("suite.config.yaml"), config).unwrap();
+            argent_suite(&dir, ".argent/e2e/flow")
+        };
+        assert!(tests("tests: []\n").is_err());
+        assert!(tests("tests:\ncontinueOnFailure: true\n").is_err());
+        assert!(tests("tests: [a,\n  c\n]\n").unwrap().unwrap().tests.ends_with(&[".argent/e2e/flow/c.yaml".to_string()]));
+        let multi = tests("tests: [\n  c, # last\n  a,\n]\n").unwrap().unwrap();
+        assert_eq!(multi.tests, vec![".argent/e2e/flow/c.yaml", ".argent/e2e/flow/a.yaml"]);
+        assert!(tests("tests: [a,\n").is_err());
+        for flag in ["True", "TRUE", "true"] {
+            assert!(tests(&format!("tests: [a]\ncontinueOnFailure: {flag}\n")).unwrap().unwrap().continue_on_failure);
+        }
+        assert!(!tests("tests: [a]\ncontinueOnFailure: False\n").unwrap().unwrap().continue_on_failure);
+        assert!(tests("tests: [a]\ncontinueOnFailure: maybe\n").is_err());
+        assert!(tests("\u{feff}---\ntests: [b]\n").unwrap().unwrap().tests == vec![".argent/e2e/flow/b.yaml".to_string()]);
+        assert_eq!(suite_config("tests: [\"a #1\", 'b']\n").unwrap().0.unwrap(), vec!["a #1", "b"]);
+        assert_eq!(suite_config("tests:\n  - \"a #1\" # note\n").unwrap().0.unwrap(), vec!["a #1"]);
+        std::fs::remove_file(folder.join("suite.config.yaml")).unwrap();
+        std::fs::write(folder.join("suite.config.yml"), "tests: [b]\n").unwrap();
+        assert_eq!(argent_suite(&dir, ".argent/e2e/flow").unwrap().unwrap().tests.len(), 1);
+        let mut listed = Vec::new();
+        tests_under(&dir, &dir.join(".argent/e2e"), &mut listed);
+        assert!(listed.iter().all(|p| !p.contains("suite.config")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn lists_tests_and_matrices_and_reports_broken_matrices() {

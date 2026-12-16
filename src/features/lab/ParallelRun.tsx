@@ -7,14 +7,15 @@ import { useRunLabParallel } from "../../queries/lab";
 import { useAdbDevicesQuery } from "../../queries/devices";
 import { buildAssignments } from "./parallel";
 import { useLabSession } from "./setupStore";
-import { isBusyOn, suiteName } from "./summary";
+import { directTests, isBusyOn, suiteName } from "./summary";
 import type { Lab, LabEnvironment } from "./types";
 
 function scenarioRunnable(lab: Lab, scenario: string): boolean {
   const matrix = lab.matrices.find((m) => m.file === scenario);
   const path = matrix?.test ?? scenario;
   const test = lab.tests.find((t) => t.path === path);
-  return test !== undefined && test.steps !== 0;
+  if (test) return test.steps !== 0;
+  return directTests(lab.tests, scenario.replace(/\/$/, "")).some((t) => t.steps !== 0);
 }
 
 export function ParallelRun({ lab, env }: { lab: Lab; env: LabEnvironment | undefined }) {

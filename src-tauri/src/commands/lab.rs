@@ -76,6 +76,8 @@ struct Job {
     vars: Value,
     out: PathBuf,
     options: RunOptions,
+    group: Option<String>,
+    continue_on_failure: bool,
 }
 
 fn lab_dir(store: &AgentStore) -> Result<PathBuf, String> {
@@ -463,7 +465,20 @@ fn scenario_jobs(dir: &Path, scenario: &str, rows: Option<&[String]>, env_vars: 
         vars: bh_agent::lab_env::merge_vars(env_vars, &vars),
         out,
         options: options.clone(),
+        group: None,
+        continue_on_failure: false,
     };
+    if let Some(suite) = bh_agent::lab::argent_suite(dir, scenario)? {
+        let mut jobs = Vec::new();
+        for test in &suite.tests {
+            for mut job in scenario_jobs(dir, test, None, env_vars, options.clone())? {
+                job.group = Some(scenario.trim_end_matches('/').to_string());
+                job.continue_on_failure = suite.continue_on_failure;
+                jobs.push(job);
+            }
+        }
+        return Ok(jobs);
+    }
     if scenario.starts_with("matrices/") {
         let names = match rows {
             Some(rows) => rows.to_vec(),
@@ -572,9 +587,16 @@ fn run_jobs(
     let program = argent_program();
     let mut installed: Option<String> = None;
     let mut signed_in: Option<String> = None;
+    let mut broken: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for (index, job) in jobs.iter().enumerate() {
         if stopped(store) {
             return Ok(());
+        }
+        if let Some(group) = job.group.as_deref().filter(|g| broken.contains(g)) {
+            let reason = format!("skipped because an earlier test in {group} failed");
+            write_skipped(&job.out, &reason, now_ms());
+            record_skipped(store, job, &reason);
+            continue;
         }
         let queue: Vec<&str> = jobs[index + 1..].iter().filter(|j| j.scenario == job.scenario).map(|j| j.row.as_str()).collect();
         let matrix = job.scenario.starts_with("matrices/").then_some(&job.scenario);
@@ -604,8 +626,39 @@ fn run_jobs(
             }
         };
         record(store, job, ok, error.as_deref());
+        if let (false, false, Some(group)) = (ok, job.continue_on_failure, job.group.as_deref()) {
+            broken.insert(group);
+        }
     }
     Ok(())
+}
+
+fn record_skipped(store: &LabSlot, job: &Job, reason: &str) {
+    store.update_lab_run(|r| {
+        if let Some(results) = r["results"].as_array_mut() {
+            results.push(json!({ "scenario": job.scenario, "row": job.row, "group": job.group, "ok": false, "skipped": true, "error": reason }));
+        }
+    });
+}
+
+fn write_skipped(out: &Path, reason: &str, at: u64) {
+    let run = skipped_report(reason, at as f64);
+    if std::fs::create_dir_all(out).is_ok() {
+        let _ = std::fs::write(out.join("run.json"), serde_json::to_string_pretty(&run).unwrap_or_default());
+    }
+}
+
+fn skipped_report(reason: &str, at: f64) -> Value {
+    json!({
+        "ok": false,
+        "passed": 0,
+        "failed": 0,
+        "errored": 0,
+        "skipped": 1,
+        "startedAt": at,
+        "durationMs": 0,
+        "steps": [{ "index": 0, "kind": "prepare", "target": "before the test", "status": "skip", "reason": reason, "startedAt": at }],
+    })
 }
 
 enum JobError {
@@ -616,7 +669,7 @@ enum JobError {
 fn record(store: &LabSlot, job: &Job, ok: bool, error: Option<&str>) {
     store.update_lab_run(|r| {
         if let Some(results) = r["results"].as_array_mut() {
-            results.push(json!({ "scenario": job.scenario, "row": job.row, "ok": ok, "error": error }));
+            results.push(json!({ "scenario": job.scenario, "row": job.row, "group": job.group, "ok": ok, "error": error }));
         }
     });
 }
@@ -1191,8 +1244,34 @@ fn readiness(dir: &Path, env: &Value, lab: &Value, runner: Option<Arc<RealRunner
 mod tests {
     use super::*;
 
+    fn suite_dir(name: &str, config: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bh-lab-cmd-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let folder = dir.join(".argent/e2e/app/flow");
+        std::fs::create_dir_all(&folder).unwrap();
+        for test in ["a", "b", "c"] {
+            std::fs::write(folder.join(format!("{test}.yaml")), "version: 2\n").unwrap();
+        }
+        std::fs::write(folder.join("suite.config.yaml"), config).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_argent_suite_folder_becomes_ordered_grouped_jobs() {
+        let dir = suite_dir("expand", "tests: [c, a]\n");
+        let jobs = scenario_jobs(&dir, ".argent/e2e/app/flow", None, &Value::Null, RunOptions::default()).unwrap();
+        let tests: Vec<&str> = jobs.iter().map(|j| j.test.as_str()).collect();
+        assert_eq!(tests, vec![".argent/e2e/app/flow/c.yaml", ".argent/e2e/app/flow/a.yaml"]);
+        assert!(jobs.iter().all(|j| j.group.as_deref() == Some(".argent/e2e/app/flow") && !j.continue_on_failure));
+        std::fs::write(dir.join(".argent/e2e/app/flow/suite.config.yaml"), "continueOnFailure: true\n").unwrap();
+        let jobs = scenario_jobs(&dir, ".argent/e2e/app/flow/", None, &Value::Null, RunOptions::default()).unwrap();
+        assert_eq!(jobs.len(), 3);
+        assert!(jobs.iter().all(|j| j.continue_on_failure));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     fn job_for(scenario: &str, options: RunOptions) -> Job {
-        Job { scenario: scenario.into(), row: "r".into(), test: "t".into(), vars: Value::Null, out: PathBuf::new(), options }
+        Job { scenario: scenario.into(), row: "r".into(), test: "t".into(), vars: Value::Null, out: PathBuf::new(), options, group: None, continue_on_failure: false }
     }
 
     #[test]
@@ -1221,6 +1300,15 @@ mod tests {
         let result = guarded(|| panic!("boom"));
         assert_eq!(result.unwrap_err(), "the lab run stopped unexpectedly");
         assert!(guarded(|| Ok(())).is_ok());
+    }
+
+    #[test]
+    fn a_skipped_test_reports_skip_not_error() {
+        let report = skipped_report("earlier failed", 5.0);
+        assert_eq!(report["ok"], false);
+        assert_eq!(report["skipped"], 1);
+        assert_eq!(report["errored"], 0);
+        assert_eq!(report["steps"][0]["status"], "skip");
     }
 
     #[test]

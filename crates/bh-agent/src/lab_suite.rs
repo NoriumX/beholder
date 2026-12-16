@@ -39,6 +39,8 @@ pub fn list(dir: &Path) -> (Vec<Value>, Vec<Value>) {
 fn valid_scenario(dir: &Path, scenario: &str) -> Result<(), String> {
     if scenario.starts_with("matrices/") {
         crate::lab::matrix_rows(dir, scenario).map(|_| ())
+    } else if let Some(suite) = crate::lab::argent_suite(dir, scenario)? {
+        (!suite.tests.is_empty()).then_some(()).ok_or(format!("{scenario} has no tests"))
     } else {
         crate::lab::valid_test(dir, scenario)?;
         dir.join(scenario).is_file().then_some(()).ok_or(format!("{scenario} does not exist"))
@@ -87,6 +89,11 @@ mod tests {
         assert_eq!(scenarios(&dir, &file).unwrap(), vec![matrix, ".argent/e2e/order.yaml".to_string()]);
         assert!(save(&dir, &file, &[".argent/e2e/missing.yaml".into()]).is_err());
         assert!(save(&dir, &file, &["matrices/missing.toml".into()]).is_err());
+        std::fs::create_dir_all(dir.join(".argent/e2e/flow")).unwrap();
+        std::fs::write(dir.join(".argent/e2e/flow/one.yaml"), "version: 2\n").unwrap();
+        std::fs::write(dir.join(".argent/e2e/flow/suite.config.yaml"), "tests: [one]\n").unwrap();
+        save(&dir, &file, &[".argent/e2e/flow".into()]).unwrap();
+        assert_eq!(scenarios(&dir, &file).unwrap(), vec![".argent/e2e/flow".to_string()]);
         assert!(create(&dir, "../x").is_err());
         let (suites, problems) = list(&dir);
         assert_eq!(suites.len(), 1);

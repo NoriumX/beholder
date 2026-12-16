@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeRuns, isBusyOn, pickRun, failedStep, failingRows, matchesTest, overallState, requestFailed, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues } from "./summary";
+import { directTests, activeRuns, isBusyOn, pickRun, failedStep, failingRows, matchesTest, overallState, requestFailed, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues } from "./summary";
 import type { LabMatrix, LabRow, LabRun, LabRunning, LabTestValue } from "./types";
 
 const run = (ok: boolean, durationMs: number): LabRun => ({ ok, passed: 1, failed: ok ? 0 : 1, errored: 0, skipped: 0, startedAt: 0, durationMs });
@@ -219,5 +219,12 @@ describe("concurrent runs", () => {
     expect(pickRun(lab, null, "z.yaml")).toBeNull();
     expect(pickRun(lab, null, "c.yaml")?.serial).toBe("emulator-5558");
     expect(activeRuns(lab)).toHaveLength(2);
+  });
+});
+
+describe("directTests", () => {
+  it("counts only the files directly in the folder", () => {
+    const tests = [".argent/e2e/f/a.yaml", ".argent/e2e/f/sub/b.yaml", ".argent/e2e/fx/c.yaml"].map((path) => ({ path, last: null }));
+    expect(directTests(tests, ".argent/e2e/f").map((t) => t.path)).toEqual([".argent/e2e/f/a.yaml"]);
   });
 });
