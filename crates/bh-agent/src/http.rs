@@ -326,6 +326,7 @@ fn route(store: &AgentStore, target: &str) -> (u16, Value) {
                 host: query.get("host").cloned(),
                 since_id: query.get("since_id").and_then(|v| v.parse().ok()).unwrap_or(0),
                 limit: query.get("limit").and_then(|v| v.parse().ok()).unwrap_or(50),
+                serial: query.get("serial").cloned().filter(|s| !s.is_empty()),
             };
             let rows = store.query_requests(&q);
             let lines: Vec<String> = rows.iter().map(crate::format::compact_line).collect();

@@ -53,11 +53,12 @@ pub struct ReqQuery {
     pub host: Option<String>,
     pub since_id: u64,
     pub limit: usize,
+    pub serial: Option<String>,
 }
 
 impl Default for ReqQuery {
     fn default() -> Self {
-        ReqQuery { status: StatusFilter::Failed, search: None, host: None, since_id: 0, limit: 50 }
+        ReqQuery { status: StatusFilter::Failed, search: None, host: None, since_id: 0, limit: 50, serial: None }
     }
 }
 
@@ -460,6 +461,7 @@ pub struct AgentStore {
     pub limits: AgentLimits,
     focus: Mutex<Focus>,
     exchanges: Mutex<VecDeque<HttpExchange>>,
+    exchange_serials: Mutex<std::collections::HashMap<u64, String>>,
     pinned_req: Mutex<BTreeSet<u64>>,
     pinned_logs: Mutex<Vec<LogLine>>,
     console: Mutex<VecDeque<LogLine>>,
@@ -484,6 +486,7 @@ impl AgentStore {
             limits,
             focus: Mutex::new(Focus::default()),
             exchanges: Mutex::new(VecDeque::new()),
+            exchange_serials: Mutex::new(std::collections::HashMap::new()),
             pinned_req: Mutex::new(BTreeSet::new()),
             pinned_logs: Mutex::new(Vec::new()),
             console: Mutex::new(VecDeque::new()),
@@ -1127,9 +1130,14 @@ impl AgentStore {
         }
     }
 
+    pub fn tag_exchange(&self, id: u64, serial: &str) {
+        self.exchange_serials.lock().unwrap_or_else(|e| e.into_inner()).insert(id, serial.to_string());
+    }
+
     pub fn ingest_traffic(&self, ev: &TrafficEvent) {
         match ev {
             TrafficEvent::ExchangeStarted { id, request } => {
+                let mut serials = self.exchange_serials.lock().unwrap_or_else(|e| e.into_inner());
                 let mut q = self.exchanges.lock().unwrap();
                 q.push_back(HttpExchange {
                     id: *id,
@@ -1140,9 +1148,12 @@ impl AgentStore {
                     protocol: String::new(),
                 });
                 while q.len() > self.limits.ring_requests {
-                    q.pop_front();
+                    if let Some(old) = q.pop_front() {
+                        serials.remove(&old.id);
+                    }
                 }
                 drop(q);
+                drop(serials);
                 {
                     let mut st = self.session.lock().unwrap();
                     st.count += 1;
@@ -1212,6 +1223,7 @@ impl AgentStore {
     }
 
     pub fn query_requests(&self, q: &ReqQuery) -> Vec<HttpExchange> {
+        let serials = self.exchange_serials.lock().unwrap_or_else(|e| e.into_inner());
         let queue = self.exchanges.lock().unwrap();
         let pinned = self.pinned_req.lock().unwrap();
         let search = q.search.as_deref().map(|s| s.to_lowercase());
@@ -1219,6 +1231,11 @@ impl AgentStore {
         for e in queue.iter().rev() {
             if out.len() >= q.limit {
                 break;
+            }
+            if let Some(serial) = &q.serial {
+                if serials.get(&e.id) != Some(serial) {
+                    continue;
+                }
             }
             if let Some(s) = &search {
                 if !e.request.url.to_lowercase().contains(s.as_str()) {
@@ -1407,6 +1424,23 @@ mod tests {
         assert_eq!(s.lab_runs.lock().unwrap().len(), 3);
         let dup = vec![(Some("d".to_string()), run(json!({}))), (Some("d".to_string()), run(json!({})))];
         assert!(s.try_start_lab_runs(dup).is_err());
+    }
+
+    #[test]
+    fn requests_are_tagged_by_serial_and_filterable() {
+        let s = AgentStore::new(AgentLimits::default());
+        let started = |id: u64, path: &str| TrafficEvent::ExchangeStarted { id, request: req(id, path) };
+        s.tag_exchange(1, "a");
+        s.tag_exchange(2, "b");
+        s.ingest_traffic(&started(1, "/one"));
+        s.ingest_traffic(&started(2, "/two"));
+        s.ingest_traffic(&started(3, "/three"));
+        let all = ReqQuery { status: StatusFilter::All, ..ReqQuery::default() };
+        assert_eq!(s.query_requests(&all).len(), 3);
+        let only_b = ReqQuery { status: StatusFilter::All, serial: Some("b".into()), ..ReqQuery::default() };
+        let rows = s.query_requests(&only_b);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, 2);
     }
 
     #[test]

@@ -50,6 +50,9 @@ pub async fn apply_doctor_fix(
 
 #[tauri::command]
 pub async fn full_cleanup(state: State<'_, AppState>, app: tauri::AppHandle) -> Result<(), String> {
+    if state.sessions.any_in_use().await {
+        return Err("Lab runs are capturing. Stop them before a full cleanup.".into());
+    }
     let stopped = capture_stop(state.clone(), app.clone()).await;
     let runner = state.get_runner().await.map_err(|e| e.to_string())?;
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;

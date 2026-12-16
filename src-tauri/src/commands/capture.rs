@@ -1,11 +1,24 @@
 use crate::state::AppState;
 pub use bh_capture::CaptureCheck;
+use std::sync::Arc;
 use tauri::{Manager, State};
 use super::emu_avd_name;
 
 fn allow_capture_change(guard: &bh_proxy::RequestGuard) -> Result<(), String> {
     if guard.simulating() {
         return Err("Stop the Lab simulation before changing capture.".into());
+    }
+    Ok(())
+}
+
+async fn allow_manual_change(state: &AppState, serial: Option<&str>) -> Result<(), String> {
+    if state.sessions.primary_in_use() {
+        return Err("Lab runs are using the current capture. Stop them before changing it.".into());
+    }
+    if let Some(serial) = serial {
+        if state.sessions.serves(serial).await {
+            return Err(format!("A Lab run is capturing {serial}. Stop it before capturing from here."));
+        }
     }
     Ok(())
 }
@@ -21,6 +34,7 @@ pub async fn capture_start(
 ) -> Result<u16, String> {
     let _capturing = state.capture_lock.lock().await;
     allow_capture_change(&state.host_stats.guard)?;
+    allow_manual_change(&state, Some(&serial)).await?;
     start_capture(&state, &app, &serial, port, body_cap, package).await
 }
 
@@ -115,7 +129,11 @@ async fn start_capture(
         port,
         &ca,
         cap,
-        state.current_sink(),
+        Arc::new(crate::sessions::SerialSink::new(
+            state.current_sink(),
+            app.try_state::<crate::state::AgentState>().map(|a| a.store.clone()),
+            serial,
+        )),
         metro,
         state.host_rules.clone(),
         state.host_stats.clone(),
@@ -243,6 +261,7 @@ pub async fn capture_stop(
 ) -> Result<(), String> {
     let _capturing = state.capture_lock.lock().await;
     allow_capture_change(&state.host_stats.guard)?;
+    allow_manual_change(&state, None).await?;
     stop_capture(&state, &app).await
 }
 
@@ -382,6 +401,7 @@ pub async fn capture_restart(
 ) -> Result<u16, String> {
     let _capturing = state.capture_lock.lock().await;
     allow_capture_change(&state.host_stats.guard)?;
+    allow_manual_change(&state, Some(&serial)).await?;
     stop_capture(&state, &app).await?;
     state.restart_sink(&app);
     start_capture(&state, &app, &serial, None, body_cap, package).await

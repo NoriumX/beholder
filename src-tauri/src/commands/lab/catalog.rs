@@ -353,7 +353,7 @@ pub async fn lab_catalog_run(
         Ok(Some(std::mem::replace(&mut active.enabled, keys)))
     };
     let previous = prepare().inspect_err(|_| store.finish_lab_run(&serial))?;
-    launch_jobs(app, store, dir, Some(runner), jobs, Some(serial), options, previous);
+    launch_jobs(app, store, dir, Some(runner), jobs, Some(serial), options, previous, false);
     Ok(())
 }
 

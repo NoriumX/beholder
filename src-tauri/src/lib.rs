@@ -3,6 +3,8 @@ mod batch;
 mod commands;
 mod console;
 mod metro;
+mod route_lease;
+mod sessions;
 mod screenshots;
 mod state;
 mod taps;

@@ -14,13 +14,14 @@ fn tools_descriptor() -> Value {
             },
             {
                 "name": "beholder_requests",
-                "description": "Compact request lines (id method path status ms). Default: failures plus pinned, newest window of 50.",
+                "description": "Compact request lines (id method path status ms). Default: failures plus pinned, newest window of 50. Pass serial to see only the requests captured from that device (several devices can be captured at once); without it every captured device is included.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "status": { "type": "string", "enum": ["failed", "all"], "default": "failed" },
                         "search": { "type": "string" },
                         "host": { "type": "string" },
+                        "serial": { "type": "string" },
                         "since_id": { "type": "integer", "default": 0 },
                         "limit": { "type": "integer", "default": 50 }
                     }
@@ -215,6 +216,9 @@ async fn tool_call(name: &str, args: &Value) -> Result<String, String> {
             }
             if let Some(host) = args.get("host").and_then(Value::as_str) {
                 qs.push(format!("host={}", encode(host)));
+            }
+            if let Some(serial) = args.get("serial").and_then(Value::as_str) {
+                qs.push(format!("serial={}", encode(serial)));
             }
             if let Some(since) = args.get("since_id").and_then(Value::as_i64) {
                 qs.push(format!("since_id={since}"));

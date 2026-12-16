@@ -13,7 +13,7 @@ pub const TOOL_CATALOG: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "beholder_requests",
-        description: "Compact request lines (id method path status ms). Default: failures plus pinned, newest window of 50.",
+        description: "Compact request lines (id method path status ms). Default: failures plus pinned, newest window of 50. Pass serial to see only the requests captured from that device (several devices can be captured at once); without it every captured device is included.",
     },
     ToolSpec {
         name: "beholder_request",

@@ -235,7 +235,7 @@ fn needs_capture(base: &RunOptions, jobs: &[Job]) -> bool {
 }
 
 fn is_exclusive(base: &RunOptions, jobs: &[Job]) -> bool {
-    base.fresh.is_some() || needs_capture(base, jobs) || jobs.iter().any(|j| j.scenario.starts_with("catalog/"))
+    base.fresh.is_some() || jobs.iter().any(|j| j.scenario.starts_with("catalog/"))
 }
 
 fn plan_run(dir: &Path, request: RunRequest) -> Result<Plan, String> {
@@ -305,13 +305,35 @@ fn plan_run(dir: &Path, request: RunRequest) -> Result<Plan, String> {
 
 async fn begin(app: tauri::AppHandle, state: &AppState, store: Arc<AgentStore>, dir: PathBuf, plans: Vec<Plan>) -> Result<(), String> {
     let runner = state.get_runner().await.ok();
-    let starts = plans.iter().map(|p| (p.serial.clone(), p.running.clone())).collect();
-    store.try_start_lab_runs(starts)?;
-    for plan in plans {
-        let previous = use_routes(&state.routes, &plan.base.routes);
-        launch_jobs(app.clone(), store.clone(), dir.clone(), runner.clone(), plan.jobs, plan.serial, plan.base, previous);
+    let held = {
+        let mut leases = state.route_leases.lock().unwrap_or_else(|e| e.into_inner());
+        let mut batch: Option<std::collections::BTreeSet<&String>> = None;
+        for plan in plans.iter().filter(|p| needs_capture(&p.base, &p.jobs)) {
+            leases.check(&plan.base.routes).map_err(|e| plan_error(plan, e))?;
+            let set: std::collections::BTreeSet<&String> = plan.base.routes.iter().collect();
+            if batch.as_ref().is_some_and(|first| *first != set) {
+                return Err(plan_error(plan, "runs started together must use the same routes".into()));
+            }
+            batch = Some(set);
+        }
+        let starts = plans.iter().map(|p| (p.serial.clone(), p.running.clone())).collect();
+        store.try_start_lab_runs(starts)?;
+        plans
+            .iter()
+            .map(|plan| needs_capture(&plan.base, &plan.jobs) && leases.acquire(&state.routes, &plan.base.routes).is_ok())
+            .collect::<Vec<bool>>()
+    };
+    for (plan, held) in plans.into_iter().zip(held) {
+        launch_jobs(app.clone(), store.clone(), dir.clone(), runner.clone(), plan.jobs, plan.serial, plan.base, None, held);
     }
     Ok(())
+}
+
+fn plan_error(plan: &Plan, error: String) -> String {
+    match &plan.serial {
+        Some(serial) => format!("{serial}: {error}"),
+        None => error,
+    }
 }
 
 #[tauri::command]
@@ -377,7 +399,7 @@ pub async fn lab_run_parallel(
     if plans.len() > 1 {
         if let Some(plan) = plans.iter().find(|p| p.running["exclusive"] == true) {
             let serial = plan.serial.clone().unwrap_or_default();
-            return Err(format!("{serial}: runs that capture traffic, use a clean emulator or run a catalog need the whole app to themselves; run them alone"));
+            return Err(format!("{serial}: clean emulator and catalog runs need the whole app to themselves; run them alone"));
         }
     }
     begin(app, &state, store, dir, plans).await
@@ -393,7 +415,9 @@ fn launch_jobs(
     serial: Option<String>,
     base: RunOptions,
     previous: Option<std::collections::HashSet<String>>,
+    routes_held: bool,
 ) {
+    let exclusive = is_exclusive(&base, &jobs);
     std::thread::spawn(move || {
         let store = LabSlot::new(store, serial.as_deref());
         let outcome = match (&base.fresh, &runner) {
@@ -427,10 +451,13 @@ fn launch_jobs(
             (None, _) => guarded(|| execute(&app, &store, &dir, runner, &jobs, serial, &base)),
         };
         if let Some(state) = app.try_state::<AppState>() {
+            if routes_held {
+                state.route_leases.lock().unwrap_or_else(|e| e.into_inner()).release(&state.routes);
+            }
             if let Some(previous) = previous {
                 state.routes.write().unwrap_or_else(|e| e.into_inner()).enabled = previous;
             }
-            if !base.guard.requests.is_empty() || base.wait_updates || state.host_stats.guard.local_only() {
+            if exclusive && (!base.guard.requests.is_empty() || base.wait_updates || state.host_stats.guard.local_only()) {
                 state.host_stats.guard.clear();
             }
         }
@@ -497,17 +524,6 @@ fn scenario_jobs(dir: &Path, scenario: &str, rows: Option<&[String]>, env_vars: 
     Ok(vec![only])
 }
 
-fn use_routes(table: &bh_proxy::SharedRoutes, ids: &[String]) -> Option<std::collections::HashSet<String>> {
-    if ids.is_empty() {
-        return None;
-    }
-    let mut active = table.write().unwrap_or_else(|e| e.into_inner());
-    let previous = active.enabled.clone();
-    let keys: Vec<String> = active.routes.iter().filter(|r| ids.contains(&r.id)).map(|r| r.key.clone()).collect();
-    active.enabled.extend(keys);
-    Some(previous)
-}
-
 fn stopped(store: &LabSlot) -> bool {
     store.stopped()
 }
@@ -559,21 +575,43 @@ fn execute(
             sync_clock(runner, target)?;
         }
     }
+    let exclusive = is_exclusive(base, jobs);
+    let mut lease = None;
     if needs_capture(base, jobs) {
         let target = serial.clone().ok_or("choose a device or an emulator to capture its traffic")?;
         phase(store, "Starting capture".into());
-        let port = tauri::async_runtime::block_on(crate::commands::capture::ensure_capture(app, &target))?;
-        if let Some(port) = port {
-            let _ = app.emit("lab-capture-started", json!({ "serial": target, "port": port }));
+        let main_free = store.active_lab_runs() <= 1
+            && app.try_state::<AppState>().is_some_and(|s| tauri::async_runtime::block_on(async { s.proxy.lock().await.is_none() }));
+        if exclusive || main_free {
+            if let Some(port) = tauri::async_runtime::block_on(crate::commands::capture::ensure_capture(app, &target))? {
+                let _ = app.emit("lab-capture-started", json!({ "serial": target, "port": port }));
+            }
+        }
+        if !exclusive {
+            lease = Some(tauri::async_runtime::block_on(crate::sessions::lease(app, &target))?);
         }
     }
-    let stats = app.try_state::<AppState>().map(|s| s.host_stats.clone());
+    let lease = crate::sessions::LeaseGuard::new(app, lease);
+    let state = app.try_state::<AppState>();
+    if let Some(state) = &state {
+        state.route_leases.lock().unwrap_or_else(|e| e.into_inner()).reapply(&state.routes);
+    }
+    let stats = match lease.lease() {
+        Some(held) => Some(held.stats.clone()),
+        None => state.as_ref().filter(|_| exclusive).map(|s| s.host_stats.clone()),
+    };
     if !jobs.first().is_some_and(|job| job.scenario.starts_with("catalog/")) {
         if let Some(stats) = &stats {
             stats.guard.set(guard);
         }
     }
-    run_jobs(store, dir, runner, serial.as_deref(), jobs, stats.as_deref())
+    let result = run_jobs(store, dir, runner, serial.as_deref(), jobs, stats.as_deref());
+    if let Some(held) = lease.lease() {
+        if !base.guard.requests.is_empty() || base.wait_updates {
+            held.stats.guard.clear();
+        }
+    }
+    result
 }
 
 fn run_jobs(
@@ -786,7 +824,8 @@ fn run_job(
         return Err(JobError::Fatal(catalog::BLOCKED.into()));
     }
     verification.map_err(JobError::Fatal)?;
-    annotate_run(&job.out, &hits, &bh_agent::lab_data::requests_since(store, started));
+    let requests = bh_agent::lab_data::requests_since(store, started, serial);
+    annotate_run(&job.out, &hits, &requests);
     Ok(result["ok"] == true)
 }
 
@@ -826,12 +865,13 @@ fn update_state(paths: &[String], offered: Option<bool>, elapsed: u64, since_che
     }
 }
 
-fn latest_offer(store: &AgentStore, began: u64) -> Option<bool> {
+fn latest_offer(store: &AgentStore, began: u64, serial: &str) -> Option<bool> {
     use bh_agent::store::{ReqQuery, StatusFilter};
     let query = ReqQuery {
         status: StatusFilter::All,
         search: Some("/codepush/update_check".into()),
         limit: 1,
+        serial: Some(serial.to_string()),
         ..Default::default()
     };
     let exchange = store.query_requests(&query).pop()?;
@@ -865,7 +905,7 @@ fn wait_for_updates(store: &LabSlot, runner: &Arc<RealRunner>, serial: &str, app
         if seen.iter().any(|p| p.ends_with("/codepush/update_check")) {
             checked_at.get_or_insert(elapsed);
             if offered.is_none() {
-                offered = latest_offer(store, began);
+                offered = latest_offer(store, began, serial);
                 if offered == Some(true) {
                     phase(store, "Downloading an app update".into());
                 }
@@ -1275,14 +1315,12 @@ mod tests {
     }
 
     #[test]
-    fn capture_guard_routes_and_catalogs_make_a_run_exclusive() {
+    fn capture_guard_and_routes_no_longer_make_a_run_exclusive() {
         let guard = GuardOptions { allow_writes: false, requests: vec![GuardRequest { method: "POST".into(), path: "/x".into(), host: None }] };
         let base = RunOptions { capture: true, wait_updates: true, routes: vec!["r".into()], guard, ..Default::default() };
         let jobs = vec![job_for(".argent/e2e/a.yaml", base.clone())];
-        assert!(is_exclusive(&base, &jobs));
-        let plain = RunOptions::default();
-        assert!(!is_exclusive(&plain, &[job_for(".argent/e2e/a.yaml", plain.clone())]));
-        assert!(is_exclusive(&plain, &[job_for("catalog/x.toml", plain.clone())]));
+        assert!(!is_exclusive(&base, &jobs));
+        assert!(is_exclusive(&base, &[job_for("catalog/x.toml", base.clone())]));
     }
 
     #[test]
@@ -1300,6 +1338,13 @@ mod tests {
         let result = guarded(|| panic!("boom"));
         assert_eq!(result.unwrap_err(), "the lab run stopped unexpectedly");
         assert!(guarded(|| Ok(())).is_ok());
+    }
+
+    #[test]
+    fn only_capturing_runs_hold_routes() {
+        assert!(!needs_capture(&RunOptions::default(), &[]));
+        assert!(needs_capture(&RunOptions { capture: true, ..Default::default() }, &[]));
+        assert!(needs_capture(&RunOptions { routes: vec!["r".into()], ..Default::default() }, &[]));
     }
 
     #[test]

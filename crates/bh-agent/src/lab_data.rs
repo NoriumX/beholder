@@ -28,8 +28,8 @@ fn from_db(store: &AgentStore, serial: &str, app: &str, db: &str, sql: &str) -> 
     result.rows.first().and_then(|row| row.first()).and_then(text).ok_or(format!("no rows in {db}"))
 }
 
-fn from_response(store: &AgentStore, request: &str, path: &str) -> Result<String, String> {
-    let query = ReqQuery { status: StatusFilter::All, search: Some(request.to_string()), host: None, since_id: 0, limit: 20 };
+fn from_response(store: &AgentStore, serial: &str, request: &str, path: &str) -> Result<String, String> {
+    let query = ReqQuery { status: StatusFilter::All, search: Some(request.to_string()), host: None, since_id: 0, limit: 20, serial: Some(serial.to_string()).filter(|s| !s.is_empty()) };
     store
         .query_requests(&query)
         .iter()
@@ -48,7 +48,7 @@ pub fn resolve(store: &AgentStore, serial: &str, app: &str, vars: &Value) -> Res
                 let label = field("live").unwrap_or(name);
                 let found = match (field("db"), field("sql"), field("request"), field("pick")) {
                     (Some(db), Some(sql), _, _) => from_db(store, serial, app, db, sql),
-                    (_, _, Some(request), Some(path)) => from_response(store, request, path),
+                    (_, _, Some(request), Some(path)) => from_response(store, serial, request, path),
                     _ => Err("needs db and sql, or request and pick".to_string()),
                 };
                 found.map_err(|e| format!("{name} ({label}): {e}"))?
@@ -60,8 +60,8 @@ pub fn resolve(store: &AgentStore, serial: &str, app: &str, vars: &Value) -> Res
     Ok(Value::Object(out))
 }
 
-pub fn requests_since(store: &AgentStore, from_ms: f64) -> Vec<(f64, String)> {
-    let query = ReqQuery { status: StatusFilter::All, search: None, host: None, since_id: 0, limit: 2000 };
+pub fn requests_since(store: &AgentStore, from_ms: f64, serial: Option<&str>) -> Vec<(f64, String)> {
+    let query = ReqQuery { status: StatusFilter::All, search: None, host: None, since_id: 0, limit: 2000, serial: serial.map(String::from) };
     let mut out: Vec<(f64, String)> = store
         .query_requests(&query)
         .iter()
@@ -160,12 +160,14 @@ mod tests {
             started_at: 1.0,
             routed: Default::default(),
         };
+        store.tag_exchange(1, "emu");
         store.ingest_traffic(&TrafficEvent::ExchangeStarted { id: 1, request });
         let body = BodyCapture { mime: Some("application/json".into()), size: 0, wire_size: None, truncated: false, text: r#"{"items":[{"id":"C-9"}]}"#.into(), is_binary: false, data_b64: None };
         let response = HttpResponse { status: 200, headers: vec![], body: Some(body), ended_at: 2.0 };
         store.ingest_traffic(&TrafficEvent::ExchangeCompleted { id: 1, response, timing: Timing::default(), protocol: "h2".into() });
         let vars = json!({ "client": { "request": "/v1/customers", "pick": "items.0.id" } });
         assert_eq!(resolve(&store, "emu", "com.app", &vars).unwrap(), json!({ "client": "C-9" }));
+        assert!(resolve(&store, "other", "com.app", &vars).is_err());
         let missing = json!({ "client": { "request": "/v1/orders", "pick": "id" } });
         assert!(resolve(&store, "emu", "com.app", &missing).unwrap_err().contains("/v1/orders"));
     }
