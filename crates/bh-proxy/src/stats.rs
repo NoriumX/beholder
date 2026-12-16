@@ -197,4 +197,21 @@ mod tests {
         stats.reset();
         assert!(stats.suspected_cert_rejections(&rules(&[], &[])).is_empty());
     }
+
+    #[test]
+    fn each_session_keeps_its_own_guard_rules_hits_and_watch() {
+        let a = HostStats::default();
+        let b = HostStats::default();
+        a.guard.set(vec![crate::GuardRule { method: "POST".into(), path: "/orders".into(), host: None }]);
+        a.guard.watch();
+        assert_eq!(b.guard.check("POST", "h", "/orders"), None);
+        assert!(a.guard.check("POST", "h", "/orders").is_some());
+        assert!(b.guard.take_hits().is_empty());
+        assert_eq!(a.guard.take_hits(), vec!["POST /orders"]);
+        b.guard.set(Vec::new());
+        b.guard.clear();
+        assert!(a.guard.check("POST", "h", "/orders").is_some());
+        assert_eq!(a.guard.seen().len(), 2);
+        assert!(b.guard.seen().is_empty());
+    }
 }

@@ -23,8 +23,9 @@ pub struct Shared {
     pub host_rules: SharedHostRules,
     pub host_stats: Arc<HostStats>,
     pub routes: SharedRoutes,
-    pub next_exchange: AtomicU64,
 }
+
+static NEXT_EXCHANGE: AtomicU64 = AtomicU64::new(1);
 
 pub fn now_ms() -> f64 {
     std::time::SystemTime::now()
@@ -59,7 +60,6 @@ impl RecordingHttpHandler {
                 host_rules,
                 host_stats,
                 routes,
-                next_exchange: AtomicU64::new(1),
             }),
             current: None,
             start: None,
@@ -407,7 +407,7 @@ impl HttpHandler for RecordingHttpHandler {
         if let Some(host) = request_host(req.uri(), req.headers()) {
             self.shared.host_stats.record_decrypted(&host);
         }
-        let id = self.shared.next_exchange.fetch_add(1, Ordering::SeqCst);
+        let id = NEXT_EXCHANGE.fetch_add(1, Ordering::SeqCst);
         self.current = Some(id);
         self.simulation = None;
         self.start = Some(Instant::now());

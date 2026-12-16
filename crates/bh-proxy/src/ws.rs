@@ -11,12 +11,14 @@ use std::sync::{Arc, Mutex};
 
 type ConnKey = (SocketAddr, String);
 
+static NEXT_CONN: AtomicU64 = AtomicU64::new(1);
+
 #[derive(Clone)]
 pub struct RecordingWsHandler {
     sink: Arc<dyn TrafficSink>,
     cap: usize,
     metro: MetroBypass,
-    next_conn: Arc<AtomicU64>,
+    next_conn: &'static AtomicU64,
     next_seq: Arc<AtomicU64>,
     open: Arc<Mutex<HashMap<ConnKey, u64>>>,
     conn: Option<u64>,
@@ -35,7 +37,7 @@ impl RecordingWsHandler {
             sink,
             cap,
             metro,
-            next_conn: Arc::new(AtomicU64::new(1)),
+            next_conn: &NEXT_CONN,
             next_seq: Arc::new(AtomicU64::new(1)),
             open: Arc::new(Mutex::new(HashMap::new())),
             conn: None,
