@@ -284,6 +284,7 @@ pub fn run() {
             commands::lab::catalog::lab_catalog_save,
             commands::lab::catalog::lab_catalog_run,
             commands::lab::lab_run,
+            commands::lab::lab_run_parallel,
             commands::uitree::ui_tree,
             commands::lab::lab_stop,
             commands::lab::lab_set_dir,

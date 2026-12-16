@@ -331,12 +331,10 @@ pub async fn lab_catalog_run(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    if !store.try_start_lab_run(json!({
-        "catalog": file, "row": jobs[0].row, "test": jobs[0].test, "step": 0, "phase": "Preparing",
+    store.try_start_lab_run(Some(&serial), json!({
+        "exclusive": true, "catalog": file, "row": jobs[0].row, "test": jobs[0].test, "step": 0, "phase": "Preparing",
         "queue": &scenarios[1..], "results": [], "total": jobs.len(), "startedAt": now_ms(), "device": serial,
-    })) {
-        return Err("A lab run is already in progress".into());
-    }
+    }))?;
     let prepare = || -> Result<Option<HashSet<String>>, String> {
         for plan in plans {
             std::fs::create_dir_all(&plan.out)
@@ -352,7 +350,7 @@ pub async fn lab_catalog_run(
         state.host_stats.guard.catalog_fixture(options.guard_rules(), offline.then_some(selection.routes.as_slice()), reads, simulation);
         Ok(Some(std::mem::replace(&mut active.enabled, keys)))
     };
-    let previous = prepare().inspect_err(|_| store.finish_lab_run())?;
+    let previous = prepare().inspect_err(|_| store.finish_lab_run(&serial))?;
     launch_jobs(app, store, dir, Some(runner), jobs, Some(serial), options, previous);
     Ok(())
 }

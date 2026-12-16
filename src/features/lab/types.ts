@@ -99,6 +99,8 @@ export interface LabRunning {
   test?: string | null;
   phase?: string;
   device?: string;
+  serial?: string | null;
+  exclusive?: boolean;
   stopped?: boolean;
   row: string;
   queue: string[];
@@ -171,4 +173,5 @@ export interface Lab {
   secretsSet?: string[];
   problems: { file: string; error: string }[];
   running: LabRunning | null;
+  runs?: LabRunning[];
 }

@@ -1,22 +1,21 @@
 import clsx from "clsx";
 import { FileText, Play, Plus, Trash2, X } from "lucide-react";
 import { BeforeEachTest, RunInPicker } from "./BeforeEach";
+import { ParallelRun } from "./ParallelRun";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 import { Button } from "../../components/ui/Button";
 import { Menu } from "../../components/ui/Menu";
 import { toast } from "../../components/ui/toast";
 import { qError } from "../../lib/query";
 import { useLabCommand } from "../../queries/lab";
-import { failedStep, matrixStats, stepNumber, testName } from "./summary";
+import { failedStep, matrixStats, stepNumber, suiteName, testName } from "./summary";
 import type { Lab, LabEnvironment, LabRun, LabRunning, LabSuite } from "./types";
 
 type LabResult = NonNullable<LabRunning["results"]>[number];
 
 const fail = (fallback: string) => (e: unknown) => toast(qError(e) ?? fallback, "danger");
 
-export function suiteName(file: string): string {
-  return file.replace(/^suites\//, "").replace(/\.toml$/, "");
-}
+export { suiteName };
 
 interface Item {
   scenario: string;
@@ -98,8 +97,8 @@ export function SuitePanel({
   const save = useLabCommand<{ file: string; scenarios: string[] }, string>("lab_save_suite");
   const open = useLabCommand<{ path: string }>("lab_open");
   const setScenarios = (next: string[]) => save.mutate({ file: suite.file, scenarios: next }, { onError: fail("Could not save the suite") });
-  const running = lab.running?.suite === suite.file ? lab.running : null;
-  const items = suite.scenarios.map((s) => describe(lab, s, running?.results ?? null));
+  const runs = (lab.runs ?? (lab.running ? [lab.running] : [])).filter((r) => r.suite === suite.file);
+  const items = suite.scenarios.map((s) => describe(lab, s, runs.length ? runs.flatMap((r) => r.results ?? []) : null));
   const runnable = items.filter((i) => !i.empty).map((i) => i.scenario);
   const skipped = items.filter((i) => i.empty).length;
   const summary = suiteSummary(lab, suite);
@@ -140,14 +139,15 @@ export function SuitePanel({
         </div>
       </div>
 
-      {running?.done && running.error && <ErrorBox className="mb-4" message={running.error} />}
-      {running?.warnings?.map((w) => (
+      {runs.map((r) => r.done && r.error && <ErrorBox key={r.serial ?? "default"} className="mb-4" message={r.serial ? `${r.serial}: ${r.error}` : r.error} />)}
+      {runs.flatMap((r) => r.warnings ?? []).map((w) => (
         <p key={w} className="mb-2 rounded-[8px] bg-warn/10 px-3.5 py-2 text-[12px] text-warn">
           {w}
         </p>
       ))}
 
       <BeforeEachTest env={env} onEdit={onEditEnvironment} last="Each test below" />
+      <ParallelRun lab={lab} env={env} />
 
       <section className="rounded-[10px] bg-surface ring-1 ring-line">
         <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">

@@ -1,5 +1,5 @@
 use crate::state::{AgentState, AppState};
-use bh_agent::AgentStore;
+use bh_agent::{AgentStore, LabSlot};
 use bh_device::{CommandRunner, DeviceScanner, DeviceState, RealRunner, RealSdkRunner};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -186,17 +186,128 @@ pub fn lab_artifact(agent: State<'_, AgentState>, path: String) -> Result<String
 }
 
 #[tauri::command]
-pub fn lab_stop(agent: State<'_, AgentState>) -> Result<(), String> {
-    let mut pid = None;
-    agent.store.update_lab_run(|r| {
-        if r["done"] != true {
-            r["stopped"] = json!(true);
-            r["phase"] = json!("Stopping");
-            pid = r["pid"].as_u64();
+pub fn lab_stop(agent: State<'_, AgentState>, serial: Option<String>) -> Result<(), String> {
+    for pid in agent.store.stop_lab_runs(serial.as_deref())? {
+        bh_agent::lab::stop(pid);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Default, Clone)]
+struct RunRequest {
+    matrix: Option<String>,
+    matrices: Option<Vec<String>>,
+    suite: Option<String>,
+    test: Option<String>,
+    rows: Vec<String>,
+    serial: Option<String>,
+    options: Option<Value>,
+    environment: Option<String>,
+    allow_writes: Option<bool>,
+}
+
+struct Plan {
+    jobs: Vec<Job>,
+    base: RunOptions,
+    serial: Option<String>,
+    running: Value,
+}
+
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Assignment {
+    serial: String,
+    matrix: Option<String>,
+    matrices: Option<Vec<String>>,
+    suite: Option<String>,
+    test: Option<String>,
+    #[serde(default)]
+    rows: Vec<String>,
+    environment: Option<String>,
+    options: Option<Value>,
+    allow_writes: Option<bool>,
+}
+
+fn needs_capture(base: &RunOptions, jobs: &[Job]) -> bool {
+    base.fresh.is_none() && (base.capture || !base.guard_rules().is_empty() || !base.routes.is_empty() || jobs.iter().any(|j| j.options.wait_updates))
+}
+
+fn is_exclusive(base: &RunOptions, jobs: &[Job]) -> bool {
+    base.fresh.is_some() || needs_capture(base, jobs) || jobs.iter().any(|j| j.scenario.starts_with("catalog/"))
+}
+
+fn plan_run(dir: &Path, request: RunRequest) -> Result<Plan, String> {
+    let RunRequest { matrix, matrices, suite, test, rows, serial, options, environment, allow_writes } = request;
+    let env_file = match environment {
+        Some(e) => Some(e).filter(|e| !e.is_empty()),
+        None => matrix.as_deref().and_then(|m| bh_agent::lab::matrix_environment(dir, m)),
+    };
+    let env = env_file.map(|f| bh_agent::lab_env::load(dir, &f)).transpose()?;
+    let request = options.unwrap_or(Value::Null);
+    let resolve = |scenario: Option<&str>| -> Result<RunOptions, String> {
+        let env_app = env.as_ref().is_some_and(|e| e["app"].is_string());
+        let matrix_run = scenario.filter(|s| !env_app && s.starts_with("matrices/")).and_then(|m| bh_agent::lab::matrix_app(dir, m)).map_or(Value::Null, |app| json!({ "app": app }));
+        let merged = bh_agent::lab_env::run_options(env.as_ref(), &[&matrix_run, &request], allow_writes.filter(|a| *a));
+        let options: RunOptions = serde_json::from_value(merged).map_err(|e| format!("invalid run options: {e}"))?;
+        if let Some(setup) = some(&options.setup) {
+            bh_agent::lab::valid_test(dir, setup)?;
         }
+        if let Some(app) = some(&options.app) {
+            bh_agent::lab::valid_app(app)?;
+        }
+        if (options.clear_data || !options.grant.is_empty() || options.wait_updates) && some(&options.app).is_none() {
+            return Err("set the app package to clear its data, grant permissions or wait for app updates".into());
+        }
+        Ok(options)
+    };
+    let env_vars = env.clone().unwrap_or(Value::Null);
+    let mut all = matrices.unwrap_or_default();
+    if let (true, Some(suite)) = (all.is_empty(), &suite) {
+        all.extend(bh_agent::lab_suite::scenarios(dir, suite)?);
+    }
+    let scenarios: Vec<(String, Option<Vec<String>>)> = match (&matrix, &test) {
+        _ if !all.is_empty() => all.into_iter().map(|s| (s, None)).collect(),
+        (Some(matrix), _) => vec![(matrix.clone(), Some(rows))],
+        (None, Some(test)) => vec![(test.clone(), None)],
+        (None, None) => return Err("nothing to run".into()),
+    };
+    let base = resolve(scenarios.first().map(|(s, _)| s.as_str()))?;
+    let mut jobs = Vec::new();
+    for (scenario, rows) in &scenarios {
+        let options = resolve(Some(scenario))?;
+        if scenarios.len() > 1 && some(&options.setup) == Some(scenario.as_str()) {
+            continue;
+        }
+        jobs.extend(scenario_jobs(dir, scenario, rows.as_deref(), &env_vars, options)?);
+    }
+    let first = jobs.first().ok_or("no rows to run")?;
+    let mut claims: Vec<String> = jobs.iter().map(|j| j.out.display().to_string()).collect();
+    claims.sort();
+    claims.dedup();
+    let running = json!({
+        "matrix": first.scenario.starts_with("matrices/").then_some(&first.scenario),
+        "suite": suite,
+        "test": test,
+        "row": first.row,
+        "queue": [],
+        "results": [],
+        "total": jobs.len(),
+        "step": 0,
+        "phase": "Preparing",
+        "startedAt": now_ms(),
+        "exclusive": is_exclusive(&base, &jobs),
+        "claims": claims,
     });
-    if let Some(pid) = pid {
-        bh_agent::lab::stop(pid as u32);
+    Ok(Plan { jobs, base, serial, running })
+}
+
+async fn begin(app: tauri::AppHandle, state: &AppState, store: Arc<AgentStore>, dir: PathBuf, plans: Vec<Plan>) -> Result<(), String> {
+    let runner = state.get_runner().await.ok();
+    let starts = plans.iter().map(|p| (p.serial.clone(), p.running.clone())).collect();
+    store.try_start_lab_runs(starts)?;
+    for plan in plans {
+        let previous = use_routes(&state.routes, &plan.base.routes);
+        launch_jobs(app.clone(), store.clone(), dir.clone(), runner.clone(), plan.jobs, plan.serial, plan.base, previous);
     }
     Ok(())
 }
@@ -219,68 +330,55 @@ pub async fn lab_run(
 ) -> Result<(), String> {
     let store = agent.store.clone();
     let dir = lab_dir(&store)?;
-    let env_file = match environment {
-        Some(e) => Some(e).filter(|e| !e.is_empty()),
-        None => matrix.as_deref().and_then(|m| bh_agent::lab::matrix_environment(&dir, m)),
-    };
-    let env = env_file.map(|f| bh_agent::lab_env::load(&dir, &f)).transpose()?;
-    let request = options.unwrap_or(Value::Null);
-    let resolve = |scenario: Option<&str>| -> Result<RunOptions, String> {
-        let env_app = env.as_ref().is_some_and(|e| e["app"].is_string());
-        let matrix_run = scenario.filter(|s| !env_app && s.starts_with("matrices/")).and_then(|m| bh_agent::lab::matrix_app(&dir, m)).map_or(Value::Null, |app| json!({ "app": app }));
-        let merged = bh_agent::lab_env::run_options(env.as_ref(), &[&matrix_run, &request], allow_writes.filter(|a| *a));
-        let options: RunOptions = serde_json::from_value(merged).map_err(|e| format!("invalid run options: {e}"))?;
-        if let Some(setup) = some(&options.setup) {
-            bh_agent::lab::valid_test(&dir, setup)?;
-        }
-        if let Some(app) = some(&options.app) {
-            bh_agent::lab::valid_app(app)?;
-        }
-        if (options.clear_data || !options.grant.is_empty() || options.wait_updates) && some(&options.app).is_none() {
-            return Err("set the app package to clear its data, grant permissions or wait for app updates".into());
-        }
-        Ok(options)
-    };
-    let env_vars = env.clone().unwrap_or(Value::Null);
-    let mut all = matrices.unwrap_or_default();
-    if let (true, Some(suite)) = (all.is_empty(), &suite) {
-        all.extend(bh_agent::lab_suite::scenarios(&dir, suite)?);
+    let serial = serial.filter(|s| !s.is_empty());
+    let plan = plan_run(&dir, RunRequest { matrix, matrices, suite, test, rows, serial, options, environment, allow_writes })?;
+    begin(app, &state, store, dir, vec![plan]).await
+}
+
+#[tauri::command]
+pub async fn lab_run_parallel(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    agent: State<'_, AgentState>,
+    assignments: Vec<Assignment>,
+) -> Result<(), String> {
+    let store = agent.store.clone();
+    let dir = lab_dir(&store)?;
+    if assignments.is_empty() {
+        return Err("nothing to run".into());
     }
-    let scenarios: Vec<(String, Option<Vec<String>>)> = match (&matrix, &test) {
-        _ if !all.is_empty() => all.into_iter().map(|s| (s, None)).collect(),
-        (Some(matrix), _) => vec![(matrix.clone(), Some(rows))],
-        (None, Some(test)) => vec![(test.clone(), None)],
-        (None, None) => return Err("nothing to run".into()),
-    };
-    let base = resolve(scenarios.first().map(|(s, _)| s.as_str()))?;
-    let mut jobs = Vec::new();
-    for (scenario, rows) in &scenarios {
-        let options = resolve(Some(scenario))?;
-        if scenarios.len() > 1 && some(&options.setup) == Some(scenario.as_str()) {
-            continue;
+    let mut seen = std::collections::HashSet::new();
+    let mut plans = Vec::new();
+    for a in assignments {
+        let serial = a.serial.trim().to_string();
+        if serial.is_empty() {
+            return Err("every assignment needs a device serial".into());
         }
-        jobs.extend(scenario_jobs(&dir, scenario, rows.as_deref(), &env_vars, options)?);
+        if !seen.insert(serial.clone()) {
+            return Err(format!("{serial} is assigned more than once"));
+        }
+        let request = RunRequest {
+            matrix: a.matrix,
+            matrices: a.matrices.filter(|m| !m.is_empty()),
+            suite: a.suite,
+            test: a.test,
+            rows: a.rows,
+            serial: Some(serial.clone()),
+            options: a.options,
+            environment: a.environment,
+            allow_writes: a.allow_writes,
+        };
+        let mut plan = plan_run(&dir, request).map_err(|e| format!("{serial}: {e}"))?;
+        plan.base.avd = None;
+        plans.push(plan);
     }
-    let first = jobs.first().ok_or("no rows to run")?;
-    let running = json!({
-        "matrix": first.scenario.starts_with("matrices/").then_some(&first.scenario),
-        "suite": suite,
-        "test": test,
-        "row": first.row,
-        "queue": [],
-        "results": [],
-        "total": jobs.len(),
-        "step": 0,
-        "phase": "Preparing",
-        "startedAt": now_ms(),
-    });
-    if !store.try_start_lab_run(running) {
-        return Err("a lab run is already in progress".into());
+    if plans.len() > 1 {
+        if let Some(plan) = plans.iter().find(|p| p.running["exclusive"] == true) {
+            let serial = plan.serial.clone().unwrap_or_default();
+            return Err(format!("{serial}: runs that capture traffic, use a clean emulator or run a catalog need the whole app to themselves; run them alone"));
+        }
     }
-    let runner = state.get_runner().await.ok();
-    let previous = use_routes(&state.routes, &base.routes);
-    launch_jobs(app, store, dir, runner, jobs, serial, base, previous);
-    Ok(())
+    begin(app, &state, store, dir, plans).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -295,6 +393,7 @@ fn launch_jobs(
     previous: Option<std::collections::HashSet<String>>,
 ) {
     std::thread::spawn(move || {
+        let store = LabSlot::new(store, serial.as_deref());
         let outcome = match (&base.fresh, &runner) {
             (Some(install), Some(adb)) => {
                 phase(&store, "Booting a temporary emulator".into());
@@ -316,14 +415,14 @@ fn launch_jobs(
                             phase(&store, "Verifying simulated Android connectivity".into());
                             install.simulate_connectivity(adb.as_ref(), target, port, url, || stopped(&store))?;
                         }
-                        execute(&app, &store, &dir, runner.clone(), &jobs, Some(target.into()), &base)
+                        guarded(|| execute(&app, &store, &dir, runner.clone(), &jobs, Some(target.into()), &base))
                     })();
                     let cleanup = tauri::async_runtime::block_on(super::capture::stop_fresh(&app, target, port));
                     result.and(cleanup)
                 })
             }
             (Some(_), None) => Err("Missing Android tools for fresh install".into()),
-            (None, _) => execute(&app, &store, &dir, runner, &jobs, serial, &base),
+            (None, _) => guarded(|| execute(&app, &store, &dir, runner, &jobs, serial, &base)),
         };
         if let Some(state) = app.try_state::<AppState>() {
             if let Some(previous) = previous {
@@ -340,8 +439,20 @@ fn launch_jobs(
                 }
             });
         }
-        store.finish_lab_run();
+        store.finish();
     });
+}
+
+fn setup_out(dir: &Path, setup: &str, serial: Option<&str>) -> PathBuf {
+    let out = bh_agent::lab::test_run_dir(dir, setup);
+    match serial {
+        Some(serial) => out.join(serial.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect::<String>()),
+        None => out,
+    }
+}
+
+fn guarded(run: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_| Err("the lab run stopped unexpectedly".into()))
 }
 
 fn scenario_jobs(dir: &Path, scenario: &str, rows: Option<&[String]>, env_vars: &Value, options: RunOptions) -> Result<Vec<Job>, String> {
@@ -382,19 +493,17 @@ fn use_routes(table: &bh_proxy::SharedRoutes, ids: &[String]) -> Option<std::col
     Some(previous)
 }
 
-fn stopped(store: &AgentStore) -> bool {
-    let mut stopped = false;
-    store.update_lab_run(|r| stopped = r["stopped"] == true);
-    stopped
+fn stopped(store: &LabSlot) -> bool {
+    store.stopped()
 }
 
-fn phase(store: &AgentStore, text: String) {
+fn phase(store: &LabSlot, text: String) {
     store.update_lab_run(|r| r["phase"] = json!(text));
 }
 
 fn execute(
     app: &tauri::AppHandle,
-    store: &AgentStore,
+    store: &LabSlot,
     dir: &Path,
     runner: Option<Arc<RealRunner>>,
     jobs: &[Job],
@@ -419,7 +528,11 @@ fn execute(
     let mut serial = serial;
     if let (Some(avd), Some(runner)) = (some(&base.avd), &runner) {
         phase(store, format!("Booting {avd}"));
-        serial = Some(boot_avd(store, runner, avd)?);
+        let booted = boot_avd(store, runner, avd)?;
+        if store.device_taken(&booted) {
+            return Err(format!("{booted} is already used by another lab run"));
+        }
+        serial = Some(booted);
         store.update_lab_run(|r| r["device"] = json!(serial));
     }
     if stopped(store) {
@@ -431,7 +544,7 @@ fn execute(
             sync_clock(runner, target)?;
         }
     }
-    if base.fresh.is_none() && (base.capture || !guard.is_empty() || !base.routes.is_empty() || jobs.iter().any(|j| j.options.wait_updates)) {
+    if needs_capture(base, jobs) {
         let target = serial.clone().ok_or("choose a device or an emulator to capture its traffic")?;
         phase(store, "Starting capture".into());
         let port = tauri::async_runtime::block_on(crate::commands::capture::ensure_capture(app, &target))?;
@@ -445,6 +558,17 @@ fn execute(
             stats.guard.set(guard);
         }
     }
+    run_jobs(store, dir, runner, serial.as_deref(), jobs, stats.as_deref())
+}
+
+fn run_jobs(
+    store: &LabSlot,
+    dir: &Path,
+    runner: Option<Arc<RealRunner>>,
+    serial: Option<&str>,
+    jobs: &[Job],
+    stats: Option<&bh_proxy::HostStats>,
+) -> Result<(), String> {
     let program = argent_program();
     let mut installed: Option<String> = None;
     let mut signed_in: Option<String> = None;
@@ -464,7 +588,7 @@ fn execute(
             r["startedAt"] = json!(now_ms());
         });
         let began = now_ms();
-        let outcome = run_job(store, dir, &program, runner.as_ref(), serial.as_deref(), stats.as_deref(), job, &mut installed, &mut signed_in);
+        let outcome = run_job(store, dir, &program, runner.as_ref(), serial, stats, job, &mut installed, &mut signed_in);
         if stopped(store) {
             return Ok(());
         }
@@ -489,7 +613,7 @@ enum JobError {
     Fatal(String),
 }
 
-fn record(store: &AgentStore, job: &Job, ok: bool, error: Option<&str>) {
+fn record(store: &LabSlot, job: &Job, ok: bool, error: Option<&str>) {
     store.update_lab_run(|r| {
         if let Some(results) = r["results"].as_array_mut() {
             results.push(json!({ "scenario": job.scenario, "row": job.row, "ok": ok, "error": error }));
@@ -497,7 +621,7 @@ fn record(store: &AgentStore, job: &Job, ok: bool, error: Option<&str>) {
     });
 }
 
-fn warn(store: &AgentStore, text: String) {
+fn warn(store: &LabSlot, text: String) {
     store.update_lab_run(|r| match r["warnings"].as_array_mut() {
         Some(list) => list.push(json!(text)),
         None => r["warnings"] = json!([text]),
@@ -506,7 +630,7 @@ fn warn(store: &AgentStore, text: String) {
 
 #[allow(clippy::too_many_arguments)]
 fn run_job(
-    store: &AgentStore,
+    store: &LabSlot,
     dir: &Path,
     program: &[String],
     runner: Option<&Arc<RealRunner>>,
@@ -554,7 +678,7 @@ fn run_job(
     if let Some(setup) = some(&options.setup) {
         if signed_in.as_deref() != app_id.or(Some("")) {
             phase(store, "Signing in".into());
-            let out = bh_agent::lab::test_run_dir(dir, setup);
+            let out = setup_out(dir, setup, serial);
             let result = argent(store, dir, program, setup, &fixed_vars(&job.vars), &out, serial).map_err(JobError::Fatal)?;
             if stopped(store) {
                 return Ok(false);
@@ -666,7 +790,7 @@ fn latest_offer(store: &AgentStore, began: u64) -> Option<bool> {
     update_available(&body.text)
 }
 
-fn wait_for_updates(store: &AgentStore, runner: &Arc<RealRunner>, serial: &str, app_id: &str, guard: &bh_proxy::RequestGuard) -> Result<(), String> {
+fn wait_for_updates(store: &LabSlot, runner: &Arc<RealRunner>, serial: &str, app_id: &str, guard: &bh_proxy::RequestGuard) -> Result<(), String> {
     let launch = |runner: &Arc<RealRunner>| {
         let _ = runner.run(&["-s", serial, "shell", "monkey", "-p", app_id, "-c", "android.intent.category.LAUNCHER", "1"]);
     };
@@ -780,7 +904,7 @@ fn sync_clock(runner: &Arc<RealRunner>, serial: &str) -> Result<(), String> {
 }
 
 fn argent(
-    store: &AgentStore,
+    store: &LabSlot,
     dir: &Path,
     program: &[String],
     test: &str,
@@ -820,7 +944,7 @@ fn emulator_serial(runner: &Arc<RealRunner>, avd: &str) -> Option<String> {
         .map(|d| d.serial)
 }
 
-fn boot_avd(store: &AgentStore, runner: &Arc<RealRunner>, avd: &str) -> Result<String, String> {
+fn boot_avd(store: &LabSlot, runner: &Arc<RealRunner>, avd: &str) -> Result<String, String> {
     if emulator_serial(runner, avd).is_none() {
         let sdk = RealSdkRunner::discover().map_err(|e| e.to_string())?;
         bh_device::launch_emulator_detached(&sdk, avd).map_err(|e| e.to_string())?;
@@ -1065,7 +1189,39 @@ fn readiness(dir: &Path, env: &Value, lab: &Value, runner: Option<Arc<RealRunner
 
 #[cfg(test)]
 mod tests {
-    use super::{UpdateState, parse_version, strip_escapes, update_available, update_state, write_unrun};
+    use super::*;
+
+    fn job_for(scenario: &str, options: RunOptions) -> Job {
+        Job { scenario: scenario.into(), row: "r".into(), test: "t".into(), vars: Value::Null, out: PathBuf::new(), options }
+    }
+
+    #[test]
+    fn capture_guard_routes_and_catalogs_make_a_run_exclusive() {
+        let guard = GuardOptions { allow_writes: false, requests: vec![GuardRequest { method: "POST".into(), path: "/x".into(), host: None }] };
+        let base = RunOptions { capture: true, wait_updates: true, routes: vec!["r".into()], guard, ..Default::default() };
+        let jobs = vec![job_for(".argent/e2e/a.yaml", base.clone())];
+        assert!(is_exclusive(&base, &jobs));
+        let plain = RunOptions::default();
+        assert!(!is_exclusive(&plain, &[job_for(".argent/e2e/a.yaml", plain.clone())]));
+        assert!(is_exclusive(&plain, &[job_for("catalog/x.toml", plain.clone())]));
+    }
+
+    #[test]
+    fn setup_reports_are_kept_per_device() {
+        let dir = Path::new("/lab");
+        let a = setup_out(dir, ".argent/e2e/login.yaml", Some("emulator-5554"));
+        let b = setup_out(dir, ".argent/e2e/login.yaml", Some("192.168.1.5:5555"));
+        assert_ne!(a, b);
+        assert!(a.ends_with("emulator-5554") && b.ends_with("192_168_1_5_5555"));
+        assert_eq!(setup_out(dir, ".argent/e2e/login.yaml", None), bh_agent::lab::test_run_dir(dir, ".argent/e2e/login.yaml"));
+    }
+
+    #[test]
+    fn a_panicking_run_becomes_an_error_instead_of_unwinding() {
+        let result = guarded(|| panic!("boom"));
+        assert_eq!(result.unwrap_err(), "the lab run stopped unexpectedly");
+        assert!(guarded(|| Ok(())).is_ok());
+    }
 
     #[test]
     fn a_slow_update_keeps_the_test_waiting_past_the_old_deadline() {

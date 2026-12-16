@@ -30,7 +30,9 @@ import {
   failingRows,
   groupTests,
   testLabel,
+  isBusyOn,
   isRunActive,
+  pickRun,
   lastRunOf,
   matrixName,
   matchesTest,
@@ -248,16 +250,17 @@ function Verdict({ stats, last }: { stats: ReturnType<typeof matrixStats>; last:
   );
 }
 
-function RunBar({ running }: { running: LabRunning | null }) {
+function RunLine({ running, many }: { running: LabRunning; many: boolean }) {
   const stop = useStopLab();
-  if (!running) return null;
   const what = running.catalog ? running.row : running.matrix ? `${matrixName(running.matrix)}, variant ${running.row}` : testName(running.test ?? running.row);
+  const where = running.serial ?? running.device;
   if (running.done) {
     if (!running.stopped && !running.error) return null;
     return (
-      <div className="mb-4 flex items-center gap-2 rounded-[10px] bg-surface px-3.5 py-2.5 text-[12px] ring-1 ring-line">
+      <div className="flex items-center gap-2 rounded-[10px] bg-surface px-3.5 py-2.5 text-[12px] ring-1 ring-line">
         <Square size={12} className={running.error ? "text-danger" : "text-muted"} />
         <span className="font-semibold">{running.stopped ? "Run stopped" : "Run failed"}</span>
+        {many && where && <span className="font-mono text-muted">{where}</span>}
         <span className="truncate text-muted">{what}</span>
       </div>
     );
@@ -265,20 +268,41 @@ function RunBar({ running }: { running: LabRunning | null }) {
   const total = running.total ?? running.queue.length + 1;
   const position = (running.index ?? 0) + 1;
   return (
-    <div className="mb-4 flex items-center gap-3 rounded-[10px] bg-accent/[0.08] px-3.5 py-2.5 text-[12px] ring-1 ring-accent/40" role="status">
+    <div className="flex items-center gap-3 rounded-[10px] bg-accent/[0.08] px-3.5 py-2.5 text-[12px] ring-1 ring-accent/40" role="status">
       <span className="h-2 w-2 rounded-full bg-accent live-pulse" aria-hidden="true" />
+      {many && where && <span className="font-mono font-semibold">{where}</span>}
       <span className="font-semibold">{running.phase ?? "Running"}</span>
       <span className="min-w-0 flex-1 truncate text-muted">
         {what}
         {total > 1 && ` (${position} of ${total})`}
         {running.step > 0 && `, step ${running.step}`}
         {running.target ? `: ${running.target}` : ""}
-        {running.device ? `, on ${running.device}` : ""}
+        {!many && where ? `, on ${where}` : ""}
       </span>
       <span className="font-mono text-muted">{seconds(Date.now() - running.startedAt)}</span>
-      <Button variant="danger" icon={Square} disabled={running.stopped || stop.isPending} onClick={() => stop.mutate({}, { onError: fail("Could not stop the run") })}>
+      <Button variant="danger" icon={Square} disabled={running.stopped || stop.isPending} onClick={() => stop.mutate({ serial: where ?? undefined }, { onError: fail("Could not stop the run") })}>
         {running.stopped ? "Stopping" : "Stop"}
       </Button>
+    </div>
+  );
+}
+
+function RunBar({ runs }: { runs: LabRunning[] }) {
+  const stop = useStopLab();
+  if (runs.length === 0) return null;
+  const active = runs.filter(isRunActive).filter((r) => !r.stopped);
+  return (
+    <div className="mb-4 flex flex-col gap-2">
+      {runs.map((run) => (
+        <RunLine key={run.serial ?? run.device ?? "default"} running={run} many={runs.length > 1} />
+      ))}
+      {active.length > 1 && (
+        <div>
+          <Button variant="danger" size="sm" icon={Square} disabled={stop.isPending} onClick={() => stop.mutate({}, { onError: fail("Could not stop the runs") })}>
+            Stop all
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -426,18 +450,18 @@ function TestPanel({
   onDeleted: () => void;
   onEditEnvironment: () => void;
 }) {
-  const running = lab.running;
   const { start, pending, downloading } = useStartRun(serial);
   const remove = useLabCommand<{ test: string }>("lab_delete_test");
   const removeMatrix = useLabCommand<{ file: string }>("lab_delete_matrix");
   const open = useLabCommand<{ path: string }>("lab_open");
   const matrix = lab.matrices.find((m) => m.test === test.path);
+  const running = pickRun(lab, matrix?.file, test.path);
   const rows = matrix?.rows ?? [];
   const [selected, setSelected] = useState<string | null>(null);
   const [value, setValue] = useState<string | null>(null);
   const make = useMakeValue(test, matrix);
   const stats = matrix ? matrixStats(matrix, running) : null;
-  const busy = isRunActive(running);
+  const busy = isBusyOn(lab, serial);
   const empty = test.steps === 0;
   const failing = stats ? rows.find((_, i) => stats.states[i] === "fail") : undefined;
   const retries = matrix ? failingRows(matrix, running) : [];
@@ -453,7 +477,7 @@ function TestPanel({
 
   return (
     <div className="anim-view-enter min-w-0 flex-1 overflow-auto px-6 py-5">
-      <RunBar running={running} />
+      <RunBar runs={lab.runs ?? []} />
       <Header
         title={testName(test.path).split("/").pop() ?? test.path}
         subtitle={
@@ -663,7 +687,7 @@ export function LabView() {
   const matrices = new Map(data.matrices.map((m) => [m.test, m]));
   const filtered = data.tests.filter((t) => {
     const matrix = matrices.get(t.path);
-    return !signIns.has(t.path) && matchesTest(t, matrix, search) && (filter === "all" || overallState(t, running, matrix) === filter);
+    return !signIns.has(t.path) && matchesTest(t, matrix, search) && (filter === "all" || overallState(t, pickRun(data, matrix?.file, t.path), matrix) === filter);
   });
   const test =
     selection?.kind === "test"
@@ -753,7 +777,7 @@ export function LabView() {
             {!collapsed[group.folder] &&
               group.tests.map((t) => {
                 const matrix = matrices.get(t.path);
-                const label = testLabel(t, running, undefined, matrix);
+                const label = testLabel(t, pickRun(data, matrix?.file, t.path), undefined, matrix);
                 return (
                   <button
                     key={t.path}
@@ -766,7 +790,7 @@ export function LabView() {
                       t.path === test?.path && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]",
                     )}
                   >
-                    <span className={clsx("h-[7px] w-[7px] shrink-0 rounded-full", t.steps === 0 ? "ring-1 ring-muted" : STATE_DOT[overallState(t, running, matrix)])} aria-hidden="true" />
+                    <span className={clsx("h-[7px] w-[7px] shrink-0 rounded-full", t.steps === 0 ? "ring-1 ring-muted" : STATE_DOT[overallState(t, pickRun(data, matrix?.file, t.path), matrix)])} aria-hidden="true" />
                     <span className="min-w-0 flex-1 truncate">{testName(t.path).split("/").pop()}</span>
                     <span className={clsx("text-[11px]", label.tone)}>{label.text}</span>
                   </button>
@@ -828,7 +852,7 @@ export function LabView() {
 
       {newModule && <NewModule modules={modules} onClose={() => setNewModule(false)} onCreated={(id) => { setNewModule(false); setSelection({ kind: "catalog", id }); }} />}
       {catalog ? (
-        <CatalogPanel key={catalog.file} module={catalog} serial={serial} running={running} runBar={<RunBar running={running} />}
+        <CatalogPanel key={catalog.file} module={catalog} serial={serial} running={running} runBar={<RunBar runs={data.runs ?? []} />}
           renderResult={(last) => <StepsCard title="Run evidence" last={last} empty="Run a scenario to see the results." marked={[]} />} />
       ) : suite ? (
         <SuitePanel
@@ -836,8 +860,8 @@ export function LabView() {
           suite={suite}
           lab={data}
           env={runEnv}
-          runBar={<RunBar running={running} />}
-          busy={isRunActive(running) || pending}
+          runBar={<RunBar runs={data.runs ?? []} />}
+          busy={isBusyOn(data, serial) || pending}
           onRun={(scenarios) => start({ matrices: scenarios, suite: suite.file, rows: [] }, {})}
           onOpen={openScenario}
           onEditEnvironment={editEnvironment}
@@ -857,8 +881,8 @@ export function LabView() {
           env={environment}
           lab={data}
           serial={serial}
-          runBar={<RunBar running={running} />}
-          busy={isRunActive(running) || pending}
+          runBar={<RunBar runs={data.runs ?? []} />}
+          busy={isBusyOn(data, serial) || pending}
           onDelete={() =>
             setDialog({
               kind: "confirm",
@@ -873,7 +897,7 @@ export function LabView() {
         <TestPanel key={test.path} test={test} lab={data} env={runEnv} serial={serial} openDialog={setDialog} onDeleted={clear} onEditEnvironment={editEnvironment} />
       ) : (
         <div className="min-w-0 flex-1 px-6 py-5">
-          <RunBar running={running} />
+          <RunBar runs={data.runs ?? []} />
           <EmptyState icon={<FlaskConical size={18} />} title="Pick a test, an environment or a suite" hint="Or create one with the + buttons on the left." />
         </div>
       )}

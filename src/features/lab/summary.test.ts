@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { failedStep, failingRows, matchesTest, overallState, requestFailed, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues } from "./summary";
+import { activeRuns, isBusyOn, pickRun, failedStep, failingRows, matchesTest, overallState, requestFailed, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues } from "./summary";
 import type { LabMatrix, LabRow, LabRun, LabRunning, LabTestValue } from "./types";
 
 const run = (ok: boolean, durationMs: number): LabRun => ({ ok, passed: 1, failed: ok ? 0 : 1, errored: 0, skipped: 0, startedAt: 0, durationMs });
@@ -189,5 +189,35 @@ describe("test values", () => {
       ["Fixed text, the same in every run", ["Save"]],
       ["Other values", ["spare"]],
     ]);
+  });
+});
+
+describe("concurrent runs", () => {
+  const base = { matrix: null, row: "r", queue: [], step: 1, startedAt: 0 };
+  const lab = {
+    running: { ...base, test: "a.yaml", serial: "emulator-5554" } as LabRunning,
+    runs: [
+      { ...base, test: "a.yaml", serial: "emulator-5554" },
+      { ...base, test: "b.yaml", serial: "emulator-5556" },
+      { ...base, test: "c.yaml", serial: "emulator-5558", done: true },
+    ] as LabRunning[],
+  };
+
+  it("is busy only on the devices that have an active run", () => {
+    expect(isBusyOn(lab, "emulator-5554")).toBe(true);
+    expect(isBusyOn(lab, "emulator-5558")).toBe(false);
+    expect(isBusyOn(lab, "emulator-5560")).toBe(false);
+    expect(isBusyOn(lab, null)).toBe(true);
+  });
+
+  it("is busy everywhere while an exclusive run is active", () => {
+    expect(isBusyOn({ running: null, runs: [{ ...base, serial: "emulator-5554", exclusive: true }] }, "emulator-5560")).toBe(true);
+  });
+
+  it("picks the run that is executing the test, whatever device it is on", () => {
+    expect(pickRun(lab, null, "b.yaml")?.serial).toBe("emulator-5556");
+    expect(pickRun(lab, null, "z.yaml")).toBeNull();
+    expect(pickRun(lab, null, "c.yaml")?.serial).toBe("emulator-5558");
+    expect(activeRuns(lab)).toHaveLength(2);
   });
 });

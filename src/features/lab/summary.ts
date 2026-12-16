@@ -1,4 +1,4 @@
-import type { LabMatrix, LabRow, LabRun, LabRunning, LabStep, LabTest, LabTestValue } from "./types";
+import type { Lab, LabMatrix, LabRow, LabRun, LabRunning, LabStep, LabTest, LabTestValue } from "./types";
 
 export type RowState = "pass" | "fail" | "running" | "queued" | "never";
 
@@ -26,6 +26,10 @@ export function matrixStats(matrix: LabMatrix, running: LabRunning | null) {
     never: states.filter((s) => s === "never").length,
     medianMs: runs.length ? runs[Math.floor((runs.length - 1) / 2)] : null,
   };
+}
+
+export function suiteName(file: string): string {
+  return file.replace(/^suites\//, "").replace(/\.toml$/, "");
 }
 
 export function seconds(ms: number): string {
@@ -78,6 +82,20 @@ export function groupTests(tests: LabTest[]): TestGroup[] {
 
 export function isRunActive(running: LabRunning | null): running is LabRunning {
   return Boolean(running && !running.done);
+}
+
+export function activeRuns(lab: Pick<Lab, "runs" | "running">): LabRunning[] {
+  return (lab.runs ?? (lab.running ? [lab.running] : [])).filter(isRunActive);
+}
+
+export function pickRun(lab: Pick<Lab, "runs" | "running">, matrix?: string | null, test?: string | null): LabRunning | null {
+  const matches = (r: LabRunning) => Boolean((matrix && r.matrix === matrix) || (test && r.test === test));
+  if (!lab.runs) return lab.running;
+  return lab.runs.find((r) => isRunActive(r) && matches(r)) ?? lab.runs.find(matches) ?? null;
+}
+
+export function isBusyOn(lab: Pick<Lab, "runs" | "running">, serial: string | null): boolean {
+  return activeRuns(lab).some((r) => !serial || r.exclusive || !r.serial || r.serial === serial);
 }
 
 export function variantValues(test: LabTest, rows: LabRow[]): LabTestValue[] {

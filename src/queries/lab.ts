@@ -8,7 +8,7 @@ export function useLab() {
   return useQuery({
     queryKey: labQueryKey,
     queryFn: () => invoke<Lab | null>("lab_read"),
-    refetchInterval: (query) => (query.state.data?.running && !query.state.data.running.done ? 1000 : false),
+    refetchInterval: (query) => ((query.state.data?.runs ?? []).some((r) => !r.done) ? 1000 : false),
     refetchOnWindowFocus: true,
     placeholderData: keepPreviousData,
     retry: 0,
@@ -18,6 +18,7 @@ export function useLab() {
 export interface LabRunArgs {
   matrix?: string;
   matrices?: string[];
+  suite?: string;
   test?: string;
   rows: string[];
   serial: string | null;
@@ -54,4 +55,14 @@ export function useLabCommand<A extends object, R = void>(command: string) {
 }
 
 export const useRunLab = () => useLabCommand<LabRunArgs>("lab_run");
-export const useStopLab = () => useLabCommand<Record<string, never>>("lab_stop");
+export const useStopLab = () => useLabCommand<{ serial?: string }>("lab_stop");
+
+export interface LabAssignment {
+  serial: string;
+  suite?: string;
+  matrices?: string[];
+  environment?: string;
+  allowWrites?: boolean;
+}
+
+export const useRunLabParallel = () => useLabCommand<{ assignments: LabAssignment[] }>("lab_run_parallel");

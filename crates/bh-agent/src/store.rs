@@ -379,13 +379,81 @@ fn build_live_map(session: &ScreenSession, app: &str) -> bh_screenmap::ScreenMap
     bh_screenmap::add(base, observed)
 }
 
+fn start_lab_run(runs: &mut Vec<(String, Value)>, serial: Option<&str>, mut running: Value) -> Result<(), String> {
+    let key = serial.unwrap_or("");
+    let active = |run: &Value| run["done"] != true;
+    let name = |key: &str| if key.is_empty() { "the default device".to_string() } else { key.to_string() };
+    if runs.iter().any(|(k, r)| k == key && active(r)) {
+        return Err(if key.is_empty() {
+            "a lab run is already in progress".into()
+        } else {
+            format!("a lab run is already in progress on {key}")
+        });
+    }
+    let exclusive = key.is_empty() || running["exclusive"] == true;
+    if let Some((k, _)) = runs.iter().find(|(k, r)| active(r) && (exclusive || k.is_empty() || r["exclusive"] == true)) {
+        return Err(format!(
+            "a lab run is already in progress on {}; runs that use capture or no chosen device cannot overlap with other runs",
+            name(k)
+        ));
+    }
+    let claims: Vec<&str> = running["claims"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    for (k, r) in runs.iter().filter(|(_, r)| active(r)) {
+        if let Some(claim) = r["claims"].as_array().into_iter().flatten().filter_map(Value::as_str).find(|c| claims.contains(c)) {
+            return Err(format!("{claim} is already running on {}", name(k)));
+        }
+    }
+    let others_active = runs.iter().any(|(_, r)| active(r));
+    runs.retain(|(k, r)| k != key && (others_active || active(r)));
+    if !key.is_empty() {
+        running["serial"] = Value::from(key);
+    }
+    runs.push((key.to_string(), running));
+    Ok(())
+}
+
+pub struct LabSlot {
+    store: std::sync::Arc<AgentStore>,
+    key: String,
+}
+
+impl LabSlot {
+    pub fn new(store: std::sync::Arc<AgentStore>, serial: Option<&str>) -> Self {
+        LabSlot { store, key: serial.unwrap_or("").to_string() }
+    }
+
+    pub fn update_lab_run(&self, update: impl FnOnce(&mut Value)) {
+        self.store.update_lab_run_at(&self.key, update);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.store.lab_run_stopped(&self.key)
+    }
+
+    pub fn device_taken(&self, serial: &str) -> bool {
+        self.store.lab_device_taken(&self.key, serial)
+    }
+
+    pub fn finish(&self) {
+        self.store.finish_lab_run(&self.key);
+    }
+}
+
+impl std::ops::Deref for LabSlot {
+    type Target = AgentStore;
+
+    fn deref(&self) -> &AgentStore {
+        &self.store
+    }
+}
+
 pub struct AgentStore {
     screenmap_options: Mutex<ScreenmapOptions>,
     request_hook: Mutex<Option<RequestHook>>,
     db_puller: Mutex<Option<DbPuller>>,
     ui_tree_reader: Mutex<Option<UiTreeReader>>,
     lab_dir: Mutex<Option<LabDir>>,
-    lab_running: Mutex<Option<Value>>,
+    lab_runs: Mutex<Vec<(String, Value)>>,
     screenmap_source: Mutex<Option<SourceRead>>,
     screenmap_dir: Mutex<Option<PathBuf>>,
     screenmap_state: Mutex<ScreenState>,
@@ -409,7 +477,7 @@ impl AgentStore {
             db_puller: Mutex::new(None),
             ui_tree_reader: Mutex::new(None),
             lab_dir: Mutex::new(None),
-            lab_running: Mutex::new(None),
+            lab_runs: Mutex::new(Vec::new()),
             screenmap_source: Mutex::new(None),
             screenmap_dir: Mutex::new(None),
             screenmap_state: Mutex::new(ScreenState::default()),
@@ -447,34 +515,91 @@ impl AgentStore {
 
     pub fn lab(&self) -> Option<Value> {
         let mut lab = crate::lab::read(&self.lab_path()?);
-        lab["running"] = self.lab_running.lock().unwrap().clone().unwrap_or(Value::Null);
+        let runs = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
+        let listed: Vec<Value> = runs
+            .iter()
+            .map(|(key, run)| {
+                let mut run = run.clone();
+                run["serial"] = if key.is_empty() { run["device"].clone() } else { Value::from(key.as_str()) };
+                run
+            })
+            .collect();
+        lab["running"] = runs
+            .iter()
+            .position(|(key, _)| key.is_empty())
+            .or(if runs.is_empty() { None } else { Some(0) })
+            .map_or(Value::Null, |i| listed[i].clone());
+        lab["runs"] = Value::Array(listed);
         Some(lab)
     }
 
-    pub fn try_start_lab_run(&self, running: Value) -> bool {
-        let mut slot = self.lab_running.lock().unwrap();
-        if slot.as_ref().is_some_and(|r| r["done"] != true) {
-            return false;
-        }
-        *slot = Some(running);
-        true
+    pub fn try_start_lab_run(&self, serial: Option<&str>, running: Value) -> Result<(), String> {
+        start_lab_run(&mut self.lab_runs.lock().unwrap_or_else(|e| e.into_inner()), serial, running)
     }
 
-    pub fn update_lab_run(&self, update: impl FnOnce(&mut Value)) {
-        if let Some(running) = self.lab_running.lock().unwrap().as_mut() {
+    pub fn try_start_lab_runs(&self, starts: Vec<(Option<String>, Value)>) -> Result<(), String> {
+        let mut guard = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut staged = guard.clone();
+        for (serial, running) in starts {
+            start_lab_run(&mut staged, serial.as_deref(), running)?;
+        }
+        *guard = staged;
+        Ok(())
+    }
+
+    pub fn update_lab_run_at(&self, key: &str, update: impl FnOnce(&mut Value)) {
+        if let Some((_, running)) = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|(k, _)| k == key) {
             update(running);
         }
     }
 
-    pub fn finish_lab_run(&self) {
-        let mut slot = self.lab_running.lock().unwrap();
-        match slot.as_mut() {
-            Some(run) if !run["error"].is_null() || run["stopped"] == true => {
-                run["done"] = Value::Bool(true);
-                run["pid"] = Value::Null;
-            }
-            _ => *slot = None,
+    pub fn active_lab_runs(&self) -> usize {
+        self.lab_runs.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, r)| r["done"] != true).count()
+    }
+
+    pub fn lab_device_taken(&self, own_key: &str, serial: &str) -> bool {
+        self.lab_runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|(k, r)| k != own_key && r["done"] != true && (k == serial || r["device"] == serial))
+    }
+
+    pub fn lab_run_stopped(&self, key: &str) -> bool {
+        self.lab_runs.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(k, r)| k == key && r["stopped"] == true)
+    }
+
+    pub fn finish_lab_run(&self, key: &str) {
+        let mut runs = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(at) = runs.iter().position(|(k, _)| k == key) else { return };
+        let run = &mut runs[at].1;
+        if !run["error"].is_null() || run["stopped"] == true {
+            run["done"] = Value::Bool(true);
+            run["pid"] = Value::Null;
+        } else {
+            runs.remove(at);
         }
+    }
+
+    pub fn stop_lab_runs(&self, serial: Option<&str>) -> Result<Vec<u32>, String> {
+        let mut runs = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
+        let wanted = serial.filter(|s| !s.is_empty());
+        let on = |key: &str, run: &Value, serial: &str| key == serial || run["device"] == serial;
+        if let Some(wanted) = wanted {
+            if !runs.iter().any(|(k, r)| r["done"] != true && on(k, r, wanted)) {
+                return Err(format!("no lab run is in progress on {wanted}"));
+            }
+        }
+        let mut pids = Vec::new();
+        for (key, run) in runs.iter_mut() {
+            if run["done"] == true || wanted.is_some_and(|w| !on(key, run, w)) {
+                continue;
+            }
+            run["stopped"] = Value::Bool(true);
+            run["phase"] = Value::from("Stopping");
+            pids.extend(run["pid"].as_u64().map(|p| p as u32));
+        }
+        Ok(pids)
     }
 
     pub fn set_db_puller(
@@ -1207,6 +1332,111 @@ fn log_line(msg: &str) -> bh_console::LogLine {
 
 #[cfg(test)]
 mod tests {
+    fn run(extra: Value) -> Value {
+        let mut run = json!({ "results": [], "step": 0 });
+        for (k, v) in extra.as_object().into_iter().flatten() {
+            run[k] = v.clone();
+        }
+        run
+    }
+
+    #[test]
+    fn lab_runs_overlap_only_on_different_serials() {
+        let s = AgentStore::new(AgentLimits::default());
+        s.try_start_lab_run(Some("emulator-5554"), run(json!({}))).unwrap();
+        s.try_start_lab_run(Some("emulator-5556"), run(json!({}))).unwrap();
+        let err = s.try_start_lab_run(Some("emulator-5554"), run(json!({}))).unwrap_err();
+        assert!(err.contains("emulator-5554"));
+        assert!(s.try_start_lab_run(None, run(json!({}))).is_err());
+        s.update_lab_run_at("emulator-5556", |r| r["phase"] = json!("Running"));
+        s.finish_lab_run("emulator-5554");
+        s.finish_lab_run("emulator-5556");
+        assert!(s.lab_runs.lock().unwrap().is_empty());
+        s.try_start_lab_run(None, run(json!({}))).unwrap();
+        assert!(s.try_start_lab_run(Some("emulator-5554"), run(json!({}))).is_err());
+    }
+
+    #[test]
+    fn a_capture_run_is_exclusive_and_claims_cannot_overlap() {
+        let s = AgentStore::new(AgentLimits::default());
+        s.try_start_lab_run(Some("a"), run(json!({ "claims": ["t1"] }))).unwrap();
+        assert!(s.try_start_lab_run(Some("b"), run(json!({ "exclusive": true }))).is_err());
+        let err = s.try_start_lab_run(Some("b"), run(json!({ "claims": ["t1"] }))).unwrap_err();
+        assert!(err.contains("t1") && err.contains('a'));
+        s.try_start_lab_run(Some("b"), run(json!({ "claims": ["t2"] }))).unwrap();
+        s.finish_lab_run("a");
+        s.finish_lab_run("b");
+        s.try_start_lab_run(Some("a"), run(json!({ "exclusive": true }))).unwrap();
+        assert!(s.try_start_lab_run(Some("b"), run(json!({}))).is_err());
+    }
+
+    #[test]
+    fn stopping_targets_one_serial_or_all_and_failed_runs_stay_listed() {
+        let s = AgentStore::new(AgentLimits::default());
+        s.try_start_lab_run(Some("a"), run(json!({}))).unwrap();
+        s.try_start_lab_run(Some("b"), run(json!({}))).unwrap();
+        s.update_lab_run_at("a", |r| r["pid"] = json!(11));
+        s.update_lab_run_at("b", |r| r["pid"] = json!(22));
+        assert!(s.stop_lab_runs(Some("c")).is_err());
+        assert_eq!(s.stop_lab_runs(Some("a")).unwrap(), vec![11]);
+        assert!(s.lab_run_stopped("a") && !s.lab_run_stopped("b"));
+        assert_eq!(s.stop_lab_runs(None).unwrap().len(), 2);
+        s.finish_lab_run("a");
+        s.finish_lab_run("b");
+        let runs = s.lab_runs.lock().unwrap();
+        assert_eq!(runs.len(), 2);
+        assert!(runs.iter().all(|(_, r)| r["done"] == true));
+        drop(runs);
+        s.try_start_lab_run(Some("a"), run(json!({}))).unwrap();
+        s.try_start_lab_run(Some("b"), run(json!({}))).unwrap();
+        s.stop_lab_runs(Some("b")).unwrap();
+        s.finish_lab_run("b");
+        s.try_start_lab_run(Some("c"), run(json!({}))).unwrap();
+        assert_eq!(s.lab_runs.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_batch_start_is_all_or_nothing() {
+        let s = AgentStore::new(AgentLimits::default());
+        s.try_start_lab_run(Some("b"), run(json!({}))).unwrap();
+        let batch = vec![(Some("a".to_string()), run(json!({}))), (Some("b".to_string()), run(json!({})))];
+        assert!(s.try_start_lab_runs(batch).is_err());
+        assert_eq!(s.lab_runs.lock().unwrap().len(), 1);
+        let batch = vec![(Some("a".to_string()), run(json!({}))), (Some("c".to_string()), run(json!({})))];
+        s.try_start_lab_runs(batch).unwrap();
+        assert_eq!(s.lab_runs.lock().unwrap().len(), 3);
+        let dup = vec![(Some("d".to_string()), run(json!({}))), (Some("d".to_string()), run(json!({})))];
+        assert!(s.try_start_lab_runs(dup).is_err());
+    }
+
+    #[test]
+    fn a_device_is_taken_by_another_active_run_only() {
+        let s = AgentStore::new(AgentLimits::default());
+        s.try_start_lab_run(Some("a"), run(json!({}))).unwrap();
+        s.try_start_lab_run(Some("b"), run(json!({}))).unwrap();
+        s.update_lab_run_at("b", |r| r["device"] = json!("emulator-5554"));
+        assert_eq!(s.active_lab_runs(), 2);
+        assert!(s.lab_device_taken("a", "emulator-5554"));
+        assert!(!s.lab_device_taken("b", "emulator-5554"));
+        assert!(s.lab_device_taken("b", "a"));
+        assert!(!s.lab_device_taken("a", "a"));
+        s.finish_lab_run("b");
+        assert!(!s.lab_device_taken("a", "emulator-5554"));
+    }
+
+    #[test]
+    fn a_slot_updates_only_its_own_run() {
+        let s = std::sync::Arc::new(AgentStore::new(AgentLimits::default()));
+        s.try_start_lab_run(Some("a"), run(json!({}))).unwrap();
+        s.try_start_lab_run(Some("b"), run(json!({}))).unwrap();
+        let slot = LabSlot::new(s.clone(), Some("b"));
+        slot.update_lab_run(|r| r["phase"] = json!("Running"));
+        let runs = s.lab_runs.lock().unwrap();
+        assert_eq!(runs[0].1["phase"], Value::Null);
+        assert_eq!(runs[1].1["phase"], "Running");
+        assert_eq!(runs[1].1["serial"], "b");
+    }
+
     use super::*;
     use bh_core::types::{BodyCapture, HttpRequest};
 

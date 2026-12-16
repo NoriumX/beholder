@@ -179,3 +179,9 @@ Lab waits up to five seconds after the UI steps for a response. Verification req
 Each compiled scenario keeps its plan and last result under `runs/_catalog/<module>/<scenario>/<revision>/`. A change to the compiled steps, package, request rules or Cockpit requirements creates a separate result. Refresh and review a changed file before saving or running again. The browser preview uses example data and cannot run device tests.
 
 See the [delivery plan](./lab-roadmap) for fixture isolation, wider coverage, performance and assisted authoring.
+
+## Several devices at once
+
+The Lab runs one test run per device at the same time. Open a suite and use Run on several devices to give each online device a suite; a suite picked on more than one device is split between them in order. Each run shows its device, phase and counts on the Lab page and in `beholder_lab`, and can be stopped on its own.
+
+Runs that capture traffic, turn on local routes, protect requests or wait for updates share the single capture, so they need the whole app, as do runs on a clean emulator and catalog runs. Beholder rejects a start that conflicts and names the device in the way. Each test writes its report to its own folder, so a test cannot be assigned to two devices at once.
