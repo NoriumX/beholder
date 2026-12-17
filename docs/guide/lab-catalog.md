@@ -182,6 +182,6 @@ See the [delivery plan](./lab-roadmap) for fixture isolation, wider coverage, pe
 
 ## Several devices at once
 
-The Lab runs one test run per device at the same time. Open a suite and use Run on several devices to give each online device a suite; a suite picked on more than one device is split between them in order. Each run shows its device, phase and counts on the Lab page and in `beholder_lab`, and can be stopped on its own.
+The Lab runs one test run per device at the same time. Open a suite and use Run on several devices to give each online device a suite; a suite picked on more than one device is split between them so they finish at about the same time. Each run shows its device, phase and counts on the Lab page and in `beholder_lab`, and can be stopped on its own.
 
 Each device gets its own capture: its own proxy port and device proxy setting, its own request protection and update-check reading, and requests tagged with the device serial. Runs that turn on local routes can overlap when they ask for the same routes; a different set is rejected with a message naming the routes in use, and the routes return to their previous state when the last run ends. Runs on a clean emulator and catalog runs need the whole app and cannot overlap with others. Beholder rejects a start that conflicts and names the device or routes in the way. Each test writes its report to its own folder, so a test cannot be assigned to two devices at once. A suite folder from Argent (with a `suite.config.yaml`) can be listed in a suite and runs its tests in order.

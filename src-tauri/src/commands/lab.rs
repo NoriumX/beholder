@@ -43,6 +43,10 @@ pub struct RunOptions {
     #[serde(default)]
     sync_clock: bool,
     #[serde(default)]
+    quiet_device: bool,
+    #[serde(default)]
+    checkpoint: bool,
+    #[serde(default)]
     capture: bool,
     #[serde(default)]
     wait_updates: bool,
@@ -78,6 +82,21 @@ struct Job {
     options: RunOptions,
     group: Option<String>,
     continue_on_failure: bool,
+    variant: Option<PathBuf>,
+}
+
+#[derive(Default)]
+struct Prepared {
+    installed: Option<String>,
+    updated: Option<String>,
+    signed_in: Option<String>,
+}
+
+impl Prepared {
+    fn app_reset(&mut self) {
+        self.updated = None;
+        self.signed_in = None;
+    }
 }
 
 fn lab_dir(store: &AgentStore) -> Result<PathBuf, String> {
@@ -242,7 +261,10 @@ fn plan_run(dir: &Path, request: RunRequest) -> Result<Plan, String> {
     let RunRequest { matrix, matrices, suite, test, rows, serial, options, environment, allow_writes } = request;
     let env_file = match environment {
         Some(e) => Some(e).filter(|e| !e.is_empty()),
-        None => matrix.as_deref().and_then(|m| bh_agent::lab::matrix_environment(dir, m)),
+        None => matrix
+            .as_deref()
+            .and_then(|m| bh_agent::lab::matrix_environment(dir, m))
+            .or_else(|| suite.as_deref().and_then(|s| bh_agent::lab_suite::environment(dir, s))),
     };
     let env = env_file.map(|f| bh_agent::lab_env::load(dir, &f)).transpose()?;
     let request = options.unwrap_or(Value::Null);
@@ -280,7 +302,10 @@ fn plan_run(dir: &Path, request: RunRequest) -> Result<Plan, String> {
         if scenarios.len() > 1 && some(&options.setup) == Some(scenario.as_str()) {
             continue;
         }
-        jobs.extend(scenario_jobs(dir, scenario, rows.as_deref(), &env_vars, options)?);
+        jobs.extend(match behind_first_test(dir, scenario)? {
+            Some((folder, suite)) if options.checkpoint => suite_jobs(dir, &suite, folder, &env_vars, &options)?,
+            _ => scenario_jobs(dir, scenario, rows.as_deref(), &env_vars, options)?,
+        });
     }
     let first = jobs.first().ok_or("no rows to run")?;
     let mut claims: Vec<String> = jobs.iter().map(|j| j.out.display().to_string()).collect();
@@ -405,6 +430,45 @@ pub async fn lab_run_parallel(
     begin(app, &state, store, dir, plans).await
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentRun {
+    environment: String,
+    assignments: Vec<AgentAssignment>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentAssignment {
+    serial: String,
+    suite: Option<String>,
+    scenarios: Option<Vec<String>>,
+    test: Option<String>,
+    matrix: Option<String>,
+    #[serde(default)]
+    rows: Vec<String>,
+}
+
+fn agent_assignments(request: Value) -> Result<Vec<Assignment>, String> {
+    let run: AgentRun = serde_json::from_value(request).map_err(|e| format!("invalid lab run: {e}"))?;
+    if run.environment.trim().is_empty() {
+        return Err("pass an environment: it names the requests that stay blocked".into());
+    }
+    let assign = |a: AgentAssignment| {
+        let (matrix, matrices) = match a.matrix {
+            Some(matrix) if a.rows.is_empty() => (None, Some(vec![matrix])),
+            matrix => (matrix, a.scenarios),
+        };
+        Assignment { serial: a.serial, matrix, matrices, suite: a.suite, test: a.test, rows: a.rows, environment: Some(run.environment.clone()), ..Default::default() }
+    };
+    Ok(run.assignments.into_iter().map(assign).collect())
+}
+
+pub fn run_for_agent(app: &tauri::AppHandle, request: Value) -> Result<(), String> {
+    let assignments = agent_assignments(request)?;
+    tauri::async_runtime::block_on(lab_run_parallel(app.clone(), app.state(), app.state(), assignments))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn launch_jobs(
     app: tauri::AppHandle,
@@ -484,6 +548,34 @@ fn guarded(run: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_| Err("the lab run stopped unexpectedly".into()))
 }
 
+fn behind_first_test<'a>(dir: &Path, test: &'a str) -> Result<Option<(&'a str, bh_agent::lab::ArgentSuite)>, String> {
+    let Some((folder, _)) = test.rsplit_once('/').filter(|(_, name)| name.ends_with(".yaml")) else { return Ok(None) };
+    let Some(mut suite) = bh_agent::lab::argent_suite(dir, folder)? else { return Ok(None) };
+    if suite.tests.iter().position(|t| t == test).is_none_or(|at| at == 0) {
+        return Ok(None);
+    }
+    suite.tests.truncate(1);
+    suite.tests.push(test.to_string());
+    Ok(Some((folder, suite)))
+}
+
+fn suite_jobs(dir: &Path, suite: &bh_agent::lab::ArgentSuite, group: &str, env_vars: &Value, options: &RunOptions) -> Result<Vec<Job>, String> {
+    let mut jobs = Vec::new();
+    for test in &suite.tests {
+        let mut options = options.clone();
+        if !jobs.is_empty() {
+            options.clear_data = false;
+            options.grant.clear();
+        }
+        for mut job in scenario_jobs(dir, test, None, env_vars, options)? {
+            job.group = Some(group.to_string());
+            job.continue_on_failure = suite.continue_on_failure;
+            jobs.push(job);
+        }
+    }
+    Ok(jobs)
+}
+
 fn scenario_jobs(dir: &Path, scenario: &str, rows: Option<&[String]>, env_vars: &Value, options: RunOptions) -> Result<Vec<Job>, String> {
     let job = |row: &str, test: String, vars: Value, out: PathBuf| Job {
         scenario: scenario.to_string(),
@@ -494,27 +586,33 @@ fn scenario_jobs(dir: &Path, scenario: &str, rows: Option<&[String]>, env_vars: 
         options: options.clone(),
         group: None,
         continue_on_failure: false,
+        variant: None,
     };
     if let Some(suite) = bh_agent::lab::argent_suite(dir, scenario)? {
-        let mut jobs = Vec::new();
-        for test in &suite.tests {
-            for mut job in scenario_jobs(dir, test, None, env_vars, options.clone())? {
-                job.group = Some(scenario.trim_end_matches('/').to_string());
-                job.continue_on_failure = suite.continue_on_failure;
-                jobs.push(job);
-            }
-        }
-        return Ok(jobs);
+        return suite_jobs(dir, &suite, scenario.trim_end_matches('/'), env_vars, &options);
     }
     if scenario.starts_with("matrices/") {
         let names = match rows {
             Some(rows) => rows.to_vec(),
             None => bh_agent::lab::matrix_rows(dir, scenario)?,
         };
-        return names
-            .iter()
-            .map(|row| bh_agent::lab::matrix_row(dir, scenario, row).map(|(test, vars, out)| job(row, test, vars, out)))
-            .collect();
+        let mut jobs = Vec::new();
+        for row in &names {
+            let (test, vars, out) = bh_agent::lab::matrix_row(dir, scenario, row)?;
+            let Some(suite) = bh_agent::lab::argent_suite(dir, &test)? else {
+                jobs.push(job(row, test, vars, out));
+                continue;
+            };
+            let vars = json!({ "vars": bh_agent::lab_env::merge_vars(env_vars, &vars) });
+            for mut job in suite_jobs(dir, &suite, &format!("{} ({row})", test.trim_end_matches('/')), &vars, &options)? {
+                job.scenario = scenario.to_string();
+                job.row = row.clone();
+                job.out = out.join(Path::new(&job.test).file_stem().unwrap_or_default());
+                job.variant = Some(out.clone());
+                jobs.push(job);
+            }
+        }
+        return Ok(jobs);
     }
     bh_agent::lab::valid_test(dir, scenario)?;
     let mut only = job(scenario, scenario.to_string(), Value::Null, bh_agent::lab::test_run_dir(dir, scenario));
@@ -548,6 +646,8 @@ fn execute(
             some(&o.apk).is_some() || o.clear_data || !o.grant.is_empty() || o.wait_updates
         })
         || base.sync_clock
+        || base.quiet_device
+        || base.checkpoint
         || base.capture
         || !guard.is_empty()
         || !base.routes.is_empty();
@@ -557,7 +657,12 @@ fn execute(
         (None, false) => None,
     };
     let mut serial = serial;
-    if let (Some(avd), Some(runner)) = (some(&base.avd), &runner) {
+    let chosen_avd = match (&runner, serial.as_deref()) {
+        (Some(runner), Some(target)) => crate::commands::emu_avd_name(runner, target),
+        _ => None,
+    };
+    let avd = some(&base.avd).filter(|avd| !chosen_avd.as_deref().is_some_and(|name| same_avd(name, avd)));
+    if let (Some(avd), Some(runner)) = (avd, &runner) {
         phase(store, format!("Booting {avd}"));
         let booted = boot_avd(store, runner, avd)?;
         if store.device_taken(&booted) {
@@ -568,6 +673,9 @@ fn execute(
     }
     if stopped(store) {
         return Ok(());
+    }
+    if base.checkpoint && !serial.as_deref().is_some_and(bh_device::is_emulator_serial) {
+        return Err("choose an emulator; only an emulator can go back to a saved state before each test".into());
     }
     if base.sync_clock {
         if let (Some(runner), Some(target)) = (&runner, serial.as_deref()) {
@@ -605,7 +713,23 @@ fn execute(
             stats.guard.set(guard);
         }
     }
-    let result = run_jobs(store, dir, runner, serial.as_deref(), jobs, stats.as_deref());
+    let quiet = match (&runner, serial.as_deref()) {
+        (Some(runner), Some(target)) if base.quiet_device => {
+            phase(store, "Quieting the device".into());
+            let previous = bh_device::quiet_device(runner.as_ref(), target).map_err(|e| e.to_string())?;
+            Some((runner.clone(), target.to_string(), previous))
+        }
+        _ => None,
+    };
+    let result = run_jobs(store, dir, runner.clone(), serial.as_deref(), jobs, stats.as_deref());
+    if let (true, Some(runner), Some(target)) = (base.checkpoint, &runner, serial.as_deref()) {
+        let _ = bh_device::drop_checkpoint(runner.as_ref(), target);
+    }
+    if let Some((runner, target, previous)) = quiet {
+        if let Err(error) = bh_device::restore_device(runner.as_ref(), &target, &previous) {
+            warn(store, format!("Could not put the device settings back: {error}"));
+        }
+    }
     if let Some(held) = lease.lease() {
         if !base.guard.requests.is_empty() || base.wait_updates {
             held.stats.guard.clear();
@@ -623,24 +747,26 @@ fn run_jobs(
     stats: Option<&bh_proxy::HostStats>,
 ) -> Result<(), String> {
     let program = argent_program();
-    let mut installed: Option<String> = None;
-    let mut signed_in: Option<String> = None;
-    let mut broken: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut prepared = Prepared::default();
+    let mut broken: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+    let mut checkpoint: Option<&str> = None;
+    let mut at_checkpoint = false;
     for (index, job) in jobs.iter().enumerate() {
         if stopped(store) {
             return Ok(());
         }
-        if let Some(group) = job.group.as_deref().filter(|g| broken.contains(g)) {
-            let reason = format!("skipped because an earlier test in {group} failed");
+        if let Some(why) = job.group.as_deref().and_then(|g| broken.get(g)) {
+            let reason = format!("skipped because {why}");
             write_skipped(&job.out, &reason, now_ms());
             record_skipped(store, job, &reason);
+            merge_variant(jobs, index);
             continue;
         }
         let queue: Vec<&str> = jobs[index + 1..].iter().filter(|j| j.scenario == job.scenario).map(|j| j.row.as_str()).collect();
         let matrix = job.scenario.starts_with("matrices/").then_some(&job.scenario);
         store.update_lab_run(|r| {
             r["matrix"] = json!(matrix);
-            r["test"] = json!(matrix.is_none().then_some(&job.test));
+            r["test"] = json!((matrix.is_none() || job.variant.is_some()).then_some(&job.test));
             r["row"] = json!(job.row);
             r["queue"] = json!(queue);
             r["index"] = json!(index);
@@ -648,7 +774,19 @@ fn run_jobs(
             r["startedAt"] = json!(now_ms());
         });
         let began = now_ms();
-        let outcome = run_job(store, dir, &program, runner.as_ref(), serial, stats, job, &mut installed, &mut signed_in);
+        let saved = checkpoint.is_some() && checkpoint == job.group.as_deref();
+        let start = match (saved && !at_checkpoint, &runner, serial) {
+            (true, Some(runner), Some(target)) => go_back(store, &program, runner, target),
+            _ => Ok(()),
+        };
+        at_checkpoint = false;
+        let mut outcome = start.and_then(|()| run_job(store, dir, &program, runner.as_ref(), serial, stats, job, &mut prepared));
+        let lost = if saved && matches!(outcome, Ok(false)) && !stopped(store) { lost_screen(&job.out) } else { None };
+        if let (Some(reason), Some(device), Some(target)) = (lost, &runner, serial) {
+            warn(store, format!("{}: {reason}. Ran it again from the starting point.", job.test));
+            outcome = go_back(store, &program, device, target)
+                .and_then(|()| run_job(store, dir, &program, runner.as_ref(), serial, stats, job, &mut prepared));
+        }
         if stopped(store) {
             return Ok(());
         }
@@ -664,17 +802,55 @@ fn run_jobs(
             }
         };
         record(store, job, ok, error.as_deref());
-        if let (false, false, Some(group)) = (ok, job.continue_on_failure, job.group.as_deref()) {
-            broken.insert(group);
+        merge_variant(jobs, index);
+        let _ = bh_agent::lab::log_run(dir, &history_entry(job, ok, serial, began, now_ms()));
+        let Some(group) = job.group.as_deref() else { continue };
+        let waiting = tests_prepared(jobs, index);
+        if !ok && (waiting > 0 || !job.continue_on_failure) {
+            broken.insert(group, format!("an earlier test in {group} failed"));
+        }
+        if let (true, true, Some(runner), Some(target)) = (ok, waiting > 1, &runner, serial) {
+            phase(store, "Saving the starting point".into());
+            match bh_device::save_checkpoint(runner.as_ref(), target) {
+                Ok(()) => (checkpoint, at_checkpoint) = (Some(group), true),
+                Err(error) => {
+                    broken.insert(group, format!("the starting point could not be saved: {error}"));
+                }
+            }
         }
     }
     Ok(())
 }
 
+fn tests_prepared(jobs: &[Job], index: usize) -> usize {
+    let job = &jobs[index];
+    let same = |other: &&Job| other.group == job.group;
+    if !job.options.checkpoint || job.group.is_none() || jobs[..index].last().as_ref().is_some_and(same) {
+        return 0;
+    }
+    jobs[index + 1..].iter().take_while(same).count()
+}
+
+fn history_entry(job: &Job, ok: bool, serial: Option<&str>, began: u64, ended: u64) -> Value {
+    json!({ "at": began, "ms": ended - began, "ok": ok, "test": job.test, "scenario": job.scenario, "row": job.row, "device": serial })
+}
+
+fn merge_variant(jobs: &[Job], index: usize) {
+    let Some(variant) = &jobs[index].variant else { return };
+    let same = |job: &&Job| job.variant.as_ref() == Some(variant);
+    if jobs[index + 1..].iter().any(|job| same(&job)) {
+        return;
+    }
+    let tests: Vec<(&str, &Path)> = jobs.iter().filter(same).map(|job| (job.test.as_str(), job.out.as_path())).collect();
+    if let Err(error) = bh_agent::lab::merge_runs(variant, &tests) {
+        eprintln!("lab report {}: {error}", variant.display());
+    }
+}
+
 fn record_skipped(store: &LabSlot, job: &Job, reason: &str) {
     store.update_lab_run(|r| {
         if let Some(results) = r["results"].as_array_mut() {
-            results.push(json!({ "scenario": job.scenario, "row": job.row, "group": job.group, "ok": false, "skipped": true, "error": reason }));
+            results.push(json!({ "scenario": job.scenario, "row": job.row, "test": job.test, "group": job.group, "ok": false, "skipped": true, "error": reason }));
         }
     });
 }
@@ -707,7 +883,7 @@ enum JobError {
 fn record(store: &LabSlot, job: &Job, ok: bool, error: Option<&str>) {
     store.update_lab_run(|r| {
         if let Some(results) = r["results"].as_array_mut() {
-            results.push(json!({ "scenario": job.scenario, "row": job.row, "group": job.group, "ok": ok, "error": error }));
+            results.push(json!({ "scenario": job.scenario, "row": job.row, "test": job.test, "group": job.group, "ok": ok, "error": error }));
         }
     });
 }
@@ -728,19 +904,18 @@ fn run_job(
     serial: Option<&str>,
     stats: Option<&bh_proxy::HostStats>,
     job: &Job,
-    installed: &mut Option<String>,
-    signed_in: &mut Option<String>,
+    prepared: &mut Prepared,
 ) -> Result<bool, JobError> {
     let options = &job.options;
     let app_id = some(&options.app);
     if let (Some(apk), Some(runner)) = (some(&options.apk), runner) {
-        if installed.as_deref() != Some(apk) {
+        if prepared.installed.as_deref() != Some(apk) {
             let target = serial.ok_or(JobError::Fatal("choose a device or an emulator to install the app on".into()))?;
             let name = Path::new(apk).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             phase(store, format!("Installing {name}"));
             crate::commands::apks::install_blocking(runner, target, apk).map_err(JobError::Fatal)?;
-            *installed = Some(apk.to_string());
-            *signed_in = None;
+            prepared.installed = Some(apk.to_string());
+            prepared.app_reset();
         }
     }
     if let (true, Some(app_id), Some(runner), Some(target)) = (options.clear_data, app_id, runner, serial) {
@@ -749,7 +924,7 @@ fn run_job(
         if !out.stdout.contains("Success") {
             return Err(JobError::Fatal(format!("adb -s {target} shell pm clear {app_id}: {}", out.stdout.trim())));
         }
-        *signed_in = None;
+        prepared.app_reset();
     }
     if let (Some(app_id), Some(runner), Some(target)) = (app_id, runner, serial) {
         for permission in &options.grant {
@@ -761,13 +936,16 @@ fn run_job(
         }
     }
     if let (true, Some(app_id), Some(runner), Some(target), Some(stats)) = (options.wait_updates, app_id, runner, serial, stats) {
-        wait_for_updates(store, runner, target, app_id, &stats.guard).map_err(JobError::Failed)?;
+        if prepared.updated.as_deref() != Some(app_id) {
+            wait_for_updates(store, runner, target, app_id, &stats.guard).map_err(JobError::Failed)?;
+            prepared.updated = Some(app_id.to_string());
+        }
     }
     if stopped(store) {
         return Ok(false);
     }
     if let Some(setup) = some(&options.setup) {
-        if signed_in.as_deref() != app_id.or(Some("")) {
+        if prepared.signed_in.as_deref() != app_id.or(Some("")) {
             phase(store, "Signing in".into());
             let out = setup_out(dir, setup, serial);
             let result = argent(store, dir, program, setup, &fixed_vars(&job.vars), &out, serial).map_err(JobError::Fatal)?;
@@ -777,7 +955,7 @@ fn run_job(
             if result["ok"] != true {
                 return Err(JobError::Failed(format!("sign-in test {setup} failed; its report is in {}", out.display())));
             }
-            *signed_in = Some(app_id.unwrap_or("").to_string());
+            prepared.signed_in = Some(app_id.unwrap_or("").to_string());
         }
     }
     let catalog = job.scenario.starts_with("catalog/");
@@ -804,6 +982,7 @@ fn run_job(
         return result.map(|report| report["ok"] == true).map_err(JobError::Fatal);
     }
     let mut result = result.map_err(JobError::Fatal)?;
+    let failed_screen = result.as_object_mut().and_then(|r| r.remove("failedScreen"));
     let verification = if let Some(baseline) = &options.baseline {
         phase(store, "Verifying local data".into());
         tauri::async_runtime::block_on(baseline.check(stats.map(|s| &s.guard)))
@@ -825,8 +1004,45 @@ fn run_job(
     }
     verification.map_err(JobError::Fatal)?;
     let requests = bh_agent::lab_data::requests_since(store, started, serial);
-    annotate_run(&job.out, &hits, &requests);
+    let evidence = match (runner, serial) {
+        (Some(runner), Some(target)) if !catalog && result["ok"] != true && !stopped(store) => {
+            phase(store, "Saving what the screen shows".into());
+            let screen = failed_screen.map_or_else(|| store.ui_tree(Some(target), false), Ok);
+            failure_evidence(screen, crash_lines(runner.as_ref(), target, started as u64))
+        }
+        _ => Value::Null,
+    };
+    annotate_run(&job.out, &hits, &requests, evidence);
     Ok(result["ok"] == true)
+}
+
+fn failure_evidence(tree: Result<Value, String>, crashes: Vec<String>) -> Value {
+    let screen: Vec<String> = match tree {
+        Ok(tree) => tree["nodes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).filter(|n| on_screen(n)).map(str::to_owned).collect(),
+        Err(error) => vec![error],
+    };
+    let mut evidence = json!({ "screen": screen });
+    if !crashes.is_empty() {
+        evidence["crashes"] = json!(crashes);
+    }
+    evidence
+}
+
+fn on_screen(node: &str) -> bool {
+    if node.contains("id=com.android.systemui:") {
+        return false;
+    }
+    let at = node.rsplit_once("@(").and_then(|(_, rest)| rest.split_once(')')).and_then(|(at, _)| at.split_once(','));
+    at.is_none_or(|(x, y)| [x, y].iter().all(|v| v.parse::<f64>().is_ok_and(|v| (0.0..=1.0).contains(&v))))
+}
+
+const CRASH_LINES: usize = 60;
+
+fn crash_lines(runner: &dyn bh_device::CommandRunner, serial: &str, since_ms: u64) -> Vec<String> {
+    let skew = bh_device::clock_skew_secs(runner, serial, (now_ms() / 1000) as i64).unwrap_or(0);
+    let since = format!("{}.000", since_ms as i64 / 1000 + skew);
+    let Ok(out) = runner.run(&["-s", serial, "logcat", "-b", "crash", "-d", "-v", "brief", "-t", &since]) else { return Vec::new() };
+    out.stdout.lines().filter(|l| !l.trim().is_empty() && !l.starts_with("---------")).take(CRASH_LINES).map(str::to_owned).collect()
 }
 
 #[derive(Debug, PartialEq)]
@@ -885,6 +1101,7 @@ fn latest_offer(store: &AgentStore, began: u64, serial: &str) -> Option<bool> {
 
 fn wait_for_updates(store: &LabSlot, runner: &Arc<RealRunner>, serial: &str, app_id: &str, guard: &bh_proxy::RequestGuard) -> Result<(), String> {
     let launch = |runner: &Arc<RealRunner>| {
+        let _ = runner.run(&["-s", serial, "shell", "am", "force-stop", app_id]);
         let _ = runner.run(&["-s", serial, "shell", "monkey", "-p", app_id, "-c", "android.intent.category.LAUNCHER", "1"]);
     };
     let began = now_ms();
@@ -929,7 +1146,6 @@ fn wait_for_updates(store: &LabSlot, runner: &Arc<RealRunner>, serial: &str, app
                 }
                 let at = downloaded_at.get_or_insert(elapsed);
                 if !relaunched && elapsed - *at >= 20 {
-                    let _ = runner.run(&["-s", serial, "shell", "am", "force-stop", app_id]);
                     launch(runner);
                     relaunched = true;
                 }
@@ -973,13 +1189,16 @@ fn unrun_report(error: &str, began: f64, ended: f64) -> Value {
     })
 }
 
-fn annotate_run(out: &Path, hits: &[String], requests: &[(f64, String)]) {
+fn annotate_run(out: &Path, hits: &[String], requests: &[(f64, String)], evidence: Value) {
     let path = out.join("run.json");
     let Ok(mut run) = std::fs::read_to_string(&path).map_err(|_| ()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| ())) else {
         return;
     };
     if !hits.is_empty() {
         run["guard"] = json!(hits);
+    }
+    if !evidence.is_null() {
+        run["evidence"] = evidence;
     }
     bh_agent::lab_data::attach_requests(&mut run, requests);
     if let Ok(text) = serde_json::to_string_pretty(&run) {
@@ -1005,6 +1224,7 @@ fn argent(
     out: &Path,
     serial: Option<&str>,
 ) -> Result<Value, String> {
+    let mut failed_screen = Value::Null;
     let result = bh_agent::lab::run_test(
         dir,
         program,
@@ -1018,6 +1238,9 @@ fn argent(
                 r["step"] = json!(step);
                 r["target"] = p["target"].clone();
             });
+            if failed_screen.is_null() && matches!(p["status"].as_str(), Some("fail" | "error")) {
+                failed_screen = serial.and_then(|serial| store.ui_tree(Some(serial), false).ok()).unwrap_or_default();
+            }
         },
         &mut |pid| store.update_lab_run(|r| r["pid"] = json!(pid)),
     );
@@ -1025,7 +1248,56 @@ fn argent(
     if stopped(store) {
         return Ok(Value::Null);
     }
-    result
+    let mut result = result?;
+    if !failed_screen.is_null() {
+        result["failedScreen"] = failed_screen;
+    }
+    Ok(result)
+}
+
+fn go_back(store: &LabSlot, program: &[String], runner: &Arc<RealRunner>, target: &str) -> Result<(), JobError> {
+    phase(store, "Going back to the starting point".into());
+    bh_device::load_checkpoint(runner.as_ref(), target)
+        .map_err(|e| JobError::Failed(format!("could not go back to the starting point: {e}")))?;
+    let waiting = std::time::Instant::now();
+    while !argent_answers(program, target) {
+        if stopped(store) || waiting.elapsed() >= std::time::Duration::from_secs(30) {
+            return Err(JobError::Failed(format!(
+                "Argent could not read the screen of {target} within 30 seconds of going back to the starting point"
+            )));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    Ok(())
+}
+
+fn lost_screen(out: &Path) -> Option<String> {
+    let run: Value = serde_json::from_str(&std::fs::read_to_string(out.join("run.json")).ok()?).ok()?;
+    let step = run["steps"].as_array()?.iter().find(|s| matches!(s["status"].as_str(), Some("fail" | "error")))?;
+    let reason = step["reason"].as_str()?;
+    (reason.contains("argent android helper is unavailable") || reason.contains("the UI tree was unreadable"))
+        .then(|| reason.to_string())
+}
+
+fn same_avd(name: &str, avd: &str) -> bool {
+    name == avd
+        || name
+            .strip_prefix(avd)
+            .and_then(|rest| rest.strip_prefix('_'))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn argent_answers(program: &[String], serial: &str) -> bool {
+    let Some((bin, base)) = program.split_first() else {
+        return false;
+    };
+    std::process::Command::new(bin)
+        .args(base)
+        .args(["run", "describe", "--udid", serial, "--json"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 fn emulator_serial(runner: &Arc<RealRunner>, avd: &str) -> Option<String> {
@@ -1310,8 +1582,176 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn a_suite_folder_prepares_the_app_only_before_its_first_test() {
+        let dir = suite_dir("prepare", "tests: [a, b, c]\n");
+        let options = RunOptions { clear_data: true, wait_updates: true, grant: vec!["android.permission.CAMERA".into()], ..Default::default() };
+        let jobs = scenario_jobs(&dir, ".argent/e2e/app/flow", None, &Value::Null, options.clone()).unwrap();
+        assert_eq!(jobs.iter().map(|j| (j.options.clear_data, j.options.grant.len())).collect::<Vec<_>>(), vec![(true, 1), (false, 0), (false, 0)]);
+        let alone = scenario_jobs(&dir, ".argent/e2e/app/flow/b.yaml", None, &Value::Null, options).unwrap();
+        assert!(alone[0].options.clear_data);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_single_test_runs_behind_the_first_test_of_its_folder() {
+        let dir = suite_dir("behind", "tests: [a, b]\n");
+        let planned = |test: &str, checkpoint: bool| {
+            let request = RunRequest { test: Some(format!(".argent/e2e/app/flow/{test}.yaml")), options: Some(json!({ "checkpoint": checkpoint })), ..Default::default() };
+            let plan = plan_run(&dir, request).unwrap();
+            plan.jobs.iter().map(|j| j.test.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(planned("b", true), ["a.yaml", "b.yaml"]);
+        assert_eq!(planned("b", false), ["b.yaml"]);
+        assert_eq!(planned("a", true), ["a.yaml"]);
+        assert_eq!(planned("c", true), ["c.yaml"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_lost_argent_helper_makes_a_test_run_again() {
+        let dir = std::env::temp_dir().join(format!("bh-lost-screen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |reason: &str| {
+            let run = json!({ "steps": [{ "status": "pass" }, { "status": "fail", "reason": reason }] });
+            std::fs::write(dir.join("run.json"), run.to_string()).unwrap();
+        };
+        write("could not read the UI tree: the argent android helper is unavailable: [AndroidDevtools:emulator-5554] Service is currently terminating");
+        assert!(lost_screen(&dir).is_some_and(|r| r.contains("Service is currently terminating")));
+        write("could not evaluate the condition — the UI tree was unreadable for the final 12312ms of the window: com.argent.androiddevtools.SnapshotInstrumentation$HelperTimeoutException: Helper worker timed out after 12000 ms for method: getHierarchy");
+        assert!(lost_screen(&dir).is_some_and(|r| r.contains("HelperTimeoutException")));
+        write("an element matching id=\"txt_pd_related_promos_empty\" was still visible");
+        assert_eq!(lost_screen(&dir), None);
+        std::fs::remove_file(dir.join("run.json")).unwrap();
+        assert_eq!(lost_screen(&dir), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_copy_of_the_environment_emulator_counts_as_that_emulator() {
+        assert!(same_avd("Advisor_QA_E2E", "Advisor_QA_E2E"));
+        assert!(same_avd("Advisor_QA_E2E_2", "Advisor_QA_E2E"));
+        assert!(same_avd("Advisor_QA_E2E_12", "Advisor_QA_E2E"));
+        assert!(!same_avd("Advisor_QA_E2E_", "Advisor_QA_E2E"));
+        assert!(!same_avd("Advisor_QA_E2E_b", "Advisor_QA_E2E"));
+        assert!(!same_avd("Advisor_QA", "Advisor_QA_E2E"));
+        assert!(!same_avd("Pixel_9", "Advisor_QA_E2E"));
+    }
+
+    #[test]
+    fn argent_is_asked_to_read_the_screen_of_the_device() {
+        let program = |script: &str| vec!["/bin/sh".to_string(), "-c".into(), script.into(), "sh".into()];
+        assert!(argent_answers(&program(r#"[ "$*" = "run describe --udid emulator-5554 --json" ]"#), "emulator-5554"));
+        assert!(!argent_answers(&program("exit 1"), "emulator-5554"));
+        assert!(!argent_answers(&[], "emulator-5554"));
+    }
+
+    #[test]
+    fn only_the_first_test_of_each_folder_run_prepares_the_starting_point() {
+        let dir = suite_dir("checkpoint", "tests: [a, b, c]\n");
+        std::fs::create_dir_all(dir.join("matrices")).unwrap();
+        std::fs::write(dir.join("matrices/flow.toml"), "test = \".argent/e2e/app/flow\"\n[[rows]]\nname = \"one\"\nvars = { qty = \"1\" }\n[[rows]]\nname = \"two\"\nvars = { qty = \"2\" }\n").unwrap();
+        let prepared = |scenario: &str, checkpoint: bool| {
+            let options = bh_agent::lab_env::run_options(Some(&json!({ "checkpoint": checkpoint })), &[], None);
+            let jobs = scenario_jobs(&dir, scenario, None, &Value::Null, serde_json::from_value(options).unwrap()).unwrap();
+            (0..jobs.len()).map(|i| tests_prepared(&jobs, i)).collect::<Vec<_>>()
+        };
+        assert_eq!(prepared(".argent/e2e/app/flow", true), [2, 0, 0]);
+        assert_eq!(prepared("matrices/flow.toml", true), [2, 0, 0, 2, 0, 0]);
+        assert_eq!(prepared(".argent/e2e/app/flow", false), [0, 0, 0]);
+        assert_eq!(prepared(".argent/e2e/app/flow/b.yaml", true), [0]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_suite_runs_in_the_environment_it_names_unless_another_is_passed() {
+        let dir = suite_dir("suite-env", "tests: [a]\n");
+        std::fs::create_dir_all(dir.join("suites")).unwrap();
+        std::fs::create_dir_all(dir.join("environments")).unwrap();
+        std::fs::write(dir.join("suites/cart.toml"), "environment = \"qa\"\nscenarios = [\".argent/e2e/app/flow\"]\n").unwrap();
+        std::fs::write(dir.join("environments/qa.toml"), "app = \"com.example.app\"\ncapture = true\n").unwrap();
+        let plan = |environment: Option<&str>| plan_run(&dir, RunRequest { suite: Some("suites/cart.toml".into()), environment: environment.map(String::from), ..Default::default() });
+        assert!(plan(None).unwrap().base.capture);
+        assert!(!plan(Some("")).unwrap().base.capture);
+        std::fs::remove_file(dir.join("environments/qa.toml")).unwrap();
+        assert!(plan(None).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_matrix_over_a_suite_folder_runs_the_whole_folder_per_variant() {
+        let dir = suite_dir("variants", "tests: [a, b]\n");
+        std::fs::create_dir_all(dir.join("matrices")).unwrap();
+        std::fs::write(dir.join("matrices/flow.toml"), "test = \".argent/e2e/app/flow\"\n[[rows]]\nname = \"one\"\nvars = { qty = \"1\" }\n[[rows]]\nname = \"two\"\nvars = { qty = \"2\" }\n").unwrap();
+        let env = json!({ "vars": { "qty": "0", "client": "7" } });
+        let options = RunOptions { clear_data: true, ..Default::default() };
+        let jobs = scenario_jobs(&dir, "matrices/flow.toml", None, &env, options.clone()).unwrap();
+        let seen: Vec<(&str, &str, &str, bool)> = jobs.iter().map(|j| (j.row.as_str(), j.test.as_str(), j.vars["qty"].as_str().unwrap(), j.options.clear_data)).collect();
+        assert_eq!(seen, vec![
+            ("one", ".argent/e2e/app/flow/a.yaml", "1", true),
+            ("one", ".argent/e2e/app/flow/b.yaml", "1", false),
+            ("two", ".argent/e2e/app/flow/a.yaml", "2", true),
+            ("two", ".argent/e2e/app/flow/b.yaml", "2", false),
+        ]);
+        assert!(jobs.iter().all(|j| j.scenario == "matrices/flow.toml" && j.vars["client"] == "7"));
+        assert_eq!(jobs[3].out, dir.join("runs/flow/two/b"));
+        assert_ne!(jobs[1].group, jobs[2].group);
+        let only = scenario_jobs(&dir, "matrices/flow.toml", Some(&["two".to_string()]), &env, options).unwrap();
+        assert_eq!(only.len(), 2);
+
+        std::fs::create_dir_all(&jobs[0].out).unwrap();
+        std::fs::write(jobs[0].out.join("run.json"), r#"{"ok":true,"passed":1,"steps":[]}"#).unwrap();
+        merge_variant(&jobs, 0);
+        assert!(!dir.join("runs/flow/one/run.json").exists());
+        write_skipped(&jobs[1].out, "earlier failed", 5);
+        merge_variant(&jobs, 1);
+        let merged: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("runs/flow/one/run.json")).unwrap()).unwrap();
+        assert_eq!((&merged["ok"], &merged["passed"], &merged["skipped"]), (&json!(false), &json!(1), &json!(1)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_agent_names_the_environment_and_cannot_let_writes_through() {
+        let request = |extra: Value| {
+            let mut assignment = json!({ "serial": "emulator-5554" });
+            assignment.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            json!({ "environment": "environments/qa.toml", "assignments": [assignment] })
+        };
+        let all_rows = agent_assignments(request(json!({ "matrix": "matrices/cart.toml" }))).unwrap();
+        assert_eq!((&all_rows[0].matrix, all_rows[0].matrices.as_deref()), (&None, Some(&["matrices/cart.toml".to_string()][..])));
+        assert_eq!(all_rows[0].environment.as_deref(), Some("environments/qa.toml"));
+        let one_row = agent_assignments(request(json!({ "matrix": "matrices/cart.toml", "rows": ["one"] }))).unwrap();
+        assert_eq!((one_row[0].matrix.as_deref(), &one_row[0].rows), (Some("matrices/cart.toml"), &vec!["one".to_string()]));
+        for extra in [json!({ "allow_writes": true }), json!({ "allowWrites": true }), json!({ "options": { "guard": {} } })] {
+            assert!(agent_assignments(request(extra)).unwrap_err().contains("unknown field"));
+        }
+        assert!(agent_assignments(json!({ "assignments": [] })).unwrap_err().contains("environment"));
+        assert!(agent_assignments(json!({ "environment": " ", "assignments": [] })).is_err());
+    }
+
+    #[test]
+    fn a_failure_keeps_the_screen_and_the_crash_since_the_test_started() {
+        let runner = bh_device::FakeRunner::new();
+        let device_now = now_ms() / 1000 + 100;
+        runner.enqueue_ok(&format!("{device_now}\n"));
+        runner.enqueue_ok("--------- beginning of crash\nE/AndroidRuntime( 1): FATAL EXCEPTION: main\n\n");
+        let crashes = crash_lines(&runner, "emulator-5554", 5_000_000);
+        assert_eq!(crashes, vec!["E/AndroidRuntime( 1): FATAL EXCEPTION: main"]);
+        let since: i64 = runner.calls.lock().unwrap()[1].last().unwrap().trim_end_matches(".000").parse().unwrap();
+        assert!((5099..=5101).contains(&since), "{since}");
+        let tree = json!({ "nodes": [
+            "ImageView id=com.android.systemui:id/wifi @(0.9,0.02)",
+            "Button id=go text=\"Pay @(now)\" @(0.500,0.924) clickable",
+            "TextView id=below @(0.500,1.093)",
+            "Group",
+        ] });
+        let evidence = failure_evidence(Ok(tree), crashes);
+        assert_eq!(evidence, json!({ "screen": ["Button id=go text=\"Pay @(now)\" @(0.500,0.924) clickable", "Group"], "crashes": ["E/AndroidRuntime( 1): FATAL EXCEPTION: main"] }));
+        assert_eq!(failure_evidence(Err("device offline".into()), Vec::new()), json!({ "screen": ["device offline"] }));
+    }
+
     fn job_for(scenario: &str, options: RunOptions) -> Job {
-        Job { scenario: scenario.into(), row: "r".into(), test: "t".into(), vars: Value::Null, out: PathBuf::new(), options, group: None, continue_on_failure: false }
+        Job { scenario: scenario.into(), row: "r".into(), test: "t".into(), vars: Value::Null, out: PathBuf::new(), options, group: None, continue_on_failure: false, variant: None }
     }
 
     #[test]

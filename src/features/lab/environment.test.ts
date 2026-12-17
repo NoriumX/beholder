@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountFields, accountState, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, recordPrompt, scenarioName, stored, toRecipe } from "./environment";
+import { accountFields, accountState, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, recordPrompt, scenarioName, stored, suiteEnvironment, toRecipe } from "./environment";
 import type { LabEnvironment } from "./types";
 
 const env: LabEnvironment = {
@@ -25,6 +25,16 @@ describe("environment helpers", () => {
     expect(accountFields({ file: "qa", secrets: ["123456"] })).toEqual(["QA_USER", "QA_PASSWORD"]);
     expect(isSecretName("QA_LOGIN_2")).toBe(true);
     expect(recordPrompt("/lab", "test", { ...env, sign_in: undefined, secrets: ["123456"] })).not.toContain("123456");
+  });
+
+  it("runs a test in the environment of the suite that lists its folder", () => {
+    const suites = [
+      { file: "suites/smoke.toml", scenarios: ["e2e/cart"] },
+      { file: "suites/cart.toml", scenarios: ["e2e/cart/"], environment: "environments/qa.toml" },
+    ];
+    expect(suiteEnvironment(suites, "e2e/cart/10-open.yaml")).toBe("environments/qa.toml");
+    expect(suiteEnvironment(suites, "e2e/cart-old/10-open.yaml")).toBeUndefined();
+    expect(suiteEnvironment(undefined, "e2e/cart/10-open.yaml")).toBeUndefined();
   });
 
   it("titles an environment from its file name", () => {

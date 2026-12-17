@@ -7,7 +7,7 @@ import { useRunLabParallel } from "../../queries/lab";
 import { useAdbDevicesQuery } from "../../queries/devices";
 import { buildAssignments } from "./parallel";
 import { useLabSession } from "./setupStore";
-import { directTests, isBusyOn, suiteName } from "./summary";
+import { directTests, isBusyOn, scenarioMs, suiteName } from "./summary";
 import type { Lab, LabEnvironment } from "./types";
 
 function scenarioRunnable(lab: Lab, scenario: string): boolean {
@@ -15,7 +15,7 @@ function scenarioRunnable(lab: Lab, scenario: string): boolean {
   const path = matrix?.test ?? scenario;
   const test = lab.tests.find((t) => t.path === path);
   if (test) return test.steps !== 0;
-  return directTests(lab.tests, scenario.replace(/\/$/, "")).some((t) => t.steps !== 0);
+  return directTests(lab.tests, path.replace(/\/$/, "")).some((t) => t.steps !== 0);
 }
 
 export function ParallelRun({ lab, env }: { lab: Lab; env: LabEnvironment | undefined }) {
@@ -24,14 +24,14 @@ export function ParallelRun({ lab, env }: { lab: Lab; env: LabEnvironment | unde
   const [choices, setChoices] = useState<Record<string, string>>({});
   const allowWrites = useLabSession((s) => s.allowWrites);
   const run = useRunLabParallel();
-  const assignments = buildAssignments(choices, suites, { environment: env?.file ?? "", allowWrites: allowWrites || undefined }, (scenario) => scenarioRunnable(lab, scenario));
+  const assignments = buildAssignments(choices, suites, { environment: env?.file ?? "", allowWrites: allowWrites || undefined }, (scenario) => scenarioRunnable(lab, scenario), (scenario) => scenarioMs(lab, scenario));
   const busy = devices.some((d) => isBusyOn(lab, d.serial));
   if (devices.length < 2 || suites.length === 0) return null;
   return (
     <section className="mb-4 rounded-[10px] bg-surface ring-1 ring-line">
       <header className="flex items-baseline gap-2 border-b border-line px-3.5 py-2.5">
         <h2 className="text-[13px] font-semibold">Run on several devices</h2>
-        <span className="min-w-0 flex-1 truncate text-[12px] text-muted">a suite picked on more than one device is split between them</span>
+        <span className="min-w-0 flex-1 truncate text-[12px] text-muted">a suite picked on more than one device is split between them, so they finish at about the same time</span>
         <Button
           size="sm"
           variant="primary"

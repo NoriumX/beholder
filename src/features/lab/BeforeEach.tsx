@@ -47,7 +47,7 @@ export function BeforeEachTest({ env, onEdit, last = "This test" }: { env?: LabE
   return (
     <section className="mb-4 rounded-[10px] bg-surface ring-1 ring-line">
       <header className="flex items-baseline gap-2 border-b border-line px-3.5 py-2.5">
-        <h2 className="text-[13px] font-semibold">Before each test</h2>
+        <h2 className="text-[13px] font-semibold">Before the tests</h2>
         <span className="min-w-0 flex-1 truncate text-[12px] text-muted">{env ? `set by ${environmentTitle(env.file)}` : "no environment"}</span>
         {env && (
           <Button size="sm" onClick={onEdit}>

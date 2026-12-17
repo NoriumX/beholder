@@ -261,7 +261,7 @@ export function EnvironmentPanel({
 
       <Readiness env={env} serial={serial} version={lab} />
 
-      <Section title="Before each test" hint="what happens to the app before every test that runs in this environment">
+      <Section title="Before the tests" hint="how the app is prepared in this environment; a suite folder is prepared once">
         <RunRecipe value={toRecipe(env)} tests={lab.tests} appHint={env.app} rowsLabel="The test" onChange={(next) => save(fromRecipe(env, next))} />
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line px-3.5 py-2.5 text-[12px]">
           <label className="flex items-center gap-2" title="After clearing data, open the app and wait until a CodePush update is downloaded, applied and the app has restarted">
@@ -271,6 +271,14 @@ export function EnvironmentPanel({
           <label className="flex items-center gap-2">
             <Toggle checked={Boolean(env.sync_clock)} onChange={(v) => save({ ...env, sync_clock: v })} label="Sync the device clock" />
             Sync the device clock
+          </label>
+          <label className="flex items-center gap-2" title="Turns off the system animations and the keyboard's stylus tutorial, which covers the app. The device gets its own settings back when the run ends">
+            <Toggle checked={Boolean(env.quiet_device)} onChange={(v) => save({ ...env, quiet_device: v })} label="Quiet the device" />
+            Quiet the device
+          </label>
+          <label className="flex items-center gap-2" title="In a suite folder, saves the emulator when the first test passes and goes back to that state before each of the others. Emulators only; takes about 4 GB of disk during the run">
+            <Toggle checked={Boolean(env.checkpoint)} onChange={(v) => save({ ...env, checkpoint: v })} label="Start each test from the first one's state" />
+            Start each test from the first one's state
           </label>
           <label className="flex items-center gap-2">
             <Toggle checked={Boolean(env.capture)} onChange={(v) => save({ ...env, capture: v })} label="Capture traffic" />

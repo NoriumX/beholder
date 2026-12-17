@@ -33,6 +33,22 @@ export function directTests(tests: LabTest[], folder: string): LabTest[] {
   return tests.filter((t) => t.path.startsWith(prefix) && !t.path.slice(prefix.length).includes("/"));
 }
 
+const STEP_MS = 2000;
+
+function testMs(test: LabTest | undefined): number {
+  return test?.last?.durationMs || (test?.steps ?? 1) * STEP_MS;
+}
+
+export function scenarioMs(lab: Pick<Lab, "tests" | "matrices">, scenario: string): number {
+  const pathMs = (path: string) => {
+    const inFolder = directTests(lab.tests, path.replace(/\/$/, ""));
+    return inFolder.length ? inFolder.reduce((ms, t) => ms + testMs(t), 0) : testMs(lab.tests.find((t) => t.path === path));
+  };
+  const matrix = lab.matrices.find((m) => m.file === scenario);
+  if (!matrix) return pathMs(scenario);
+  return (matrix.rows ?? []).reduce((ms, row) => ms + (row.last?.durationMs || pathMs(matrix.test)), 0);
+}
+
 export function suiteName(file: string): string {
   return file.replace(/^suites\//, "").replace(/\.toml$/, "");
 }

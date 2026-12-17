@@ -330,6 +330,7 @@ pub async fn lab_catalog_run(
                 options: options.clone(),
                 group: None,
                 continue_on_failure: false,
+                variant: None,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;

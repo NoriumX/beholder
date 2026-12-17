@@ -1,4 +1,4 @@
-import type { LabEnvironment, LabMatrix, LabRunOptions } from "./types";
+import type { LabEnvironment, LabMatrix, LabRunOptions, LabSuite } from "./types";
 
 export const PERMISSIONS: { id: string; label: string }[] = [
   { id: "android.permission.ACCESS_FINE_LOCATION", label: "Precise location" },
@@ -22,6 +22,11 @@ export function environmentTitle(file: string): string {
 
 export function belongsTo(matrix: LabMatrix, env: LabEnvironment): boolean {
   return Boolean(matrix.environment) && environmentName(matrix.environment ?? "") === environmentName(env.file);
+}
+
+export function suiteEnvironment(suites: LabSuite[] = [], test: string): string | undefined {
+  const holds = (scenario: string) => test === scenario || test.startsWith(`${scenario.replace(/\/$/, "")}/`);
+  return suites.find((s) => s.environment && s.scenarios.some(holds))?.environment ?? undefined;
 }
 
 export function toRecipe(env: LabEnvironment): LabRunOptions {

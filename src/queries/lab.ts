@@ -9,6 +9,7 @@ export function useLab() {
     queryKey: labQueryKey,
     queryFn: () => invoke<Lab | null>("lab_read"),
     refetchInterval: (query) => ((query.state.data?.runs ?? []).some((r) => !r.done) ? 1000 : false),
+    refetchIntervalInBackground: true,
     refetchOnWindowFocus: true,
     placeholderData: keepPreviousData,
     retry: 0,

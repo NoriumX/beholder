@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { directTests, activeRuns, isBusyOn, pickRun, failedStep, failingRows, matchesTest, overallState, requestFailed, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues } from "./summary";
+import { directTests, scenarioMs, activeRuns, isBusyOn, pickRun, failedStep, failingRows, matchesTest, overallState, requestFailed, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues } from "./summary";
 import type { LabMatrix, LabRow, LabRun, LabRunning, LabTestValue } from "./types";
 
 const run = (ok: boolean, durationMs: number): LabRun => ({ ok, passed: 1, failed: ok ? 0 : 1, errored: 0, skipped: 0, startedAt: 0, durationMs });
@@ -189,6 +189,23 @@ describe("test values", () => {
       ["Fixed text, the same in every run", ["Save"]],
       ["Other values", ["spare"]],
     ]);
+  });
+});
+
+describe("scenarioMs", () => {
+  const tests = [
+    { path: ".argent/e2e/cart/a.yaml", last: run(true, 60000) },
+    { path: ".argent/e2e/cart/b.yaml", last: null, steps: 10 },
+    { path: ".argent/e2e/cart/variants/c.yaml", last: run(true, 999000) },
+    { path: ".argent/e2e/one.yaml", last: run(true, 5000) },
+  ];
+  const matrices: LabMatrix[] = [{ file: "matrices/cart.toml", test: ".argent/e2e/cart", rows: [{ name: "x", last: run(true, 40000) }, { name: "y", last: null }] }];
+
+  it("uses the last duration and falls back to the number of steps", () => {
+    const lab = { tests, matrices };
+    expect(scenarioMs(lab, ".argent/e2e/one.yaml")).toBe(5000);
+    expect(scenarioMs(lab, ".argent/e2e/cart/")).toBe(80000);
+    expect(scenarioMs(lab, "matrices/cart.toml")).toBe(120000);
   });
 });
 

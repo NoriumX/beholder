@@ -237,7 +237,7 @@ pub fn merge_vars(env: &Value, row: &Value) -> Value {
 pub fn run_options(env: Option<&Value>, layers: &[&Value], allow_writes: Option<bool>) -> Value {
     let mut options = json!({});
     if let Some(env) = env {
-        for key in ["app", "apk", "avd", "clear_data", "grant", "sync_clock", "capture", "wait_updates", "guard", "routes"] {
+        for key in ["app", "apk", "avd", "clear_data", "grant", "sync_clock", "quiet_device", "checkpoint", "capture", "wait_updates", "guard", "routes"] {
             if !env[key].is_null() {
                 options[key] = env[key].clone();
             }

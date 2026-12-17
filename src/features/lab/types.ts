@@ -2,6 +2,7 @@ export interface LabStep {
   index: number;
   kind: string;
   e2eTest?: string;
+  test?: string;
   target?: string;
   message?: string;
   status: string;
@@ -24,6 +25,7 @@ export interface LabRun {
   steps?: LabStep[];
   vars?: Record<string, string>;
   guard?: string[];
+  evidence?: { screen?: string[]; crashes?: string[] };
   baseline?: {
     environment: string;
     fixture: string;
@@ -112,7 +114,7 @@ export interface LabRunning {
   suite?: string | null;
   index?: number;
   total?: number;
-  results?: { scenario: string; row: string; group?: string | null; ok: boolean; skipped?: boolean; error: string | null }[];
+  results?: { scenario: string; row: string; test?: string; group?: string | null; ok: boolean; skipped?: boolean; error: string | null }[];
   warnings?: string[];
   update?: string | null;
 }
@@ -126,6 +128,7 @@ export interface LabGuardRequest {
 export interface LabSuite {
   file: string;
   scenarios: string[];
+  environment?: string | null;
 }
 
 export interface LabEnvironment {
@@ -140,6 +143,8 @@ export interface LabEnvironment {
   clear_data?: boolean;
   grant?: string[];
   sync_clock?: boolean;
+  quiet_device?: boolean;
+  checkpoint?: boolean;
   capture?: boolean;
   wait_updates?: boolean;
   secrets?: string[];

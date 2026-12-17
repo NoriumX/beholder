@@ -18,7 +18,7 @@ import { EnvironmentPanel } from "./EnvironmentPanel";
 import { BeforeEachTest, RunInPicker } from "./BeforeEach";
 import { LabSetup } from "./LabSetup";
 import { useLabSession, useLabSetup, useRunEnvironment } from "./setupStore";
-import { environmentTitle, missingSecrets, recordPrompt, scenarioName, toRecipe } from "./environment";
+import { environmentTitle, missingSecrets, recordPrompt, scenarioName, suiteEnvironment, toRecipe } from "./environment";
 import { RowsTable } from "./RowsTable";
 import { ValuesPanel } from "./ValuesPanel";
 import { StartingState, TestPlan } from "./TestPlan";
@@ -26,6 +26,7 @@ import { CatalogPanel } from "./CatalogPanel";
 import { NewModule } from "./CatalogEditors";
 import { resolveApk, useRemoteBuilds } from "./RunSettings";
 import {
+  directTests,
   failedStep,
   failingRows,
   groupTests,
@@ -178,6 +179,23 @@ function FailureShot({ step }: { step: LabStep | null }) {
   );
 }
 
+function FailureEvidence({ run }: { run: LabRun }) {
+  const { screen = [], crashes = [] } = run.evidence ?? {};
+  return [
+    { name: "Crash", lines: crashes },
+    { name: "Elements on the screen at the failure", lines: screen },
+  ]
+    .filter((part) => part.lines.length > 0)
+    .map((part) => (
+      <details key={part.name} className="border-t border-line text-[12px]">
+        <summary className="focus-ring cursor-pointer px-3.5 py-2 text-muted">
+          {part.name} ({part.lines.length})
+        </summary>
+        <pre className="max-h-[260px] overflow-auto px-3.5 pb-3 font-mono text-[11px]">{part.lines.join("\n")}</pre>
+      </details>
+    ));
+}
+
 function StepsCard({ title, last, empty, marked }: { title: string; last: LabRun | null; empty: string; marked: number[] }) {
   const broken = failedStep(last);
   return (
@@ -206,6 +224,7 @@ function StepsCard({ title, last, empty, marked }: { title: string; last: LabRun
       ) : (
         <p className="px-3.5 py-3 text-[12px] text-muted">{empty}</p>
       )}
+      {last && <FailureEvidence run={last} />}
     </Card>
   );
 }
@@ -252,7 +271,7 @@ function Verdict({ stats, last }: { stats: ReturnType<typeof matrixStats>; last:
 
 function RunLine({ running, many }: { running: LabRunning; many: boolean }) {
   const stop = useStopLab();
-  const what = running.catalog ? running.row : running.matrix ? `${matrixName(running.matrix)}, variant ${running.row}` : testName(running.test ?? running.row);
+  const what = running.catalog ? running.row : running.matrix ? `${matrixName(running.matrix)}, variant ${running.row}${running.test ? `, ${testName(running.test)}` : ""}` : testName(running.test ?? running.row);
   const where = running.serial ?? running.device;
   if (running.done) {
     if (!running.stopped && !running.error) return null;
@@ -317,12 +336,12 @@ function useStartRun(serial: string | null) {
   const [downloading, setDownloading] = useState(false);
   const allowWrites = useLabSession((s) => s.allowWrites);
   const env = useRunEnvironment(useLab().data?.environments ?? []);
-  async function start(target: { matrix?: string; matrices?: string[]; suite?: string; test?: string; rows: string[] }, options: LabRunOptions) {
+  async function start(target: { matrix?: string; matrices?: string[]; suite?: string; test?: string; rows: string[]; environment?: string | null }, options: LabRunOptions) {
     try {
       setDownloading(Boolean(options.apk && /^https?:\/\//.test(options.apk)));
       const apk = await resolveApk(options.apk, builds);
       setDownloading(false);
-      await run.mutateAsync({ ...target, environment: env?.file ?? "", serial, options: { ...options, apk }, allowWrites: allowWrites || undefined });
+      await run.mutateAsync({ ...target, environment: target.environment ?? env?.file ?? "", serial, options: { ...options, apk }, allowWrites: allowWrites || undefined });
     } catch (e) {
       setDownloading(false);
       fail("Could not start the run")(e);
@@ -437,6 +456,7 @@ function TestPanel({
   test,
   lab,
   env,
+  suiteEnv,
   serial,
   openDialog,
   onDeleted,
@@ -445,12 +465,14 @@ function TestPanel({
   test: LabTest;
   lab: Lab;
   env?: LabEnvironment;
+  suiteEnv?: string;
   serial: string | null;
   openDialog: (d: Dialog) => void;
   onDeleted: () => void;
   onEditEnvironment: () => void;
 }) {
-  const { start, pending, downloading } = useStartRun(serial);
+  const { start: startRun, pending, downloading } = useStartRun(serial);
+  const start = (target: Parameters<typeof startRun>[0], options: LabRunOptions) => startRun({ ...target, environment: suiteEnv }, options);
   const remove = useLabCommand<{ test: string }>("lab_delete_test");
   const removeMatrix = useLabCommand<{ file: string }>("lab_delete_matrix");
   const open = useLabCommand<{ path: string }>("lab_open");
@@ -482,7 +504,11 @@ function TestPanel({
         title={testName(test.path).split("/").pop() ?? test.path}
         subtitle={
           <>
-            <RunInPicker environments={lab.environments ?? []} value={env} />
+            {suiteEnv ? (
+              <span className={clsx("shrink-0", !env && "text-danger")}>{env ? `Runs in ${environmentTitle(env.file)}, set by its suite` : `${suiteEnv} does not exist`}</span>
+            ) : (
+              <RunInPicker environments={lab.environments ?? []} value={env} />
+            )}
             <span className="truncate">{serial ? `on ${serial}` : "no device picked in the top bar"}{app ? ` · ${app}` : ""}</span>
           </>
         }
@@ -697,9 +723,15 @@ export function LabView() {
         : undefined;
   const clear = () => setSelection(null);
   const runEnv = environments.find((e) => e.file === runEnvFile) ?? (runEnvFile === "" ? undefined : environments[0]);
-  const openScenario = (scenario: string) =>
-    setSelection({ kind: "test", id: scenario.startsWith("matrices/") ? (data.matrices.find((m) => m.file === scenario)?.test ?? scenario) : scenario });
-  const editEnvironment = () => runEnv && setSelection({ kind: "environment", id: runEnv.file });
+  const openScenario = (scenario: string) => {
+    const path = data.matrices.find((m) => m.file === scenario)?.test ?? scenario;
+    const inFolder = directTests(data.tests, path.replace(/\/$/, ""));
+    setSelection({ kind: "test", id: (inFolder.find((t) => t.last && !t.last.ok) ?? inFolder[0])?.path ?? path });
+  };
+  const suiteEnv = suite?.environment ? environments.find((e) => e.file === suite.environment) : runEnv;
+  const testEnvFile = test ? suiteEnvironment(data.suites, test.path) : undefined;
+  const testEnv = testEnvFile ? environments.find((e) => e.file === testEnvFile) : runEnv;
+  const editEnvironment = (env = runEnv) => env && setSelection({ kind: "environment", id: env.file });
 
   return (
     <div className="flex h-full min-h-0">
@@ -726,7 +758,7 @@ export function LabView() {
         <SectionTitle onAdd={() => setDialog({ kind: "newEnvironment" })} addLabel="New environment">
           Environments
         </SectionTitle>
-        {environments.length === 0 && <p className="px-2.5 py-1 text-[12px] text-muted">An environment installs, cleans and signs in the app before each test.</p>}
+        {environments.length === 0 && <p className="px-2.5 py-1 text-[12px] text-muted">An environment installs, cleans and signs in the app before the tests.</p>}
         {environments.map((e) => {
           const active = e.file === runEnv?.file;
           const missing = missingSecrets(e, data.secretsSet).length > 0;
@@ -859,12 +891,12 @@ export function LabView() {
           key={suite.file}
           suite={suite}
           lab={data}
-          env={runEnv}
+          env={suiteEnv}
           runBar={<RunBar runs={data.runs ?? []} />}
           busy={isBusyOn(data, serial) || pending}
-          onRun={(scenarios) => start({ matrices: scenarios, suite: suite.file, rows: [] }, {})}
+          onRun={(scenarios) => start({ matrices: scenarios, suite: suite.file, rows: [], environment: suite.environment }, {})}
           onOpen={openScenario}
-          onEditEnvironment={editEnvironment}
+          onEditEnvironment={() => editEnvironment(suiteEnv)}
           onDelete={() =>
             setDialog({
               kind: "confirm",
@@ -894,7 +926,7 @@ export function LabView() {
           }
         />
       ) : test ? (
-        <TestPanel key={test.path} test={test} lab={data} env={runEnv} serial={serial} openDialog={setDialog} onDeleted={clear} onEditEnvironment={editEnvironment} />
+        <TestPanel key={test.path} test={test} lab={data} env={testEnv} suiteEnv={testEnvFile} serial={serial} openDialog={setDialog} onDeleted={clear} onEditEnvironment={() => editEnvironment(testEnv)} />
       ) : (
         <div className="min-w-0 flex-1 px-6 py-5">
           <RunBar runs={data.runs ?? []} />

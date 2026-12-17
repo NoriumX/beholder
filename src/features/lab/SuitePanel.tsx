@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import { FileText, Play, Plus, Trash2, X } from "lucide-react";
 import { BeforeEachTest, RunInPicker } from "./BeforeEach";
+import { environmentTitle } from "./environment";
 import { ParallelRun } from "./ParallelRun";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 import { Button } from "../../components/ui/Button";
@@ -30,7 +31,7 @@ interface Item {
 function stepError(run: LabRun | null | undefined): string | null {
   const step = failedStep(run ?? null);
   if (!step) return run && !run.ok ? "Failed" : null;
-  return `Step ${stepNumber(run?.steps, step.index)}: ${step.message ?? step.reason ?? `${step.kind} ${step.target ?? ""}`.trim()}`;
+  return `${step.test ? testName(step.test) : `Step ${stepNumber(run?.steps, step.index)}`}: ${step.message ?? step.reason ?? `${step.kind} ${step.target ?? ""}`.trim()}`;
 }
 
 function describe(lab: Lab, scenario: string, results: LabResult[] | null): Item {
@@ -38,12 +39,13 @@ function describe(lab: Lab, scenario: string, results: LabResult[] | null): Item
   const matrix = lab.matrices.find((m) => m.file === scenario);
   if (matrix) {
     const stats = matrixStats(matrix, lab.running);
+    const chained = directTests(lab.tests, matrix.test.replace(/\/$/, "")).length;
     const failing = (matrix.rows ?? []).find((r) => r.last && !r.last.ok);
     const fromRun = mine?.find((r) => !r.ok);
     return {
       scenario,
       title: testName(matrix.test),
-      detail: `${stats.rows} ${stats.rows === 1 ? "variant" : "variants"}`,
+      detail: `${stats.rows} ${stats.rows === 1 ? "variant" : "variants"}${chained ? ` of ${chained} tests in order` : ""}`,
       passing: stats.passing,
       total: stats.rows,
       empty: false,
@@ -118,6 +120,7 @@ export function SuitePanel({
   const runnable = items.filter((i) => !i.empty).map((i) => i.scenario);
   const skipped = items.filter((i) => i.empty).length;
   const summary = suiteSummary(lab, suite);
+  const total = items.reduce((n, i) => n + i.total, 0);
   const signIns = new Set((lab.environments ?? []).map((e) => e.sign_in));
   const candidates = lab.tests
     .filter((t) => !signIns.has(t.path))
@@ -135,9 +138,15 @@ export function SuitePanel({
         <div className="min-w-[180px] flex-1">
           <h1 className="truncate text-[22px] font-semibold tracking-tight">{suiteName(suite.file)}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
-            <RunInPicker environments={lab.environments ?? []} value={env} />
+            {suite.environment ? (
+              <span className={clsx("shrink-0", env ? "text-muted" : "text-danger")}>
+                {env ? `Runs in ${environmentTitle(env.file)}, set by the suite` : `${suite.environment} does not exist`}
+              </span>
+            ) : (
+              <RunInPicker environments={lab.environments ?? []} value={env} />
+            )}
             <span className={clsx("truncate", summary.failing ? "text-danger" : "text-muted")}>
-              {summary.text === "not run" || summary.text === "empty" ? `${items.length} ${items.length === 1 ? "test" : "tests"}, not run yet` : `${summary.text} passing`}
+              {summary.text === "not run" || summary.text === "empty" ? `${total} ${total === 1 ? "test" : "tests"}, not run yet` : `${summary.text} passing`}
               {skipped ? ` · ${skipped} without steps are skipped` : ""}
             </span>
           </div>
@@ -162,7 +171,7 @@ export function SuitePanel({
         </p>
       ))}
 
-      <BeforeEachTest env={env} onEdit={onEditEnvironment} last="Each test below" />
+      <BeforeEachTest env={env} onEdit={onEditEnvironment} last={env?.checkpoint ? "Each test below, from the state its folder's first test left" : "Each test below"} />
       <ParallelRun lab={lab} env={env} />
 
       <section className="rounded-[10px] bg-surface ring-1 ring-line">

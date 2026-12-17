@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use toml_edit::{Array, DocumentMut, value};
 
 fn suite_path(dir: &Path, file: &str) -> Result<(String, PathBuf), String> {
     let name = file.strip_prefix("suites/").unwrap_or(file);
@@ -12,11 +13,28 @@ fn suite_path(dir: &Path, file: &str) -> Result<(String, PathBuf), String> {
     Ok((rel, path))
 }
 
-pub fn scenarios(dir: &Path, file: &str) -> Result<Vec<String>, String> {
+fn read(dir: &Path, file: &str) -> Result<Value, String> {
     let (rel, path) = suite_path(dir, file)?;
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{rel}: {e}"))?;
-    let suite: Value = toml::from_str(&text).map_err(|e| format!("{rel}: {e}"))?;
-    Ok(suite["scenarios"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect())
+    toml::from_str(&text).map_err(|e| format!("{rel}: {e}"))
+}
+
+fn listed(suite: &Value) -> Vec<String> {
+    suite["scenarios"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect()
+}
+
+fn named_environment(suite: &Value) -> Option<String> {
+    let name = suite["environment"].as_str()?;
+    let name = name.trim_start_matches("environments/").trim_end_matches(".toml");
+    (!name.is_empty()).then(|| format!("environments/{name}.toml"))
+}
+
+pub fn scenarios(dir: &Path, file: &str) -> Result<Vec<String>, String> {
+    read(dir, file).map(|suite| listed(&suite))
+}
+
+pub fn environment(dir: &Path, file: &str) -> Option<String> {
+    named_environment(&read(dir, file).ok()?)
 }
 
 pub fn list(dir: &Path) -> (Vec<Value>, Vec<Value>) {
@@ -28,8 +46,8 @@ pub fn list(dir: &Path) -> (Vec<Value>, Vec<Value>) {
     let (mut suites, mut problems) = (Vec::new(), Vec::new());
     for path in files {
         let rel = path.strip_prefix(dir).unwrap_or(&path).display().to_string();
-        match scenarios(dir, &rel) {
-            Ok(list) => suites.push(json!({ "file": rel, "scenarios": list })),
+        match read(dir, &rel) {
+            Ok(suite) => suites.push(json!({ "file": rel, "scenarios": listed(&suite), "environment": named_environment(&suite) })),
             Err(error) => problems.push(json!({ "file": rel, "error": error })),
         }
     }
@@ -53,8 +71,9 @@ pub fn save(dir: &Path, file: &str, list: &[String]) -> Result<String, String> {
         valid_scenario(dir, scenario)?;
     }
     std::fs::create_dir_all(dir.join("suites")).map_err(|e| e.to_string())?;
-    let text = toml::to_string(&json!({ "scenarios": list })).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| format!("{rel}: {e}"))?;
+    let mut doc: DocumentMut = std::fs::read_to_string(&path).unwrap_or_default().parse().map_err(|e| format!("{rel}: {e}"))?;
+    doc["scenarios"] = value(list.iter().collect::<Array>());
+    std::fs::write(&path, doc.to_string()).map_err(|e| format!("{rel}: {e}"))?;
     Ok(rel)
 }
 
@@ -94,6 +113,13 @@ mod tests {
         std::fs::write(dir.join(".argent/e2e/flow/suite.config.yaml"), "tests: [one]\n").unwrap();
         save(&dir, &file, &[".argent/e2e/flow".into()]).unwrap();
         assert_eq!(scenarios(&dir, &file).unwrap(), vec![".argent/e2e/flow".to_string()]);
+        assert_eq!(environment(&dir, &file), None);
+        let path = dir.join(&file);
+        std::fs::write(&path, format!("environment = \"qa\"\n{}", std::fs::read_to_string(&path).unwrap())).unwrap();
+        save(&dir, &file, &[]).unwrap();
+        assert_eq!(environment(&dir, &file).as_deref(), Some("environments/qa.toml"));
+        assert_eq!(list(&dir).0[0]["environment"], "environments/qa.toml");
+        assert!(scenarios(&dir, &file).unwrap().is_empty());
         assert!(create(&dir, "../x").is_err());
         let (suites, problems) = list(&dir);
         assert_eq!(suites.len(), 1);

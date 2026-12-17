@@ -23,12 +23,27 @@ describe("buildAssignments", () => {
     ]);
   });
 
+  it("balances a split by how long each scenario takes and keeps the suite order on each device", () => {
+    const minutes: Record<string, number> = { cart: 13, checkout: 7, guided: 6, pdp: 21, plp: 29, returnables: 25 };
+    const all: LabSuite[] = [{ file: "suites/all.toml", scenarios: Object.keys(minutes) }];
+    const split = buildAssignments({ a: "suites/all.toml", b: "suites/all.toml", c: "suites/all.toml" }, all, {}, undefined, (s) => minutes[s]);
+    expect(split.map((r) => r.matrices)).toEqual([["guided", "plp"], ["checkout", "returnables"], ["cart", "pdp"]]);
+  });
+
   it("sends only the runnable scenarios, alone or split", () => {
     const runnable = (s: string) => s !== "b.yaml";
     expect(buildAssignments({ a: "suites/smoke.toml" }, suites, {}, runnable)[0].matrices).toEqual(["a.yaml", "c.yaml"]);
     const split = buildAssignments({ a: "suites/smoke.toml", b: "suites/smoke.toml" }, suites, {}, runnable);
     expect(split.map((r) => r.matrices)).toEqual([["a.yaml"], ["c.yaml"]]);
     expect(buildAssignments({ a: "suites/smoke.toml" }, suites, {}, () => false)).toEqual([]);
+  });
+
+  it("runs a suite in the environment it names", () => {
+    const named = [{ ...suites[0], environment: "environments/mx.toml" }, suites[1]];
+    const alone = buildAssignments({ a: "suites/smoke.toml", b: "suites/cart.toml" }, named, { environment: "environments/br.toml" });
+    expect(alone.map((r) => r.environment)).toEqual(["environments/mx.toml", "environments/br.toml"]);
+    const split = buildAssignments({ a: "suites/smoke.toml", b: "suites/smoke.toml" }, named, { environment: "" });
+    expect(split.map((r) => r.environment)).toEqual(["environments/mx.toml", "environments/mx.toml"]);
   });
 
   it("drops devices left without tests and devices without a choice", () => {
