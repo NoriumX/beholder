@@ -12,11 +12,11 @@ export interface SnippetInput {
 }
 
 export function tokenHandlingNote(discoveryPath: string): string {
-  return `The bridge token is never pasted into client config: the beholder-mcp sidecar reads port and token from ${discoveryPath} (mode 0600) when a client connects.`;
+  return `Beholder reads the token from ${discoveryPath} (mode 0600). Keep this file private.`;
 }
 
 export function buildMcpSnippets(input: SnippetInput): McpSnippet[] {
-  const { command, discoveryPath } = input;
+  const { command } = input;
   const mcpServers = JSON.stringify(
     { mcpServers: { beholder: { command } } },
     null,
@@ -27,7 +27,7 @@ export function buildMcpSnippets(input: SnippetInput): McpSnippet[] {
       id: "generic",
       label: "Generic MCP",
       filename: "mcp.json",
-      note: `Standard mcpServers entry for any MCP client. Reads port and token from ${discoveryPath} at connect time.`,
+      note: `Add this entry to a client that supports local MCP servers over stdio.`,
       code: mcpServers,
     },
     {

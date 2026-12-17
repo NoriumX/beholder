@@ -1,6 +1,7 @@
 export interface AgentToolInfo {
   name: string;
   description: string;
+  permission: string | null;
 }
 
 export interface AgentConnections {
@@ -18,8 +19,16 @@ export interface AgentBridgeStatus {
   focus_app: string | null;
   pins_count: number;
   mcp_command: string;
+  permissions: string[];
   tools: AgentToolInfo[];
   connections: AgentConnections;
+}
+
+export function toolAccess(status: AgentBridgeStatus, tool: AgentToolInfo): string {
+  if (!status.enabled) return "Bridge off";
+  if (!tool.permission) return "Available";
+  const allowed = status.permissions.includes(tool.permission);
+  return `${allowed ? "Allowed" : "Locked"} · ${tool.permission}`;
 }
 
 export function bridgeDetailsLine(status: AgentBridgeStatus): string {

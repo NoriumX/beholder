@@ -4,15 +4,16 @@ import {
   connectionsLine,
   isAgentClientActive,
   lastSeenLabel,
+  toolAccess,
   type AgentBridgeStatus,
   type AgentConnections,
   type AgentToolInfo,
 } from "./agentBridge";
 
 const TOOLS: AgentToolInfo[] = [
-  { name: "beholder_focus", description: "Current focus and counts" },
-  { name: "beholder_requests", description: "Compact request lines" },
-  { name: "beholder_console", description: "Recent console lines" },
+  { permission: null, name: "beholder_focus", description: "Current focus and counts" },
+  { permission: null, name: "beholder_requests", description: "Compact request lines" },
+  { permission: null, name: "beholder_console", description: "Recent console lines" },
 ];
 
 function connections(over: Partial<AgentConnections> = {}): AgentConnections {
@@ -34,6 +35,7 @@ function status(over: Partial<AgentBridgeStatus> = {}): AgentBridgeStatus {
     focus_app: null,
     pins_count: 0,
     mcp_command: "/opt/beholder/bin/beholder-mcp",
+    permissions: [],
     tools: TOOLS,
     connections: connections(),
     ...over,
@@ -135,5 +137,15 @@ describe("isAgentClientActive", () => {
   it("is false for missing state", () => {
     expect(isAgentClientActive(null)).toBe(false);
     expect(isAgentClientActive(undefined)).toBe(false);
+  });
+});
+
+describe("toolAccess", () => {
+  it("distinguishes bridge availability from each control permission", () => {
+    const tool = { name: "beholder_db_apply", description: "", permission: "database" };
+    expect(toolAccess(status(), TOOLS[0])).toBe("Available");
+    expect(toolAccess(status({ permissions: ["lab_edit"] }), tool)).toBe("Locked · database");
+    expect(toolAccess(status({ permissions: ["database"] }), tool)).toBe("Allowed · database");
+    expect(toolAccess(status({ enabled: false, permissions: ["database"] }), tool)).toBe("Bridge off");
   });
 });
