@@ -44,6 +44,14 @@ beforeEach(() => {
 });
 
 describe("routes store", () => {
+  it("persists a route changed by an agent without sending it back to the backend", () => {
+    useRoutes.getState().acceptChange("demo", true);
+    expect(loadEnabledRoutes()).toEqual(["demo"]);
+    useRoutes.getState().acceptChange("demo", false);
+    expect(loadEnabledRoutes()).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
   it("starts with every route disabled", () => {
     expect(loadEnabledRoutes()).toEqual([]);
   });

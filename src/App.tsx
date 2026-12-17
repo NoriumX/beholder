@@ -31,6 +31,8 @@ import { CommandBar } from "./features/capture/CommandBar";
 import type { Filters } from "./features/requests/filters";
 import { RequestsView } from "./features/requests/RequestsView";
 import { VIEW_SHORTCUTS } from "./features/shortcuts/shortcuts";
+import { syncSnapshots } from "./features/metrics/syncSnapshots";
+import { listenAgentEvents } from "./features/settings/agentEvents";
 import { useRoutes } from "./features/routes/store";
 import { ConnectWizard } from "./features/routes/ConnectWizard";
 import { refreshShare } from "./features/routes/shareStore";
@@ -175,6 +177,7 @@ export default function App() {
   useEffect(() => {
     if (isTauri) {
       useRoutes.getState().sync();
+      syncSnapshots();
       invoke<UiConfig>("get_config")
         .then((c) => {
           useTraffic.getState().setUiConfig(c);
@@ -207,6 +210,9 @@ export default function App() {
     let disposeShare: (() => void) | undefined;
     let disposeRecording: (() => void) | undefined;
     let disposeLabCapture: (() => void) | undefined;
+    const agentEvents = isTauri
+      ? import("@tauri-apps/api/event").then(({ listen }) => listenAgentEvents(listen))
+      : null;
     let stopMockFn: (() => void) | undefined;
     listenTraffic((events) => ingest(events as never)).then((un) => {
       dispose = un;
@@ -264,6 +270,7 @@ export default function App() {
       disposeShare?.();
       disposeRecording?.();
       disposeLabCapture?.();
+      void agentEvents?.then((remove) => remove.forEach((stop) => stop()));
       stopMockFn?.();
     };
   }, [ingest]);
@@ -311,9 +318,9 @@ export default function App() {
       <CommandBar />
       <div className="relative flex min-h-0 flex-1">
         <aside className="flex w-[54px] shrink-0 flex-col items-center pb-3 pt-0.5">
-          <nav className="flex flex-col items-center gap-1" aria-label="Views">
+          <nav className="flex min-h-0 w-full flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]" aria-label="Views">
             {NAV_GROUPS.map((group, gi) => (
-              <div key={group.label} className="flex flex-col items-center gap-1">
+              <div key={group.label} className="flex shrink-0 flex-col items-center gap-1">
                 {gi > 0 && <span aria-hidden="true" className="my-1.5 h-px w-[18px] bg-line" />}
                 {group.items.map(({ id, label, icon: Icon }) => {
                   const shortcut = VIEW_SHORTCUTS.find((s) => s.view === id)?.digit;
@@ -351,7 +358,7 @@ export default function App() {
               </div>
             ))}
           </nav>
-          <div className="mt-auto flex flex-col items-center gap-1">
+          <div className="mt-auto flex shrink-0 flex-col items-center gap-1">
             <span style={{ visibility: badgeVisible ? "visible" : "hidden" }}>
               <Tooltip label={agentConnected ? "Agent connected" : "Agent bridge"} side="right">
                 <button

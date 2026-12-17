@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import clsx from "clsx";
 import { Inbox, Save, Trash2 } from "lucide-react";
 import { useTraffic } from "../../store/traffic";
-import { invoke, isTauri } from "../../lib/tauri";
+import { syncSnapshots } from "./syncSnapshots";
 import { Button } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Select";
 import { formatBytes, formatMs, formatTime } from "../../lib/format";
@@ -60,11 +60,6 @@ export function MetricsView() {
   const [compareA, setCompareA] = useState(CURRENT_OPTION);
   const [compareB, setCompareB] = useState("");
 
-  useEffect(() => {
-    if (!isTauri || snapshots.length === 0) return;
-    void invoke("agent_sync_snapshots", { list: JSON.stringify(snapshots) }).catch(() => {});
-  }, [snapshots]);
-
   const currentSnapshot = useMemo(
     () =>
       buildSnapshot([...exchanges.values()], {
@@ -88,6 +83,7 @@ export function MetricsView() {
     const next = [...snapshots, snap].slice(-MAX_SNAPSHOTS);
     setSnapshots(next);
     saveMetricSnapshots(next);
+    syncSnapshots(next);
     if (compareB === "") setCompareB(snap.id);
   }
 
@@ -95,6 +91,7 @@ export function MetricsView() {
     const next = snapshots.filter((s) => s.id !== id);
     setSnapshots(next);
     saveMetricSnapshots(next);
+    syncSnapshots(next);
     if (compareB === id) setCompareB("");
     if (compareA === id) setCompareA(CURRENT_OPTION);
   }

@@ -7,6 +7,7 @@ import type { RouteFileStatus } from "../../store/types";
 
 interface RoutesState {
   enabled: string[];
+  acceptChange: (key: string, on: boolean) => void;
   setEnabled: (key: string, on: boolean, files?: RouteFileStatus[]) => void;
   enableAll: (files: RouteFileStatus[]) => void;
   reconcile: (files: RouteFileStatus[]) => void;
@@ -41,6 +42,7 @@ export const useRoutes = create<RoutesState>((set, get) => {
   }
   return {
     enabled: loadEnabledRoutes(),
+    acceptChange: (key, on) => persist(withRoutesEnabled(get().enabled, [key], on)),
     setEnabled: (key, on, files = []) => {
       if (!on) {
         apply(withRoutesEnabled(get().enabled, [key], false));
