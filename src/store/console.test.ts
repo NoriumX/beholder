@@ -186,3 +186,19 @@ describe("setColumns", () => {
     useConsole.setState({ columns: { time: false, level: true, tag: false, pid: false, tid: false } });
   });
 });
+
+it("updates severity counts as the ring drops lines and gaps", () => {
+  setRingLines(3);
+  const { ingest, setPaused, clear } = useConsole.getState();
+  ingest([{ Line: line({ level: "Fatal", is_crash: true }) }, { Line: line({ level: "Warn" }) }]);
+  expect(useConsole.getState().counts).toEqual({ lines: 2, crashes: 1, errors: 1, warns: 1 });
+  setPaused(true);
+  ingest([{ Line: line({ level: "Error" }) }]);
+  setPaused(false);
+  ingest([{ Line: line() }]);
+  expect(useConsole.getState().counts).toEqual({ lines: 2, crashes: 0, errors: 0, warns: 1 });
+  ingest(Array.from({ length: 7 }, () => ({ Line: line({ level: "Error" }) })));
+  expect(useConsole.getState().counts).toEqual({ lines: 3, crashes: 0, errors: 3, warns: 0 });
+  clear();
+  expect(useConsole.getState().counts).toEqual({ lines: 0, crashes: 0, errors: 0, warns: 0 });
+});

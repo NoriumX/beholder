@@ -47,16 +47,24 @@ export function withQuickMode(f: Filters, mode: QuickMode): Filters {
   return { ...f, failuresOnly: mode === "errors", slowOnly: mode === "slow" };
 }
 
-export function quickCounts(exchanges: HttpExchange[], f: Filters, slowMs = 500): Record<QuickMode, number> {
+export function filterRequests(exchanges: HttpExchange[], f: Filters, slowMs = 500) {
+  const rows: HttpExchange[] = [];
   const scope = { ...f, failuresOnly: false, slowOnly: false };
   const counts = { all: 0, errors: 0, slow: 0 };
   for (const ex of exchanges) {
     if (!matchFilters(ex, scope, slowMs)) continue;
     counts.all++;
-    if (isFailed(ex)) counts.errors++;
-    if (isSlow(ex, slowMs)) counts.slow++;
+    const failed = isFailed(ex);
+    const slow = isSlow(ex, slowMs);
+    if (failed) counts.errors++;
+    if (slow) counts.slow++;
+    if ((!f.failuresOnly || failed) && (!f.slowOnly || slow)) rows.push(ex);
   }
-  return counts;
+  return { rows, counts };
+}
+
+export function quickCounts(exchanges: HttpExchange[], f: Filters, slowMs = 500): Record<QuickMode, number> {
+  return filterRequests(exchanges, f, slowMs).counts;
 }
 
 export function clearFilters(): Filters {

@@ -4,6 +4,7 @@ import {
   applyScreenFilter,
   clearFilters,
   cycleDomain,
+  filterRequests,
   domainOptions,
   isFailed,
   isSlow,
@@ -257,4 +258,12 @@ describe("screen filter", () => {
     const kept = scoped.filter((r) => matchFilters(r, { ...base, includeDomains: ["a.dev"] }));
     expect(kept.map((r) => r.id)).toEqual([3]);
   });
+});
+
+it("keeps the counters scoped to text and domain while combining quick modes", () => {
+  const items = [ex({ status: 400 }), ex({ status: 503, total: 900 }), ex({ total: 999 }), ex({ path: "/other" })];
+  const filter = { ...base, text: "/x", failuresOnly: true, slowOnly: true };
+  const { counts, rows } = filterRequests(items, filter);
+  expect(counts).toEqual({ all: 3, errors: 2, slow: 2 });
+  expect(rows).toEqual([items[1]]);
 });

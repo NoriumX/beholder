@@ -1,4 +1,4 @@
-import { isLogLine, type ConsoleEntry, type LogLine, type LogLevel } from "../../store/console-types";
+import { countEntry, isLogLine, type ConsoleEntry, type LogLine, type LogLevel } from "../../store/console-types";
 
 export interface LineRow {
   kind: "line";
@@ -34,6 +34,7 @@ export function filterEntries(
   regex: RegExp | null,
 ): ConsoleEntry[] {
   const tag = filter.tag?.trim().toLowerCase() || null;
+  if (tag == null && filter.pid == null && filter.minLevel == null && regex == null) return entries;
   return entries.filter((e) => {
     if (!isLogLine(e)) return true;
     if (filter.pid != null && e.pid !== filter.pid) return false;
@@ -106,15 +107,9 @@ export interface LineStats {
 }
 
 export function computeLineStats(entries: ConsoleEntry[]): LineStats {
-  let crashes = 0;
-  let errors = 0;
-  let warns = 0;
-  for (const entry of entries) {
-    if (!isLogLine(entry)) continue;
-    if (entry.is_crash) crashes += 1;
-    if (entry.level === "Error" || entry.level === "Fatal") errors += 1;
-    else if (entry.level === "Warn") warns += 1;
-  }
+  const counts = { lines: 0, crashes: 0, errors: 0, warns: 0 };
+  for (const entry of entries) countEntry(counts, entry, 1);
+  const { crashes, errors, warns } = counts;
   return { crashes, errors, warns };
 }
 

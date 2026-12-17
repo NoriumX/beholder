@@ -231,13 +231,13 @@ export const useTraffic = create<TrafficState>((set) => ({
         }
       }
       if (wsConnections !== s.wsConnections) evictWsConnections(wsConnections);
-      if (orderChanged) {
-        while (order.length > MAX_EXCHANGES) {
-          const id = order.shift();
-          if (id == null) break;
-          exchanges.delete(id);
-          seen.delete(id);
+      if (orderChanged && order.length > MAX_EXCHANGES) {
+        const excess = order.length - MAX_EXCHANGES;
+        for (let i = 0; i < excess; i++) {
+          exchanges.delete(order[i]);
+          seen.delete(order[i]);
         }
+        order = order.slice(excess);
       }
       if (
         exchanges === s.exchanges &&

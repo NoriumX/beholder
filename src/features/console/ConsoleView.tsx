@@ -34,8 +34,8 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Menu, type MenuOption } from "../../components/ui/Menu";
 import { useDropdownPosition } from "../../components/ui/popover";
 import { toast } from "../../components/ui/toast";
-import { isLogLine, type AppProcess, type ConsoleColumns, type LogStatus, type PaneMode } from "../../store/console-types";
-import { buildExportText, buildRows, computeLineStats, filterEntries, tailAdvanced, tailMark, type TailMark } from "./rows";
+import { type AppProcess, type ConsoleColumns, type LogStatus, type PaneMode } from "../../store/console-types";
+import { buildExportText, buildRows, filterEntries, tailAdvanced, tailMark, type TailMark } from "./rows";
 import { resolveAppFilter, syncFocusApp } from "./appfilter";
 import { LogRow } from "./LogRow";
 import { CrashCard } from "./CrashCard";
@@ -204,8 +204,8 @@ export function ConsoleView() {
     [lines, appFilter, tagQuery, minLevel, regexRe],
   );
 
-  const lineCount = useMemo(() => lines.reduce((n, e) => (isLogLine(e) ? n + 1 : n), 0), [lines]);
-  const stats = useMemo(() => computeLineStats(lines), [lines]);
+  const stats = useConsole((s) => s.counts);
+  const lineCount = stats.lines;
 
   const parentRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({

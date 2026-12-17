@@ -11,7 +11,7 @@ import { clampPaneWidth, RAIL_WIDTH } from "../../lib/pane";
 import { usePaneResize } from "../../lib/usePaneResize";
 import { EmptyState } from "../../components/ui/primitives";
 import { Button } from "../../components/ui/Button";
-import { applyScreenFilter, clearFilters, matchFilters, quickCounts, type Filters } from "./filters";
+import { applyScreenFilter, clearFilters, filterRequests, type Filters } from "./filters";
 import { ScreenFilterChip } from "./ScreenFilterChip";
 import { RequestRow, RequestListHeader } from "./RequestRow";
 import { RequestsToolbar } from "./RequestsToolbar";
@@ -97,8 +97,7 @@ export function RequestsView({
     [order, exchanges],
   );
   const all = useMemo(() => applyScreenFilter(captured, screenFilter), [captured, screenFilter]);
-  const rows = useMemo(() => all.filter((ex) => matchFilters(ex, filters, slowMs)), [all, filters, slowMs]);
-  const counts = useMemo(() => quickCounts(all, filters, slowMs), [all, filters, slowMs]);
+  const { rows, counts } = useMemo(() => filterRequests(all, filters, slowMs), [all, filters, slowMs]);
   const range = useMemo(() => timeWindow(rows), [rows]);
   const stripRows = useMemo(() => rows.filter((ex) => inWindow(ex, range)), [rows, range]);
 

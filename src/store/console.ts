@@ -1,10 +1,12 @@
 import { create } from "zustand";
 import { invoke } from "../lib/tauri";
+import { countEntry, type ConsoleCounts } from "./console-types";
 import type { AppFilter, ConsoleColumns, ConsoleEntry, ConsoleEvent, LogFilter, LogLevel, LogLine, LogStatus, PaneMode } from "./console-types";
 import { useTraffic } from "./traffic";
 
 export interface ConsoleState {
   lines: ConsoleEntry[];
+  counts: ConsoleCounts;
   status: LogStatus;
   paused: boolean;
   pausedDropCount: number;
@@ -52,6 +54,7 @@ function ringCap(): number {
 
 export const useConsole = create<ConsoleState>((set) => ({
   lines: [],
+  counts: { lines: 0, errors: 0, warns: 0, crashes: 0 },
   status: "Stopped",
   paused: false,
   pausedDropCount: 0,
@@ -81,7 +84,7 @@ export const useConsole = create<ConsoleState>((set) => ({
       }
       return { paused, pausedDropCount: 0 };
     }),
-  clear: () => set({ lines: [], pausedDropCount: 0 }),
+  clear: () => set({ lines: [], counts: { lines: 0, errors: 0, warns: 0, crashes: 0 }, pausedDropCount: 0 }),
   setMinLevel: (level) => {
     set({ minLevel: level });
   },
@@ -131,10 +134,17 @@ export const useConsole = create<ConsoleState>((set) => ({
         return { status, running, pausedDropCount: s.pausedDropCount + dropped };
       }
       let lines = s.lines;
+      let counts = s.counts;
       if (appended.length > 0) {
-        lines = s.lines.concat(appended);
-        const cap = ringCap();
-        if (lines.length > cap) lines = lines.slice(lines.length - cap);
+        counts = { ...s.counts };
+        const cap = Math.max(0, ringCap());
+        const dropped = Math.min(lines.length, Math.max(0, lines.length + appended.length - cap));
+        for (let i = 0; i < dropped; i++) countEntry(counts, lines[i], -1);
+        lines = lines.slice(dropped);
+        for (let i = Math.max(0, appended.length - cap); i < appended.length; i++) {
+          countEntry(counts, appended[i], 1);
+          lines.push(appended[i]);
+        }
       }
       let observedTags = s.observedTags;
       if (appended.length > 0) {
@@ -150,6 +160,6 @@ export const useConsole = create<ConsoleState>((set) => ({
         }
         if (changed) observedTags = next;
       }
-      return { status, running, lines, observedTags };
+      return { status, running, lines, counts, observedTags };
     }),
 }));

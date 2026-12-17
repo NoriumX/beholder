@@ -54,3 +54,18 @@ export interface AppFilter {
 export function isLogLine(entry: ConsoleEntry): entry is LogLine {
   return (entry as GapMarker).kind !== "gap";
 }
+
+export interface ConsoleCounts {
+  lines: number;
+  crashes: number;
+  errors: number;
+  warns: number;
+}
+
+export function countEntry(counts: ConsoleCounts, entry: ConsoleEntry, delta: 1 | -1) {
+  if (!isLogLine(entry)) return;
+  counts.lines += delta;
+  if (entry.is_crash) counts.crashes += delta;
+  if (entry.level === "Error" || entry.level === "Fatal") counts.errors += delta;
+  else if (entry.level === "Warn") counts.warns += delta;
+}

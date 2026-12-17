@@ -71,6 +71,17 @@ describe("traffic store bounds", () => {
     expect(st.requestCount).toBe(2010);
   });
 
+  it("retains the latest window and full count after a burst of 100000 requests", () => {
+    useTraffic.getState().clear();
+    useTraffic.getState().ingest(Array.from({ length: 100_000 }, (_, i) => started(i + 1)));
+    const state = useTraffic.getState();
+    expect(state.requestCount).toBe(100_000);
+    expect(state.order[0]).toBe(100_001 - MAX_EXCHANGES);
+    expect(state.exchanges.size).toBe(MAX_EXCHANGES);
+    expect(state.seen.size).toBe(MAX_EXCHANGES);
+    useTraffic.getState().clear();
+  });
+
   it("dedupes duplicate starts keeping one order entry", () => {
     useTraffic.getState().clear();
     useTraffic.getState().ingest([started(1), started(1)]);
