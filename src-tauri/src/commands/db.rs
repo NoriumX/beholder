@@ -10,7 +10,23 @@ type Target = (String, String, String);
 type Session = Arc<Mutex<Option<(u64, bh_db::Changes)>>>;
 
 #[derive(Clone, Default)]
-pub struct EditSessions(Arc<Mutex<HashMap<Target, Session>>>);
+pub struct EditSessions(
+    Arc<Mutex<HashMap<Target, Session>>>,
+    Arc<Mutex<HashMap<Target, Review>>>,
+);
+
+struct Review {
+    id: String,
+    revision: u64,
+    created: std::time::Instant,
+    changes: bh_db::Changes,
+}
+
+impl Review {
+    fn fresh(&self) -> bool {
+        self.created.elapsed() < std::time::Duration::from_secs(300)
+    }
+}
 
 impl EditSessions {
     fn session(&self, serial: &str, package: &str, db: &str) -> Result<Session, String> {
@@ -22,6 +38,83 @@ impl EditSessions {
             .entry(key)
             .or_default()
             .clone())
+    }
+
+    pub(super) fn preview(
+        &self,
+        store: &bh_agent::AgentStore,
+        target: Target,
+        sql: &str,
+    ) -> Result<serde_json::Value, String> {
+        let (serial, package, name) = &target;
+        let session = self.session(serial, package, name)?;
+        let mut current = session.lock().map_err(|_| STALE)?;
+        let path = store
+            .database_path(serial, package, name)
+            .ok_or("Pull the database before previewing changes.")?;
+        let (revision, edits) =
+            current.get_or_insert_with(|| (next_revision(), Default::default()));
+        if !edits.is_empty() || edits.local_only() {
+            return Err("Review pending edits in Databases before previewing changes.".into());
+        }
+        let mut conn =
+            bh_db::open_snapshot_rw(std::path::Path::new(&path)).map_err(|e| e.to_string())?;
+        let changes = bh_db::Changes::preview(&mut conn, sql).map_err(|e| e.to_string())?;
+        let id = bh_agent::generate_token();
+        let response = serde_json::json!({
+            "serial":serial,"pkg":package,"db":name,"review_id":id,"expires_in_seconds":300,
+            "changes":changes.len(),"operations":changes.review(),"truncated":changes.len()>50
+        });
+        let mut pending = self.1.lock().map_err(|_| STALE)?;
+        pending.retain(|_, review| review.fresh());
+        if pending.len() >= 8 && !pending.contains_key(&target) {
+            return Err(
+                "Too many pending database previews. Finish one or wait for expiry.".into(),
+            );
+        }
+        pending.insert(
+            target,
+            Review {
+                id,
+                revision: *revision,
+                changes,
+                created: std::time::Instant::now(),
+            },
+        );
+        Ok(response)
+    }
+
+    pub(super) fn apply_review(
+        &self,
+        store: &bh_agent::AgentStore,
+        runner: &dyn bh_device::CommandRunner,
+        target: Target,
+        id: &str,
+    ) -> Result<usize, String> {
+        let (serial, package, name) = &target;
+        let session = self.session(serial, package, name)?;
+        let mut current = session.lock().map_err(|_| STALE)?;
+        let (revision, edits) = current.as_ref().ok_or(STALE)?;
+        let review = {
+            let mut pending = self.1.lock().map_err(|_| STALE)?;
+            let entry = pending.get(&target).ok_or(STALE)?;
+            if entry.id != id
+                || !entry.fresh()
+                || entry.revision != *revision
+                || !edits.is_empty()
+                || edits.local_only()
+            {
+                return Err("Review expired or the snapshot changed. Preview again.".into());
+            }
+            pending.remove(&target).ok_or(STALE)?
+        };
+        review
+            .changes
+            .apply(runner, serial, package, name)
+            .map_err(|e| e.to_string())?;
+        *current = None;
+        store.unregister_database(serial, package, name);
+        Ok(review.changes.len())
     }
 
     pub fn agent_pull<T>(
@@ -422,6 +515,64 @@ mod tests {
 #[cfg(test)]
 mod edit_tests {
     use super::*;
+
+    #[test]
+    fn review_is_bound_to_target_revision_and_single_use() {
+        let sessions = EditSessions::default();
+        let store = bh_agent::AgentStore::new(Default::default());
+        let path = std::env::temp_dir().join(format!("review-{}.db", bh_agent::generate_token()));
+        let conn = bh_db::open_snapshot(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE t(id INTEGER PRIMARY KEY, value); INSERT INTO t VALUES(1,2);",
+        )
+        .unwrap();
+        let target = ("emu".to_string(), "demo".to_string(), "shop.db".to_string());
+        let other = (
+            "second".to_string(),
+            "demo".to_string(),
+            "shop.db".to_string(),
+        );
+        let runner = bh_device::FakeRunner::new();
+        store.register_database("emu", "demo", "shop.db", path.to_str().unwrap());
+        let preview = || {
+            sessions
+                .preview(&store, target.clone(), "UPDATE t SET value=9 WHERE id=1")
+                .unwrap()
+        };
+        let initial = preview();
+        let id = initial["review_id"].as_str().unwrap();
+        assert!(sessions.apply_review(&store, &runner, other, id).is_err());
+        assert!(sessions
+            .apply_review(&store, &runner, target.clone(), "wrong")
+            .is_err());
+        sessions
+            .agent_pull("emu", "demo", "shop.db", || Ok(()))
+            .unwrap();
+        assert!(sessions
+            .apply_review(&store, &runner, target.clone(), id)
+            .is_err());
+        let fresh = preview();
+        let id = fresh["review_id"].as_str().unwrap();
+        runner.enqueue_ok("bh:ok");
+        assert_eq!(
+            sessions
+                .apply_review(&store, &runner, target.clone(), id)
+                .unwrap(),
+            1
+        );
+        assert!(sessions
+            .apply_review(&store, &runner, target.clone(), id)
+            .is_err());
+        assert_eq!(runner.calls.lock().unwrap().len(), 1);
+        assert!(store.database_path("emu", "demo", "shop.db").is_none());
+        assert_eq!(
+            conn.query_row("SELECT value FROM t", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        drop(conn);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn concurrent_pulls_are_isolated_by_device_package_and_file() {

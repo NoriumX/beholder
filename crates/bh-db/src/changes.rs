@@ -238,6 +238,40 @@ impl Changes {
             self.local_only = true;
             return Ok(result);
         }
+        self.record(conn, sql, true)
+    }
+
+    pub fn preview(conn: &mut Connection, sql: &str) -> Result<Self, DbError> {
+        let sql = sql.trim().strip_suffix(';').unwrap_or(sql.trim());
+        let word = crate::snapshot::leading_word(sql).to_ascii_uppercase();
+        if !matches!(word.as_str(), "INSERT" | "UPDATE" | "DELETE") || sql.contains(';') {
+            return Err(DbError::Other(
+                "Preview requires a single INSERT, UPDATE or DELETE without embedded semicolons"
+                    .into(),
+            ));
+        }
+        let mut changes = Self::default();
+        changes.record(conn, sql, false)?;
+        if changes.is_empty() {
+            return Err(DbError::Other("No rows would change".into()));
+        }
+        Ok(changes)
+    }
+
+    pub fn review(&self) -> Vec<&str> {
+        self.steps
+            .iter()
+            .take(50)
+            .map(|(label, _)| label.trim())
+            .collect()
+    }
+
+    fn record(
+        &mut self,
+        conn: &mut Connection,
+        sql: &str,
+        persist: bool,
+    ) -> Result<MutationResult, DbError> {
         let tx = conn.transaction().map_err(sql_error)?;
         let name = target(&tx, sql)?.ok_or_else(|| {
             DbError::Other("Only row changes can be applied. Use INSERT, UPDATE or DELETE.".into())
@@ -277,7 +311,11 @@ impl Changes {
             }
         }
         tx.execute_batch("DROP TRIGGER temp.__bh_INSERT; DROP TRIGGER temp.__bh_UPDATE; DROP TRIGGER temp.__bh_DELETE; DROP TABLE temp.__bh_rows;").map_err(sql_error)?;
-        tx.commit().map_err(sql_error)?;
+        if persist {
+            tx.commit().map_err(sql_error)?;
+        } else {
+            tx.rollback().map_err(sql_error)?;
+        }
         let changes = pending.len() as u64;
         self.steps.extend(pending);
         Ok(MutationResult { changes, ..result })
@@ -359,6 +397,31 @@ mod tests {
     fn status(db: &Connection, id: i64) -> String {
         db.query_row("SELECT status FROM orders WHERE id=?1", [id], |r| r.get(0))
             .unwrap()
+    }
+
+    #[test]
+    fn agent_preview_is_isolated_and_enforces_the_original_values_on_apply() {
+        let mut local = db();
+        for invalid in [
+            "DROP TABLE orders",
+            "DELETE FROM orders;SELECT 1",
+            "UPDATE orders SET note='x' WHERE id=99",
+        ] {
+            assert!(Changes::preview(&mut local, invalid).is_err());
+        }
+        let changes =
+            Changes::preview(&mut local, "UPDATE orders SET status='Sent' WHERE id=1;").unwrap();
+        assert_eq!(changes.len(), 1);
+        assert!(changes.review()[0].contains("status"));
+        assert_eq!(status(&local, 1), "Paid");
+        let live = db();
+        live.execute_batch("UPDATE orders SET status='Held' WHERE id=1")
+            .unwrap();
+        assert!(live.execute_batch(&changes.script().unwrap()).is_err());
+        assert_eq!(status(&live, 1), "Held");
+        let clean = db();
+        clean.execute_batch(&changes.script().unwrap()).unwrap();
+        assert_eq!(status(&clean, 1), "Sent");
     }
 
     #[test]
