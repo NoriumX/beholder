@@ -6,14 +6,27 @@ pub async fn get_config(app: tauri::AppHandle) -> Result<bh_config::UiConfig, St
     bh_config::load(&dir).map_err(|e| e.to_string())
 }
 
+fn save_settings(
+    dir: &std::path::Path,
+    config: bh_config::UiConfig,
+) -> Result<bh_config::UiConfig, String> {
+    bh_config::update(dir, |current| {
+        *current = bh_config::UiConfig {
+            agent: current.agent.clone(),
+            ..config
+        };
+    })
+    .map(|(config, _)| config)
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn set_config(
     app: tauri::AppHandle,
     config: bh_config::UiConfig,
 ) -> Result<(), String> {
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
-    bh_config::write_config(&dir, &config).map_err(|e| e.to_string())?;
-    use tauri::Emitter;
+    let config = save_settings(&dir, config)?;
     let _ = app.emit("config-changed", &config);
     Ok(())
 }
@@ -35,4 +48,24 @@ pub async fn reveal_config(app: tauri::AppHandle) -> Result<(), String> {
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
     let path = bh_config::config_path(&dir);
     tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn saving_appearance_preserves_newer_agent_permissions() {
+        let dir = std::env::temp_dir().join(bh_agent::generate_token());
+        let mut appearance = bh_config::load(&dir).unwrap();
+        bh_config::update(&dir, |c| {
+            c.agent.enabled = false;
+            c.agent.controls = vec!["capture".into()];
+        }).unwrap();
+        appearance.ui_font_size = 15;
+        super::save_settings(&dir, appearance).unwrap();
+        let saved = bh_config::load(&dir).unwrap();
+        assert_eq!(saved.ui_font_size, 15);
+        assert!(!saved.agent.enabled);
+        assert_eq!(saved.agent.controls, ["capture"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

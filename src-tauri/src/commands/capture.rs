@@ -23,6 +23,32 @@ async fn allow_manual_change(state: &AppState, serial: Option<&str>) -> Result<(
     Ok(())
 }
 
+pub(super) async fn agent_capture(
+    app: &tauri::AppHandle, serial: &str, start: bool, package: Option<String>,
+) -> Result<Option<u16>, String> {
+    let state = app.state::<AppState>();
+    let _capturing = state.capture_lock.lock().await;
+    allow_capture_change(&state.host_stats.guard)?;
+    allow_manual_change(&state, Some(serial)).await?;
+    let current = state.active_serial.lock().await.clone();
+    let port = if start {
+        if current.is_some() || state.proxy.lock().await.is_some() {
+            return Err("Capture is already active. Stop the active device first.".into());
+        }
+        Some(start_capture(&state, app, serial, None, None, package.clone()).await?)
+    } else {
+        if current.as_deref() != Some(serial) {
+            return Err("The requested device is not the active capture.".into());
+        }
+        stop_capture(&state, app).await?;
+        None
+    };
+    let _ = app.emit("agent-capture", serde_json::json!({
+        "serial":serial, "port":port, "package":package, "emulator":bh_device::is_emulator_serial(serial)
+    }));
+    Ok(port)
+}
+
 #[tauri::command]
 pub async fn capture_start(
     state: State<'_, AppState>,

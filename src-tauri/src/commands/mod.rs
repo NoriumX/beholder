@@ -3,6 +3,7 @@ pub mod apks;
 pub mod capture;
 pub mod config;
 pub mod console;
+pub mod controls;
 pub mod db;
 pub mod devices;
 pub mod doctor;

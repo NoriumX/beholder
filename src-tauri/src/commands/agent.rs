@@ -68,6 +68,7 @@ pub struct AgentBridgeStatus {
     pub focus_app: Option<String>,
     pub pins_count: u64,
     pub mcp_command: String,
+    pub permissions: Vec<String>,
     pub tools: Vec<bh_agent::ToolSpec>,
     pub connections: AgentConnectionsStatus,
 }
@@ -100,6 +101,41 @@ fn connections_status(
     }
 }
 
+fn set_permission(
+    dir: &Path,
+    permission: &str,
+    allowed: bool,
+) -> Result<(bh_config::UiConfig, bool), String> {
+    if !bh_agent::catalog().iter().any(|tool| tool.permission == Some(permission)) {
+        return Err("Unknown agent permission".into());
+    }
+    bh_config::update(dir, |config| {
+        let agent = &mut config.agent;
+        if permission == "lab_runs" {
+            agent.lab_runs = allowed;
+        } else if !allowed {
+            agent.controls.retain(|name| name != permission);
+        } else if !agent.controls.iter().any(|name| name == permission) {
+            agent.controls.push(permission.into());
+        }
+    })
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn agent_set_permission(
+    app: tauri::AppHandle,
+    permission: String,
+    allowed: bool,
+) -> Result<(), String> {
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let (config, changed) = set_permission(&dir, &permission, allowed)?;
+    if changed {
+        let _ = app.emit("config-changed", &config);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn agent_set_enabled(
     app: tauri::AppHandle,
@@ -109,15 +145,22 @@ pub async fn agent_set_enabled(
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
     let (cfg, changed) = bh_config::update(&dir, |c| c.agent.enabled = enabled)
         .map_err(|e| e.to_string())?;
+    sync_enabled(&agent, &cfg.agent).await?;
     if changed {
         let _ = app.emit("config-changed", &cfg);
     }
+    Ok(())
+}
+
+pub(crate) async fn sync_enabled(
+    agent: &crate::state::AgentState, cfg: &bh_config::AgentConfig,
+) -> Result<(), String> {
     let mut server = agent.server.lock().await;
-    if enabled {
+    if cfg.enabled {
         if server.is_none() {
             let handle = bh_agent::serve_with(
                 agent.store.clone(),
-                &cfg.agent.bind,
+                &cfg.bind,
                 &agent.token,
                 Some(bh_agent::discovery_path()),
             )
@@ -125,10 +168,8 @@ pub async fn agent_set_enabled(
             .map_err(|e| e.to_string())?;
             *server = Some(handle);
         }
-    } else {
-        if let Some(handle) = server.take() {
-            handle.shutdown().await;
-        }
+    } else if let Some(handle) = server.take() {
+        handle.shutdown().await;
         let _ = std::fs::remove_file(bh_agent::discovery_path());
     }
     Ok(())
@@ -136,8 +177,11 @@ pub async fn agent_set_enabled(
 
 #[tauri::command]
 pub async fn agent_bridge_status(
+    app: tauri::AppHandle,
     agent: State<'_, crate::state::AgentState>,
 ) -> Result<AgentBridgeStatus, String> {
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let saved = bh_config::load(&dir).map_err(|e| e.to_string())?.agent;
     let server = agent.server.lock().await;
     let enabled = server.is_some();
     Ok(AgentBridgeStatus {
@@ -147,6 +191,7 @@ pub async fn agent_bridge_status(
         focus_app: agent.store.focus_app(),
         pins_count: agent.store.pins_count() as u64,
         mcp_command: resolve_mcp_binary(),
+        permissions: bh_agent::tools::configured_permissions(saved.controls, saved.lab_runs),
         tools: bh_agent::catalog().to_vec(),
         connections: connections_status(agent.store.connections(), enabled, host_now_ms()),
     })
@@ -308,7 +353,35 @@ pub async fn screenmap_screen(app: tauri::AppHandle, map_app: String, name: Stri
 
 #[cfg(test)]
 mod tests {
-    use super::{connections_status, AgentConnectionsStatus};
+    use super::{connections_status, set_permission, AgentConnectionsStatus};
+
+    #[test]
+    fn toggling_permissions_only_updates_the_selected_grant() {
+        let dir = std::env::temp_dir().join(bh_agent::generate_token());
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = bh_config::config_path(&dir);
+        let initial = "# team settings\n[agent]\nenabled = false\ncontrols = ['console', 'future']\n[lab]\ndir = 'lab'\n";
+        std::fs::write(&file, initial).unwrap();
+        for invalid in ["", "*", "unknown", "enabled"] {
+            assert!(set_permission(&dir, invalid, true).is_err());
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), initial);
+        assert!(set_permission(&dir, "database", true).unwrap().1);
+        assert!(!set_permission(&dir, "database", true).unwrap().1);
+        let (next, _) = set_permission(&dir, "lab_runs", true).unwrap();
+        assert_eq!(next.agent.controls, ["console", "future", "database"]);
+        assert!(!next.agent.enabled);
+        assert!(next.agent.lab_runs);
+        set_permission(&dir, "console", false).unwrap();
+        set_permission(&dir, "lab_runs", false).unwrap();
+        let saved = bh_config::load(&dir).unwrap();
+        assert!(!saved.agent.lab_runs);
+        assert_eq!(saved.agent.controls, ["future", "database"]);
+        assert_eq!(saved.lab.dir.as_deref(), Some("lab"));
+        assert!(std::fs::read_to_string(file).unwrap().contains("# team settings"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     use bh_agent::AgentConnections;
 
     #[test]

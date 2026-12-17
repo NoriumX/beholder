@@ -19,9 +19,12 @@ pub async fn console_start(
     serial: String,
     buffers: Vec<String>,
 ) -> Result<(), String> {
-    if let Some(handle) = console.session.lock().await.take() {
-        handle.stop();
-    }
+    start(&state, &console, serial, buffers, true).await
+}
+
+pub(super) async fn start(
+    state: &AppState, console: &ConsoleState, serial: String, buffers: Vec<String>, replace: bool,
+) -> Result<(), String> {
     let runner = state.get_runner().await.map_err(|e| e.to_string())?;
     let mut parsed: Vec<LogBuffer> = vec![];
     for b in &buffers {
@@ -36,6 +39,11 @@ pub async fn console_start(
     }
     let filter = console.filter.lock().await.clone();
     let sink: std::sync::Arc<dyn ConsoleSink> = console.sink.clone();
+    let mut session = console.session.lock().await;
+    if !replace && session.as_ref().is_some_and(|handle| handle.is_running()) {
+        return Err("Logcat is already running. Stop it on its current device first.".into());
+    }
+    if let Some(handle) = session.take() { handle.stop(); }
     let handle = LogSession::spawn(
         Box::new(AdbLogcatFactory::new(runner.adb_path().clone())),
         serial,
@@ -43,7 +51,7 @@ pub async fn console_start(
         filter,
         sink,
     );
-    *console.session.lock().await = Some(handle);
+    *session = Some(handle);
     Ok(())
 }
 

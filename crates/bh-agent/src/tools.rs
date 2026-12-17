@@ -1,140 +1,280 @@
 use serde::Serialize;
+use serde_json::{json, Value};
+use std::sync::{LazyLock, OnceLock};
+
+pub use beholder_mcp::Action;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct ToolSpec {
     pub name: &'static str,
     pub description: &'static str,
+    pub permission: Option<&'static str>,
 }
 
-pub const TOOL_CATALOG: &[ToolSpec] = &[
-    ToolSpec {
-        name: "beholder_focus",
-        description: "Current Beholder focus: active target, capture state, request/failure counts, pinned items. Call this first.",
-    },
-    ToolSpec {
-        name: "beholder_requests",
-        description: "Compact request lines (id method path status ms). Default: failures plus pinned, newest window of 50. Pass serial to see only the requests captured from that device (several devices can be captured at once); without it every captured device is included.",
-    },
-    ToolSpec {
-        name: "beholder_request",
-        description: "Full detail of one exchange by id, bodies truncated by default.",
-    },
-    ToolSpec {
-        name: "beholder_console",
-        description: "Recent console (logcat) lines of the focus app, crashes always included.",
-    },
-    ToolSpec {
-        name: "beholder_to_curl",
-        description: "cURL replay command for one exchange by id.",
-    },
-    ToolSpec {
-        name: "beholder_locate",
-        description: "Locate where this request's endpoint appears in the current repo (ripgrep over cwd), returns file:line matches.",
-    },
-    ToolSpec {
-        name: "beholder_metrics",
-        description: "Session traffic metrics: lifetime totals (requests, failures, downloaded/uploaded wire bytes) plus top domains in the visible window with p95 latency. Call to answer data-usage or slowness questions.",
-    },
-    ToolSpec {
-        name: "beholder_snapshots",
-        description: "List saved metric snapshots (id, label, request count, downloaded bytes). Compare two via beholder_snapshot detail.",
-    },
-    ToolSpec {
-        name: "beholder_snapshot",
-        description: "Full detail of one saved metric snapshot by id: totals and per-domain breakdown.",
-    },
-    ToolSpec {
-        name: "beholder_db_query",
-        description: "Run a read-only SQL query (SELECT only; writes rejected) against a pulled device-DB snapshot. Only databases pulled while Beholder ran the agent bridge are available.",
-    },
-    ToolSpec {
-        name: "beholder_db_pull",
-        description: "List an app's databases on the device (omit db), or pull a fresh snapshot of one (pass db) so beholder_db_query can read it. Reads only; the device copy is never changed. Needs adb root, su or a debuggable app.",
-    },
-    ToolSpec {
-        name: "beholder_lab",
-        description: "The test lab folder set under [lab] in config.toml: its Argent e2e tests, their data (matrices/*.toml, each with a test, an app and [[rows]] of vars), environments, suites and action catalogs (catalog/*.toml) with reusable steps, feature scenarios and their run modes, each with a summary of its last run (counts and failed steps with reason and screenshot). Active runs are listed under runs, one per device serial (several devices can run at once), each with its phase, step and results so far. Pass row (and matrix when the row name repeats) or test to get every step of that last run with the requests each step sent and, when it failed, what the screen showed and any crash (evidence). A row var is a fixed string or a live rule Beholder resolves before each run: { live = 'label', db = 'app.db', sql = 'select ...' } takes the first cell of the query on a fresh database pull, { live = 'label', request = '/path', pick = 'items.0.id' } reads the newest captured response. To add data that meets a condition, find it with beholder_db_pull, beholder_db_query and beholder_requests, then write the rule into the matrix file.",
-    },
-    ToolSpec {
-        name: "beholder_lab_run",
-        description: "Start test lab runs on devices that are already online, one assignment per device, all in one environment. It works only when the person using Beholder set lab_runs = true under [agent] in config.toml. Each assignment takes a serial and one of: suite (suites/*.toml), scenarios (tests, suite folders and matrices, run in order), test, or matrix (add rows to run only some variants). The requests the environment blocks stay blocked; an agent cannot let them through. It returns as soon as the runs start: call beholder_lab to follow them under runs, then pass test, or matrix and row, to read a failure with its steps, what the screen showed and any crash.",
-    },
-    ToolSpec {
-        name: "beholder_lab_stop",
-        description: "Stop the test lab run of one device (serial), or every active run when serial is missing. It works only when lab_runs = true under [agent] in config.toml.",
-    },
-    ToolSpec {
-        name: "beholder_screenmap",
-        description: "Screen map of an app, built from taps and screen views and grown across capture sessions: its screens with the path of each screenshot (shot), the element tapped for each transition, elements tapped and not tapped per screen, and the steps from launch to each screen whose path is known. Defaults to the live app, or pass app for another mapped app; an app with no map is an error.",
-    },
-    ToolSpec {
-        name: "beholder_uitree",
-        description: "Current UI tree of a device screen: one line per meaningful node (class, resource id, text, content description, normalized tap point @(x,y) and flags), indented by nesting. Defaults to the target selected in Beholder, or pass serial. Pass screenshot=true to also save a PNG of the screen and get its path.",
-    },
-    ToolSpec {
-        name: "beholder_screenmaps",
-        description: "Lists the apps that have a screen map and the most recent capture sessions. Call it to find the app name for beholder_screenmap.",
-    },
-];
+pub static TOOL_CATALOG: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
+    beholder_mcp::catalog()
+        .iter()
+        .map(|t| ToolSpec {
+            name: t.name,
+            description: t.description,
+            permission: t.permission,
+        })
+        .collect()
+});
 
 pub fn catalog() -> &'static [ToolSpec] {
-    TOOL_CATALOG
+    &TOOL_CATALOG
+}
+
+type ReadPermissions = Box<dyn Fn() -> Vec<String> + Send + Sync>;
+type Execute = Box<dyn Fn(Action, Value) -> Result<Value, String> + Send + Sync>;
+
+#[derive(Default)]
+pub struct Bridge(OnceLock<(ReadPermissions, Execute)>);
+
+pub fn configured_permissions(mut controls: Vec<String>, lab_runs: bool) -> Vec<String> {
+    controls.retain(|name| {
+        name != "lab_runs"
+            && catalog()
+                .iter()
+                .any(|t| t.permission == Some(name.as_str()))
+    });
+    if lab_runs {
+        controls.push("lab_runs".into());
+    }
+    controls.sort();
+    controls.dedup();
+    controls
+}
+
+impl Bridge {
+    pub fn connect(
+        &self,
+        permissions: impl Fn() -> Vec<String> + Send + Sync + 'static,
+        execute: impl Fn(Action, Value) -> Result<Value, String> + Send + Sync + 'static,
+    ) {
+        let _ = self.0.set((Box::new(permissions), Box::new(execute)));
+    }
+
+    pub fn permissions(&self, lab_runs: bool) -> Vec<String> {
+        let controls = self.0.get().map(|(read, _)| read()).unwrap_or_default();
+        configured_permissions(controls, lab_runs)
+    }
+
+    pub(crate) fn call(&self, store: &crate::AgentStore, name: &str, args: Value) -> (u16, Value) {
+        let Some(tool) = beholder_mcp::tool(name) else {
+            return (404, json!({"error":"unknown tool"}));
+        };
+        let Some(action) = tool.action else {
+            return (404, json!({"error":"unsupported tool route"}));
+        };
+        if let Err(error) = tool.validate(&args) {
+            return (400, json!({"error":error}));
+        }
+        if let Some(module) = tool.permission {
+            if !self.permissions(false).iter().any(|key| key == module) {
+                return (
+                    403,
+                    json!({"error":format!("The user must allow {module} in [agent].controls in config.toml")}),
+                );
+            }
+        }
+        let result = match action {
+            Action::Capabilities => {
+                let allowed = self.permissions(store.lab_runs_allowed());
+                let blocked: Vec<_> = catalog()
+                    .iter()
+                    .filter_map(|t| {
+                        t.permission
+                            .filter(|p| !allowed.iter().any(|key| key == p))
+                            .map(|p| (t.name, p))
+                    })
+                    .collect();
+                Ok(
+                    json!({"permissions":allowed,"blocked":blocked.into_iter().collect::<std::collections::BTreeMap<_,_>>(),
+                    "desktop_connected":self.0.get().is_some(), "lab_configured":store.lab_path().is_some(),
+                    "mapping":store.mapping_session().is_some(), "capture":store.capture_on()}),
+                )
+            }
+            Action::LabProgress => store
+                .lab_progress()
+                .ok_or_else(|| "Configure [lab].dir first".to_string()),
+            Action::Databases => Ok(store.databases_json()),
+            Action::Schema => {
+                let field = |key: &str| args[key].as_str().unwrap_or_default();
+                store
+                    .database_path(field("serial"), field("pkg"), field("db"))
+                    .ok_or_else(|| "Pull this database first".to_string())
+                    .and_then(|path| {
+                        bh_db::open_snapshot_rw(std::path::Path::new(&path))
+                            .and_then(|db| bh_db::schema(&db))
+                            .map(|tables| json!({"tables":tables}))
+                            .map_err(|e| e.to_string())
+                    })
+            }
+            Action::ScreenRequests => {
+                let app = args["app"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| store.screenmap_app());
+                Ok(
+                    json!({"ids":store.screenmap_requests(&app,args["screen"].as_str().unwrap_or_default())}),
+                )
+            }
+            _ => match self.0.get() {
+                Some((_, execute)) => execute(action, args),
+                None => Err("The desktop control bridge is unavailable".into()),
+            },
+        };
+        match result {
+            Ok(value) => (200, value),
+            Err(error) => (400, json!({"error":error})),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const BEHOLDER_MCP_MAIN: &str = include_str!("../../beholder-mcp/src/main.rs");
-
-    fn quoted_tool_names(source: &str) -> Vec<&str> {
-        let mut names: Vec<&str> = Vec::new();
-        let mut rest = source;
-        while let Some(pos) = rest.find("\"beholder_") {
-            let after = &rest[pos + 1..];
-            let Some(end) = after.find('"') else { break };
-            names.push(&after[..end]);
-            rest = &rest[pos + 1 + end..];
-        }
-        names.sort_unstable();
-        names.dedup();
-        names
-    }
-
     #[test]
-    fn catalog_is_not_empty_and_names_are_unique() {
-        let names: Vec<&str> = TOOL_CATALOG.iter().map(|t| t.name).collect();
-        let mut sorted = names.clone();
-        sorted.sort_unstable();
-        sorted.dedup();
-        assert!(!TOOL_CATALOG.is_empty());
-        assert_eq!(names.len(), sorted.len());
-    }
-
-    #[test]
-    fn catalog_names_match_the_stdio_mcp_dispatch() {
-        let dispatch = quoted_tool_names(BEHOLDER_MCP_MAIN);
-        let mut catalog_names: Vec<&str> = TOOL_CATALOG.iter().map(|t| t.name).collect();
-        catalog_names.sort_unstable();
-        assert_eq!(catalog_names, dispatch);
-    }
-
-    #[test]
-    fn catalog_descriptions_match_the_stdio_mcp_descriptor() {
-        for tool in TOOL_CATALOG {
-            assert!(
-                BEHOLDER_MCP_MAIN.contains(tool.description),
-                "description drifted for {}",
-                tool.name
-            );
+    fn catalog_matches_every_stdio_schema_and_has_unique_names() {
+        let mut seen = std::collections::HashSet::new();
+        assert!(!catalog().is_empty());
+        for t in catalog() {
+            assert!(seen.insert(t.name));
+            let descriptor = beholder_mcp::tool(t.name).unwrap();
+            assert_eq!(descriptor.description, t.description);
+            assert_eq!(descriptor.input["type"], "object");
+            assert_eq!(descriptor.permission, t.permission);
         }
     }
 
     #[test]
-    fn catalog_serializes_name_and_description() {
-        let json = serde_json::to_value(catalog()).unwrap();
-        let first = &json.as_array().unwrap()[0];
-        assert_eq!(first["name"], "beholder_focus");
-        assert!(first["description"].as_str().unwrap().contains("focus"));
+    fn each_control_requires_its_own_grant_before_dispatch() {
+        use std::sync::{Arc, Mutex};
+        let store = crate::AgentStore::new(crate::AgentLimits::default());
+        let grants = Arc::new(Mutex::new(Vec::new()));
+        let current = grants.clone();
+        store.bridge.connect(
+            move || current.lock().unwrap().clone(),
+            |action, _| Ok(json!(format!("{action:?}"))),
+        );
+        let controls = [
+            (
+                "emulators",
+                Action::CreateAvd,
+                json!({"name":"a","image":"b","profile":"c"}),
+            ),
+            ("emulators", Action::CopyAvd, json!({"name":"a"})),
+            ("emulators", Action::LaunchAvd, json!({"name":"a"})),
+            ("capture", Action::StartCapture, json!({"serial":"a"})),
+            ("capture", Action::StopCapture, json!({"serial":"a"})),
+            ("console", Action::StartConsole, json!({"serial":"a"})),
+            ("console", Action::StopConsole, json!({"serial":"a"})),
+            (
+                "routes",
+                Action::RouteSet,
+                json!({"key":"a","enabled":false}),
+            ),
+            ("hosts", Action::HostSet, json!({"host":"a","enabled":true})),
+            (
+                "apks",
+                Action::ApkInstall,
+                json!({"serial":"a","name":"a.apk"}),
+            ),
+            ("doctor", Action::Doctor, json!({})),
+            ("lab_edit", Action::LabTest, json!({"name":"a"})),
+            (
+                "lab_edit",
+                Action::LabMatrix,
+                json!({"name":"a","test":"test"}),
+            ),
+            ("lab_edit", Action::LabSuite, json!({"name":"a"})),
+            (
+                "lab_edit",
+                Action::LabRows,
+                json!({"file":"a","rows":[{"name":"demo"}]}),
+            ),
+            (
+                "lab_edit",
+                Action::LabSaveSuite,
+                json!({"file":"a","scenarios":["test"]}),
+            ),
+            (
+                "database",
+                Action::Preview,
+                json!({"serial":"a","pkg":"example","db":"t","sql":"DELETE FROM t"}),
+            ),
+            (
+                "database",
+                Action::Apply,
+                json!({"serial":"a","pkg":"example","db":"t","review_id":"review"}),
+            ),
+        ];
+        let tools = beholder_mcp::catalog();
+        assert_eq!(
+            controls.len(),
+            tools
+                .iter()
+                .filter(|t| t.action.is_some() && t.permission.is_some())
+                .count()
+        );
+        for (module, action, args) in controls {
+            let tool = tools.iter().find(|t| t.action == Some(action)).unwrap();
+            assert_eq!(tool.permission, Some(module));
+            let request = || store.bridge.call(&store, tool.name, args.clone());
+            *grants.lock().unwrap() = tools
+                .iter()
+                .filter_map(|t| t.permission)
+                .filter(|&m| m != module)
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(request().0, 403, "{}", tool.name);
+            *grants.lock().unwrap() = vec![module.to_string()];
+            assert_eq!(request(), (200, json!(format!("{action:?}"))));
+            grants.lock().unwrap().clear();
+            assert_eq!(request().0, 403);
+        }
+    }
+
+    #[test]
+    fn modules_default_to_denied_and_revocation_is_immediate() {
+        use std::sync::{Arc, Mutex};
+        let store = crate::AgentStore::new(crate::AgentLimits::default());
+        let controls = Arc::new(Mutex::new(vec!["*".to_string(), "lab_runs".to_string()]));
+        let enabled = controls.clone();
+        store.bridge.connect(
+            move || enabled.lock().unwrap().clone(),
+            |op, _| {
+                assert_eq!(op, Action::LaunchAvd);
+                Ok(json!({"ok":true}))
+            },
+        );
+        let call = |name, args| store.bridge.call(&store, name, args);
+        let launch = || call("beholder_emulator_launch", json!({"name":"test"})).0;
+        assert_eq!(launch(), 403);
+        assert!(store.bridge.permissions(false).is_empty());
+        let (_, status) = call("beholder_capabilities", json!({}));
+        assert_eq!(status["blocked"]["beholder_lab_stop"], "lab_runs");
+        assert_eq!(status["blocked"]["beholder_db_apply"], "database");
+        controls.lock().unwrap().push("emulators".into());
+        assert_eq!(launch(), 200);
+        assert_eq!(
+            call("beholder_capture_start", json!({"serial":"test"})).0,
+            403
+        );
+        assert_eq!(
+            call(
+                "beholder_emulator_launch",
+                json!({"name":"test","command":"extra"})
+            )
+            .0,
+            400
+        );
+        assert_eq!(call("beholder_lab_stop", json!({"all":true})).0, 404);
+        assert_eq!(call("beholder_set_config", json!({})).0, 404);
+        controls.lock().unwrap().clear();
+        assert_eq!(launch(), 403);
     }
 }

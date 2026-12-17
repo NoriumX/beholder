@@ -2,195 +2,25 @@ use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const PROTOCOL_VERSION: &str = "2024-11-05";
+const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+fn negotiate(params: Option<&Value>) -> &str {
+    match params.and_then(|p| p["protocolVersion"].as_str()) {
+        Some(version) if PROTOCOLS.contains(&version) => version,
+        Some(_) => PROTOCOLS[0],
+        None => "2024-11-05",
+    }
+}
 
 fn tools_descriptor() -> Value {
-    json!({
-        "tools": [
-            {
-                "name": "beholder_focus",
-                "description": "Current Beholder focus: active target, capture state, request/failure counts, pinned items. Call this first.",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "beholder_requests",
-                "description": "Compact request lines (id method path status ms). Default: failures plus pinned, newest window of 50. Pass serial to see only the requests captured from that device (several devices can be captured at once); without it every captured device is included.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "status": { "type": "string", "enum": ["failed", "all"], "default": "failed" },
-                        "search": { "type": "string" },
-                        "host": { "type": "string" },
-                        "serial": { "type": "string" },
-                        "since_id": { "type": "integer", "default": 0 },
-                        "limit": { "type": "integer", "default": 50 }
-                    }
-                }
-            },
-            {
-                "name": "beholder_request",
-                "description": "Full detail of one exchange by id, bodies truncated by default.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "id": { "type": "integer" },
-                        "body": { "type": "string", "enum": ["truncated", "full"], "default": "truncated" }
-                    },
-                    "required": ["id"]
-                }
-            },
-            {
-                "name": "beholder_console",
-                "description": "Recent console (logcat) lines of the focus app, crashes always included.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "level": { "type": "string", "enum": ["Verbose", "Debug", "Info", "Warn", "Error", "Fatal"] },
-                        "search": { "type": "string" },
-                        "limit": { "type": "integer", "default": 100 }
-                    }
-                }
-            },
-            {
-                "name": "beholder_to_curl",
-                "description": "cURL replay command for one exchange by id.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "id": { "type": "integer" } },
-                    "required": ["id"]
-                }
-            },
-            {
-                "name": "beholder_locate",
-                "description": "Locate where this request's endpoint appears in the current repo (ripgrep over cwd), returns file:line matches.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "id": { "type": "integer" } },
-                    "required": ["id"]
-                }
-            },
-            {
-                "name": "beholder_metrics",
-                "description": "Session traffic metrics: lifetime totals (requests, failures, downloaded/uploaded wire bytes) plus top domains in the visible window with p95 latency. Call to answer data-usage or slowness questions.",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "beholder_snapshots",
-                "description": "List saved metric snapshots (id, label, request count, downloaded bytes). Compare two via beholder_snapshot detail.",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "beholder_snapshot",
-                "description": "Full detail of one saved metric snapshot by id: totals and per-domain breakdown.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "id": { "type": "string" } },
-                    "required": ["id"]
-                }
-            },
-            {
-                "name": "beholder_db_query",
-                "description": "Run a read-only SQL query (SELECT only; writes rejected) against a pulled device-DB snapshot. Only databases pulled while Beholder ran the agent bridge are available.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "serial": { "type": "string" },
-                        "pkg": { "type": "string" },
-                        "db": { "type": "string" },
-                        "sql": { "type": "string", "description": "SELECT statement" }
-                    },
-                    "required": ["serial", "pkg", "db", "sql"]
-                }
-            },
-            {
-                "name": "beholder_db_pull",
-                "description": "List an app's databases on the device (omit db), or pull a fresh snapshot of one (pass db) so beholder_db_query can read it. Reads only; the device copy is never changed. Needs adb root, su or a debuggable app.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "serial": { "type": "string" },
-                        "pkg": { "type": "string" },
-                        "db": { "type": "string" }
-                    },
-                    "required": ["serial", "pkg"]
-                }
-            },
-            {
-                "name": "beholder_lab",
-                "description": "The test lab folder set under [lab] in config.toml: its Argent e2e tests, their data (matrices/*.toml, each with a test, an app and [[rows]] of vars), environments, suites and action catalogs (catalog/*.toml) with reusable steps, feature scenarios and their run modes, each with a summary of its last run (counts and failed steps with reason and screenshot). Active runs are listed under runs, one per device serial (several devices can run at once), each with its phase, step and results so far. Pass row (and matrix when the row name repeats) or test to get every step of that last run with the requests each step sent and, when it failed, what the screen showed and any crash (evidence). A row var is a fixed string or a live rule Beholder resolves before each run: { live = 'label', db = 'app.db', sql = 'select ...' } takes the first cell of the query on a fresh database pull, { live = 'label', request = '/path', pick = 'items.0.id' } reads the newest captured response. To add data that meets a condition, find it with beholder_db_pull, beholder_db_query and beholder_requests, then write the rule into the matrix file.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "matrix": { "type": "string", "description": "matrix file, e.g. advisor-oe-plp" },
-                        "row": { "type": "string" },
-                        "test": { "type": "string", "description": "test path, e.g. .argent/e2e/app/flow.yaml" }
-                    }
-                }
-            },
-            {
-                "name": "beholder_lab_run",
-                "description": "Start test lab runs on devices that are already online, one assignment per device, all in one environment. It works only when the person using Beholder set lab_runs = true under [agent] in config.toml. Each assignment takes a serial and one of: suite (suites/*.toml), scenarios (tests, suite folders and matrices, run in order), test, or matrix (add rows to run only some variants). The requests the environment blocks stay blocked; an agent cannot let them through. It returns as soon as the runs start: call beholder_lab to follow them under runs, then pass test, or matrix and row, to read a failure with its steps, what the screen showed and any crash.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "environment": { "type": "string", "description": "environment file, e.g. environments/qa.toml" },
-                        "assignments": {
-                            "type": "array",
-                            "minItems": 1,
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "serial": { "type": "string" },
-                                    "suite": { "type": "string" },
-                                    "scenarios": { "type": "array", "items": { "type": "string" } },
-                                    "test": { "type": "string" },
-                                    "matrix": { "type": "string" },
-                                    "rows": { "type": "array", "items": { "type": "string" } }
-                                },
-                                "required": ["serial"]
-                            }
-                        }
-                    },
-                    "required": ["environment", "assignments"]
-                }
-            },
-            {
-                "name": "beholder_lab_stop",
-                "description": "Stop the test lab run of one device (serial), or every active run when serial is missing. It works only when lab_runs = true under [agent] in config.toml.",
-                "inputSchema": { "type": "object", "properties": { "serial": { "type": "string" } } }
-            },
-            {
-                "name": "beholder_screenmap",
-                "description": "Screen map of an app, built from taps and screen views and grown across capture sessions: its screens with the path of each screenshot (shot), the element tapped for each transition, elements tapped and not tapped per screen, and the steps from launch to each screen whose path is known. Defaults to the live app, or pass app for another mapped app; an app with no map is an error.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "app": { "type": "string" } }
-                }
-            },
-            {
-                "name": "beholder_uitree",
-                "description": "Current UI tree of a device screen: one line per meaningful node (class, resource id, text, content description, normalized tap point @(x,y) and flags), indented by nesting. Defaults to the target selected in Beholder, or pass serial. Pass screenshot=true to also save a PNG of the screen and get its path.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "serial": { "type": "string" },
-                        "screenshot": { "type": "boolean", "default": false }
-                    }
-                }
-            },
-            {
-                "name": "beholder_screenmaps",
-                "description": "Lists the apps that have a screen map and the most recent capture sessions. Call it to find the app name for beholder_screenmap.",
-                "inputSchema": { "type": "object", "properties": {} }
-            }
-        ]
-    })
+    json!({ "tools": beholder_mcp::catalog() })
 }
 
 async fn handle_message(method: &str, params: Option<Value>) -> Result<Value, Value> {
     match method {
         "initialize" => Ok(json!({
-            "protocolVersion": PROTOCOL_VERSION,
+            "protocolVersion": negotiate(params.as_ref()),
+            "instructions": "Start with beholder_capabilities, then beholder_devices. A listed tool can require an explicit local grant. Respect blocked modules and select a serial before changing a device.",
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "beholder-mcp", "version": env!("CARGO_PKG_VERSION") }
         })),
@@ -235,6 +65,12 @@ fn screenmap_path(args: &Value) -> String {
 }
 
 async fn tool_call(name: &str, args: &Value) -> Result<String, String> {
+    if let Some(spec) = beholder_mcp::tool(name) {
+        spec.validate(args)?;
+        if spec.action.is_some() {
+            return api_post(&format!("/tools/{name}"), args).await.map(|v| v.to_string());
+        }
+    }
     let id = args.get("id").and_then(Value::as_i64).unwrap_or(0);
     match name {
         "beholder_focus" => api_get("/focus").await.map(|v| v.to_string()),
@@ -488,6 +324,19 @@ async fn handle_line(line: &str) -> Option<Value> {
             "error": { "code": -32700, "message": "Parse error" }
         }));
     };
+    if let Some(batch) = msg.as_array() {
+        let mut replies = Vec::new();
+        for request in batch {
+            if let Some(reply) = handle_request(request).await {
+                replies.push(reply);
+            }
+        }
+        return (!replies.is_empty()).then_some(Value::Array(replies));
+    }
+    handle_request(&msg).await
+}
+
+async fn handle_request(msg: &Value) -> Option<Value> {
     let id = msg.get("id")?.clone();
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("").to_string();
     let params = msg.get("params").cloned();
@@ -564,21 +413,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn negotiates_known_clients_and_offers_a_supported_fallback() {
+        for version in PROTOCOLS {
+            let reply = handle_message("initialize", Some(json!({"protocolVersion":version}))).await.unwrap();
+            assert_eq!(reply["protocolVersion"], version);
+        }
+        assert_eq!(negotiate(Some(&json!({"protocolVersion":"unknown"}))), PROTOCOLS[0]);
+        let batch = handle_line(r#"[{"method":"notifications/initialized"},{"id":42,"method":"ping"}]"#).await;
+        assert_eq!(batch, Some(json!([{"jsonrpc":"2.0","id":42,"result":{}}])));
+    }
+
+    #[tokio::test]
     async fn ping_returns_empty_object() {
         let res = handle_message("ping", None).await.unwrap();
         assert_eq!(res, json!({}));
     }
 
     #[tokio::test]
-    async fn tools_list_has_seventeen_tools() {
+    async fn tools_list_preserves_the_original_tools_and_includes_every_control() {
         let res = handle_message("tools/list", None).await.unwrap();
         let tools = res["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 17);
+        assert_eq!(tools.len(), beholder_mcp::catalog().len());
         let names: Vec<&str> = tools
             .iter()
             .filter_map(|t| t.get("name").and_then(Value::as_str))
             .collect();
         for expected in [
+            "beholder_capabilities",
+            "beholder_devices",
+            "beholder_capture_start",
+            "beholder_db_apply",
+            "beholder_lab_progress",
             "beholder_focus",
             "beholder_requests",
             "beholder_request",

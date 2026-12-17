@@ -58,7 +58,6 @@ impl RouteLeases {
         }
     }
 
-    #[cfg(test)]
     pub fn holders(&self) -> usize {
         self.holders
     }

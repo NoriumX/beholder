@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "beholder-mcp"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -371,6 +371,7 @@ dependencies = [
 name = "bh-agent"
 version = "0.4.0"
 dependencies = [
+ "beholder-mcp",
  "bh-console",
  "bh-core",
  "bh-db",

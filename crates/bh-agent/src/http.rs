@@ -197,6 +197,16 @@ async fn handle(mut stream: TcpStream, store: Arc<AgentStore>, token: String) ->
 async fn route_post(store: &Arc<AgentStore>, target: &str, body: &str) -> (u16, Value) {
     let path = target.split('?').next().unwrap_or(&target);
     match path {
+        route if route.starts_with("/tools/") => {
+            let Ok(args) = serde_json::from_str::<Value>(body) else {
+                return (400, json!({"error":"invalid_json"}));
+            };
+            let name = route["/tools/".len()..].to_owned();
+            let store = store.clone();
+            tokio::task::spawn_blocking(move || store.bridge.call(&store, &name, args))
+                .await
+                .unwrap_or_else(|_| (500, json!({"error":"internal"})))
+        }
         "/db/query" => {
             let store = store.clone();
             let body = body.to_string();
@@ -232,6 +242,9 @@ fn route_lab_control(store: &AgentStore, path: &str, body: &str) -> (u16, Value)
     let outcome = if path == "/lab/run" {
         store.start_lab(request)
     } else {
+        if let Err(error) = beholder_mcp::tool("beholder_lab_stop").unwrap().validate(&request) {
+            return (400, json!({"error": error}));
+        }
         store.stop_lab_runs(request["serial"].as_str()).map(|pids| pids.into_iter().for_each(crate::lab::stop))
     };
     match outcome {
@@ -286,6 +299,7 @@ async fn respond(mut stream: TcpStream, status: u16, body: &Value) -> std::io::R
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         _ => "Error",
@@ -338,8 +352,8 @@ fn route(store: &AgentStore, target: &str) -> (u16, Value) {
         }
         "/snapshots" => (200, store.snapshots_json()),
         p if p.starts_with("/snapshots/") => {
-            let id = p.trim_start_matches("/snapshots/");
-            match (id.is_empty(), store.snapshot_detail(id)) {
+            let id = pct_decode(p.trim_start_matches("/snapshots/"));
+            match (id.is_empty(), store.snapshot_detail(&id)) {
                 (false, Some(detail)) => (200, detail),
                 _ => (404, json!({ "error": "not_found" })),
             }
@@ -560,13 +574,15 @@ mod tests {
         store.set_snapshots(serde_json::json!([
             {"id":"s1","label":"L","createdAt":5,"totals":{"wireBytesIn":10,"count":1},"domains":[],"coverage":{"captured":1,"total":1}}
         ]));
-        let server = serve_with(store, "127.0.0.1:0", "tok", None).await.unwrap();
+        let server = serve_with(store.clone(), "127.0.0.1:0", "tok", None).await.unwrap();
         let (status, body) = get(server.port, "tok", "/snapshots").await;
         assert_eq!(status, 200);
         assert_eq!(body["snapshots"][0]["id"], "s1");
         let (status, body) = get(server.port, "tok", "/snapshots/s1").await;
         assert_eq!(status, 200);
         assert_eq!(body["label"], "L");
+        store.set_snapshots(json!([{"id":"snap 2"}]));
+        assert_eq!(get(server.port, "tok", "/snapshots/snap%202").await.0, 200);
         let (status, _) = get(server.port, "tok", "/snapshots/zz").await;
         assert_eq!(status, 404);
         server.shutdown().await;
@@ -964,6 +980,41 @@ mod tests {
         let (status, body) = get(server.port, "tok", "/uitree?serial=other").await;
         assert_eq!(status, 400);
         assert_eq!(body["error"], "adb: device 'other' not found");
+        server.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn tool_endpoints_enforce_auth_and_module_grants() {
+        let store = store_with_one();
+        store.bridge.connect(Vec::new, |_,_| panic!("not authorized"));
+        let server = serve_with(store, "127.0.0.1:0", "tok", None).await.unwrap();
+        let path = "/tools/beholder_capabilities";
+        assert_eq!(post(server.port,"wrong",path,"{}").await.0,401);
+        let (status, result) = post(server.port,"tok",path,"{}").await;
+        assert_eq!(status,200);
+        assert_eq!(result["blocked"]["beholder_capture_stop"],"capture");
+        assert_eq!(post(server.port,"tok","/tools/beholder_capture_stop",r#"{"serial":"emu"}"#).await.0,403);
+        assert_eq!(post(server.port,"tok","/tools/beholder_devices","not-json").await.0,400);
+        server.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn stopping_multiple_runs_requires_an_explicit_all_flag() {
+        let store = store_with_one();
+        store.set_lab_runner(|| true, |_| Ok(()));
+        for serial in ["a", "b"] {
+            store.try_start_lab_run(Some(serial), json!({})).unwrap();
+        }
+        let server = serve_with(store.clone(), "127.0.0.1:0", "tok", None).await.unwrap();
+        for args in [json!({}), json!({"all":false}), json!({"serial":null}), json!({"serial":123}), json!({"serial":""}), json!({"serial":"  "}), json!({"serial":"a","all":true}), json!({"device":"a"})] {
+            let (status, _) = post(server.port, "tok", "/lab/stop", &args.to_string()).await;
+            assert_eq!(status, 400, "{args}");
+            assert!(!store.lab_run_stopped("a") && !store.lab_run_stopped("b"));
+        }
+        assert_eq!(post(server.port, "tok", "/lab/stop", r#"{"serial":"a"}"#).await.0, 200);
+        assert!(store.lab_run_stopped("a") && !store.lab_run_stopped("b"));
+        assert_eq!(post(server.port, "tok", "/lab/stop", r#"{"all":true}"#).await.0, 200);
+        assert!(store.lab_run_stopped("b"));
         server.shutdown().await;
     }
 

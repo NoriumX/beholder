@@ -23,6 +23,7 @@ impl RetryPolicy for FixedRetryPolicy {
 }
 
 pub struct SessionHandle {
+    pub serial: String,
     stop: Arc<AtomicBool>,
     filter: Arc<RwLock<LogFilter>>,
 }
@@ -78,6 +79,7 @@ impl LogSession {
         let stop = Arc::new(AtomicBool::new(false));
         let shared_filter = Arc::new(RwLock::new(filter));
         let handle = SessionHandle {
+            serial: serial.clone(),
             stop: stop.clone(),
             filter: shared_filter.clone(),
         };

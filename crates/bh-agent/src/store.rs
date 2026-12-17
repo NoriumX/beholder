@@ -451,6 +451,7 @@ impl std::ops::Deref for LabSlot {
 }
 
 pub struct AgentStore {
+    pub bridge: crate::tools::Bridge,
     screenmap_options: Mutex<ScreenmapOptions>,
     screen_hook: Mutex<Option<ScreenHook>>,
     mapping_epoch: AtomicU64,
@@ -478,6 +479,7 @@ pub struct AgentStore {
 impl AgentStore {
     pub fn new(limits: AgentLimits) -> Self {
         AgentStore {
+            bridge: Default::default(),
             screenmap_options: Mutex::new(Box::new(bh_screenmap::Options::default)),
             screen_hook: Mutex::new(None),
             mapping_epoch: AtomicU64::new(0),
@@ -576,6 +578,12 @@ impl AgentStore {
         self.lab_runs.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, r)| r["done"] != true).count()
     }
 
+    pub fn device_busy(&self, serial: &str) -> bool {
+        self.lab_runs.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(key, run)| {
+            run["done"] != true && (key.is_empty() || key == serial || run["device"] == serial)
+        })
+    }
+
     pub fn lab_device_taken(&self, own_key: &str, serial: &str) -> bool {
         self.lab_runs
             .lock()
@@ -602,7 +610,10 @@ impl AgentStore {
 
     pub fn stop_lab_runs(&self, serial: Option<&str>) -> Result<Vec<u32>, String> {
         let mut runs = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
-        let wanted = serial.filter(|s| !s.is_empty());
+        if serial.is_some_and(|s| s.trim().is_empty()) {
+            return Err("pass a nonempty device serial".into());
+        }
+        let wanted = serial;
         let on = |key: &str, run: &Value, serial: &str| key == serial || run["device"] == serial;
         if let Some(wanted) = wanted {
             if !runs.iter().any(|(k, r)| r["done"] != true && on(k, r, wanted)) {
@@ -1116,6 +1127,10 @@ impl AgentStore {
         f.avd = avd;
     }
 
+    pub fn capture_on(&self) -> bool {
+        self.focus.lock().unwrap().capture_on
+    }
+
     pub fn set_capture(&self, on: bool) {
         self.focus.lock().unwrap().capture_on = on;
     }
@@ -1477,6 +1492,8 @@ mod tests {
         s.update_lab_run_at("a", |r| r["pid"] = json!(11));
         s.update_lab_run_at("b", |r| r["pid"] = json!(22));
         assert!(s.stop_lab_runs(Some("c")).is_err());
+        assert!(s.stop_lab_runs(Some("")).is_err());
+        assert!(!s.lab_run_stopped("a") && !s.lab_run_stopped("b"));
         assert_eq!(s.stop_lab_runs(Some("a")).unwrap(), vec![11]);
         assert!(s.lab_run_stopped("a") && !s.lab_run_stopped("b"));
         assert_eq!(s.stop_lab_runs(None).unwrap().len(), 2);
@@ -1523,6 +1540,15 @@ mod tests {
         let rows = s.query_requests(&only_b);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, 2);
+    }
+
+    #[test]
+    fn default_run_blocks_device_changes_until_it_finishes() {
+        let s = AgentStore::new(AgentLimits::default());
+        s.try_start_lab_run(None, run(json!({}))).unwrap();
+        assert!(s.device_busy("emulator-5554"));
+        s.finish_lab_run("");
+        assert!(!s.device_busy("emulator-5554"));
     }
 
     #[test]

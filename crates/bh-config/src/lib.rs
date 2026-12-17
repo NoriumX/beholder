@@ -97,6 +97,8 @@ pub struct AgentConfig {
     pub console_lines: usize,
     #[serde(default)]
     pub lab_runs: bool,
+    #[serde(default)]
+    pub controls: Vec<String>,
 }
 
 fn default_agent_enabled() -> bool {
@@ -124,6 +126,7 @@ impl Default for AgentConfig {
             ring_requests: default_ring_requests(),
             console_lines: default_console_lines(),
             lab_runs: false,
+            controls: Vec::new(),
         }
     }
 }
@@ -732,6 +735,11 @@ mod tests {
         assert_eq!(loaded.agent, AgentConfig::default());
         assert!(loaded.agent.enabled);
         assert_eq!(loaded.agent.bind, "127.0.0.1:0");
+        assert!(loaded.agent.controls.is_empty());
+        std::fs::write(config_path(&dir), "[agent]\ncontrols = ['lab_edit', 'database']\n").unwrap();
+        let loaded = load(&dir).unwrap();
+        assert_eq!(loaded.agent.controls, ["lab_edit", "database"]);
+        assert!(!loaded.agent.lab_runs);
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -109,7 +109,7 @@ pub fn run() {
             if let Ok(dir) = app.path().app_local_data_dir() {
                 let handle = app.handle().clone();
                 agent_store.set_lab_runner(
-                    move || bh_config::load(&dir).is_ok_and(|c| c.agent.lab_runs),
+                    move || bh_config::load(&dir).is_ok_and(|c| c.agent.enabled && c.agent.lab_runs),
                     move |request| commands::lab::run_for_agent(&handle, request),
                 );
             }
@@ -193,6 +193,7 @@ pub fn run() {
                 server: tokio::sync::Mutex::new(agent_server),
                 token: agent_token,
             });
+            commands::controls::connect(app.handle());
             commands::agent::spawn_agent_connections_task(app.handle().clone());
             tauri::async_runtime::spawn(commands::share::run(app.handle().clone()));
 
@@ -354,6 +355,7 @@ pub fn run() {
             commands::agent::agent_sync_snapshots,
             commands::agent::agent_set_focus_app,
             commands::agent::agent_set_enabled,
+            commands::agent::agent_set_permission,
             commands::agent::agent_bridge_status,
             commands::agent::agent_mcp_config,
             commands::db::list_app_databases,
@@ -448,6 +450,9 @@ fn spawn_config_watcher(app: tauri::AppHandle, dir: std::path::PathBuf) {
         if let Ok(config) = bh_config::load(&dir) {
             if let Some(state) = app.try_state::<state::AppState>() {
                 state.apply_host_rules(&config.proxy);
+            }
+            if let Some(agent) = app.try_state::<state::AgentState>() {
+                let _ = tauri::async_runtime::block_on(commands::agent::sync_enabled(&agent, &config.agent));
             }
             let _ = app.emit("config-changed", &config);
             tauri::async_runtime::spawn(commands::share::reload_from_config(

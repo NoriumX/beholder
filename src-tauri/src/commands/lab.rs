@@ -462,6 +462,21 @@ fn agent_assignments(request: Value) -> Result<Vec<Assignment>, String> {
     if run.environment.trim().is_empty() {
         return Err("pass an environment: it names the requests that stay blocked".into());
     }
+    if run.assignments.is_empty() {
+        return Err("pass at least one assignment".into());
+    }
+    for a in &run.assignments {
+        let selectors = [a.matrix.is_some(), a.suite.is_some(), a.test.is_some(), a.scenarios.is_some()];
+        if selectors.iter().filter(|v| **v).count() != 1
+            || (!a.rows.is_empty() && a.matrix.is_none())
+            || a.scenarios.as_ref().is_some_and(|s| s.is_empty())
+            || a.serial.trim().is_empty()
+            || a.matrix.iter().chain(&a.suite).chain(&a.test).chain(&a.rows)
+                .chain(a.scenarios.iter().flatten()).any(|s| s.trim().is_empty())
+        {
+            return Err("Each device needs a serial and exactly one of suite, scenarios, test or matrix. Only matrix accepts rows.".into());
+        }
+    }
     let assign = |a: AgentAssignment| {
         let (matrix, matrices) = match a.matrix {
             Some(matrix) if a.rows.is_empty() => (None, Some(vec![matrix])),
@@ -472,9 +487,33 @@ fn agent_assignments(request: Value) -> Result<Vec<Assignment>, String> {
     Ok(run.assignments.into_iter().map(assign).collect())
 }
 
+fn split_agent_suites(dir: &Path, assignments: &mut [Assignment]) -> Result<(), String> {
+    let mut groups = std::collections::BTreeMap::<String, Vec<usize>>::new();
+    for (i, a) in assignments.iter().enumerate() {
+        if let Some(suite) = &a.suite {
+            groups.entry(suite.clone()).or_default().push(i);
+        }
+    }
+    for (suite, indices) in groups {
+        if indices.len() < 2 { continue; }
+        let scenarios = bh_agent::lab_suite::scenarios(dir, &suite)?;
+        if scenarios.len() < indices.len() {
+            return Err(format!("{suite} has fewer scenarios than assigned devices"));
+        }
+        for (position, scenario) in scenarios.into_iter().enumerate() {
+            let slot = indices[position % indices.len()];
+            assignments[slot].matrices.get_or_insert_with(Vec::new).push(scenario);
+        }
+    }
+    Ok(())
+}
+
 pub fn run_for_agent(app: &tauri::AppHandle, request: Value) -> Result<(), String> {
-    let assignments = agent_assignments(request)?;
-    tauri::async_runtime::block_on(lab_run_parallel(app.clone(), app.state(), app.state(), assignments))
+    let mut assignments = agent_assignments(request)?;
+    split_agent_suites(&lab_dir(&app.state::<AgentState>().store)?, &mut assignments)?;
+    tauri::async_runtime::block_on(lab_run_parallel(app.clone(), app.state(), app.state(), assignments))?;
+    let _ = app.emit("agent-changed", "lab");
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1719,12 +1758,29 @@ mod tests {
     }
 
     #[test]
+    fn agent_suite_scenarios_are_assigned_once_across_devices() {
+        let dir = suite_dir("agent-shard", "tests: [a]\n");
+        std::fs::create_dir_all(dir.join("suites")).unwrap();
+        std::fs::write(dir.join("suites/shop.toml"), "scenarios = ['a','b','c']").unwrap();
+        let mut assignments = agent_assignments(json!({"environment":"qa","assignments":[
+            {"serial":"one","suite":"shop"},{"serial":"two","suite":"shop"}
+        ]})).unwrap();
+        split_agent_suites(&dir, &mut assignments).unwrap();
+        assert_eq!(assignments[0].matrices.as_ref().unwrap(), &["a","c"]);
+        assert_eq!(assignments[1].matrices.as_ref().unwrap(), &["b"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn an_agent_names_the_environment_and_cannot_let_writes_through() {
         let request = |extra: Value| {
             let mut assignment = json!({ "serial": "emulator-5554" });
             assignment.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             json!({ "environment": "environments/qa.toml", "assignments": [assignment] })
         };
+        for bad in [json!({}), json!({"matrix":"a","test":"b"}), json!({"suite":"a","scenarios":["b"]}), json!({"test":"a","rows":["x"]}), json!({"scenarios":[]})] {
+            assert!(agent_assignments(request(bad)).is_err());
+        }
         let all_rows = agent_assignments(request(json!({ "matrix": "matrices/cart.toml" }))).unwrap();
         assert_eq!((&all_rows[0].matrix, all_rows[0].matrices.as_deref()), (&None, Some(&["matrices/cart.toml".to_string()][..])));
         assert_eq!(all_rows[0].environment.as_deref(), Some("environments/qa.toml"));
