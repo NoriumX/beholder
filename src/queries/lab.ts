@@ -4,13 +4,35 @@ import type { Lab, LabArgent, LabReadyCheck, LabRunOptions } from "../features/l
 
 export const labQueryKey = ["lab"] as const;
 
-export function useLab() {
+type Progress = Pick<Lab, "dir" | "running" | "runs">;
+
+export async function readLab(previous?: Lab | null): Promise<Lab | null> {
+  const runs = previous?.runs;
+  if (previous && runs?.some((r) => !r.done)) {
+    const progress = await invoke<Progress | null>("lab_progress");
+    if (progress?.dir === previous.dir && progress.runs?.length === runs.length &&
+      progress.runs.every((run, i) => {
+        const last = runs[i];
+        return run.serial === last.serial && run.startedAt === last.startedAt &&
+          run.done === last.done && run.results?.length === last.results?.length;
+      })) {
+      return { ...previous, running: progress.running, runs: progress.runs };
+    }
+  }
+  return invoke<Lab | null>("lab_read");
+}
+
+export function useLab(live = false) {
   return useQuery({
     queryKey: labQueryKey,
-    queryFn: () => invoke<Lab | null>("lab_read"),
-    refetchInterval: (query) => ((query.state.data?.runs ?? []).some((r) => !r.done) ? 1000 : false),
-    refetchIntervalInBackground: true,
-    refetchOnWindowFocus: true,
+    queryFn: ({ client }) => {
+      const cached = client.getQueryState<Lab | null>(labQueryKey);
+      return readLab(live && !cached?.isInvalidated ? cached?.data : undefined);
+    },
+    refetchInterval: (query) => (live && query.state.data?.runs?.some((r) => !r.done) ? 1000 : false),
+    refetchOnMount: live ? "always" : true,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: (query) => live && query.state.data?.runs?.some((r) => !r.done) ? "always" : true,
     placeholderData: keepPreviousData,
     retry: 0,
   });
@@ -28,9 +50,10 @@ export interface LabRunArgs {
   allowWrites?: boolean;
 }
 
-export function useLabArgent() {
+export function useLabArgent(enabled = true) {
   return useQuery({
     queryKey: ["lab", "argent"],
+    enabled,
     queryFn: () => invoke<LabArgent>("lab_argent"),
     staleTime: 60_000,
     retry: 0,

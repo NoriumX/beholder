@@ -123,7 +123,9 @@ export function NewAction(props: Props) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [steps, setSteps] = useState<CatalogStep[]>([newStep()]);
-  const map = useScreenMap(module.app).data?.map;
+  const [useSaved, setUseSaved] = useState(false);
+  const saved = useScreenMap(module.app, false, useSaved);
+  const map = useSaved ? saved.data?.map : undefined;
   const screens = map?.app === module.app ? map.screens : [];
   const states = [...new Set([...module.actions.flatMap((a) => [a.from, a.to]), ...screens.map((s) => s.name)])];
   const ids = [...new Set(screens.flatMap((s) => s.elements.filter((e) => e.kind === "testId").map((e) => e.id)))];
@@ -143,6 +145,8 @@ export function NewAction(props: Props) {
         <datalist id="catalog-states">{states.map((s) => <option key={s} value={s} />)}</datalist>
         <datalist id="catalog-ids">{ids.map((s) => <option key={s} value={s} />)}</datalist>
       </div>
+      {!useSaved && <Button size="sm" onClick={() => setUseSaved(true)}>Suggest IDs from saved map</Button>}
+      {useSaved && !ids.length && <p className="text-[12px] text-muted">{saved.isPending ? "Loading saved IDs…" : "No saved testIDs available."}</p>}
       <p className="text-[12px] text-muted">{ids.length ? ids.length + " testIDs from Screen map. " : ""}Every step checks visibility. Finish with a check. Keep credentials out of actions.</p>
       {steps.map((s, i) => {
         const kind = s.tap ? "tap" : s.type_var != null ? "type" : s.equals_var != null ? "parameter" : "check";

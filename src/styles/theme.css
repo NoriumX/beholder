@@ -417,7 +417,7 @@ body {
 }
 
 .anim-view-enter {
-  animation: view-enter 240ms var(--ease-out) backwards;
+  animation: view-enter var(--dur-fast) var(--ease-out) backwards;
 }
 
 @keyframes view-enter {

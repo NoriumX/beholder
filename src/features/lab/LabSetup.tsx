@@ -461,7 +461,7 @@ export function LabSetup() {
   const hide = useLabSetup((s) => s.hide);
   const serial = useTraffic((s) => s.targetSerial);
   const labQuery = useLab();
-  const argent = useLabArgent();
+  const argent = useLabArgent(open);
   const [step, setStep] = useState(0);
   const [picked, setEnvFile] = useState<string | null>(null);
   const active = useRunEnvironment(labQuery.data?.environments ?? []);

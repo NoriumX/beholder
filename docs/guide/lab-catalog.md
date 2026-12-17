@@ -12,7 +12,7 @@ A catalog module groups reusable actions and scenarios for one Android app. A sc
 
 The foreground package is verified. The starting conditions are instructions for the tester. Declare explicit checks for the screen and data that must be present. A passing check on a prepared screen covers that screen alone.
 
-Expand **Screen Map** in the last result to compare the distinct IDs that passed visibility checks with the current map for this package. Unique IDs occur on one named screen. Shared IDs appear on multiple screens and may need a second check to identify the right one. For missing IDs, capture the screen or verify that the ID is still current. Failed checks, text labels and unnamed screens do not add matches. The comparison cannot establish which screens the run visited.
+Choose **Compare with saved Screen Map** in the last result if needed, then expand **Screen Map** to compare the distinct IDs that passed visibility checks with the current map for this package. Unique IDs occur on one named screen. Shared IDs appear on multiple screens and may need a second check to identify the right one. For missing IDs, capture the screen or verify that the ID is still current. Failed checks, text labels and unnamed screens do not add matches. The comparison cannot establish which screens the run visited.
 
 ## Run checks together
 
@@ -182,6 +182,12 @@ See the [delivery plan](./lab-roadmap) for fixture isolation, wider coverage, pe
 
 ## Several devices at once
 
-The Lab runs one test run per device at the same time. Open a suite and use Run on several devices to give each online device a suite; a suite picked on more than one device is split between them so they finish at about the same time. Each run shows its device, phase and counts on the Lab page and in `beholder_lab`, and can be stopped on its own.
+Open a suite and select devices in **Devices**. Select one for tests that depend on each other. Select several to split independent scenarios. **Add emulators** lets you launch up to four stopped AVDs or [create several](./emulators#creating-a-beholder-ready-emulator) without leaving the suite. New devices are selected after boot. Check the assignments before starting.
+
+Each device starts with the open suite. Assign the same suite to several devices to split its scenarios, or select a different suite on each row. Matrices and folders stay together. Each device keeps the suite order. The device list shows availability, suite, estimated work, current step and result. Time estimates use past run times or step counts. They exclude setup and Android boot time. If a device has no work, deselect it or choose another suite.
+
+Lab reads run progress while the view is visible and work is active. The device list never captures or streams emulator screens. Screen map recording requires a separate explicit action.
+
+Select **Run on 2 devices** for a two-device plan. The button reflects your selection. Each row shows the current phase, step and elapsed time. Choose **Stop** on a row or **Stop all** for the group. To run one test, use **Run** beside it with one device selected, or **Run on…** to choose a device. If the environment specifies a stopped emulator, **Start & run** boots it and runs the suite. The same progress is available in `beholder_lab`.
 
 Each device gets its own capture: its own proxy port and device proxy setting, its own request protection and update-check reading, and requests tagged with the device serial. Runs that turn on local routes can overlap when they ask for the same routes; a different set is rejected with a message naming the routes in use, and the routes return to their previous state when the last run ends. Runs on a clean emulator and catalog runs need the whole app and cannot overlap with others. Beholder rejects a start that conflicts and names the device or routes in the way. Each test writes its report to its own folder, so a test cannot be assigned to two devices at once. A suite folder from Argent (with a `suite.config.yaml`) can be listed in a suite and runs its tests in order.

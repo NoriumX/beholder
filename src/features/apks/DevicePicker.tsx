@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Smartphone,
 } from "lucide-react";
+import { resolveEmulator } from "../emulators/provision";
 import { invoke } from "../../lib/tauri";
 import { qError } from "../../lib/query";
 import { useDropdownPosition } from "../../components/ui/popover";
@@ -21,13 +22,6 @@ import {
   type RunningDeviceOption,
   type StoppedAvdOption,
 } from "./deviceOptions";
-
-const RESOLVE_TIMEOUT_MS = 30_000;
-const RESOLVE_INTERVAL_MS = 2_000;
-
-function sleep(ms: number) {
-  return new Promise((r) => setTimeout(r, ms));
-}
 
 function errorText(e: unknown): string {
   return String(e).replace(/^Error: /, "");
@@ -80,19 +74,7 @@ export function DevicePicker({
     setBoot((cur) => applyBootEvent(cur, { type: "start", avdName: name }));
     try {
       await invoke("launch_avd", { name });
-      let resolved: string | null = null;
-      const started = Date.now();
-      while (Date.now() - started < RESOLVE_TIMEOUT_MS) {
-        try {
-          resolved = await invoke<string>("resolve_serial_for_avd", { name });
-          break;
-        } catch {
-          await sleep(RESOLVE_INTERVAL_MS);
-        }
-      }
-      if (!resolved) {
-        throw new Error("emulator never became visible to adb — is the emulator window opening?");
-      }
+      const resolved = await resolveEmulator(name);
       await invoke("wait_booted", { serial: resolved });
       setBoot((cur) => applyBootEvent(cur, { type: "reset" }));
       await refresh();

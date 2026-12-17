@@ -1,5 +1,7 @@
 import type { LabAssignment } from "../../queries/lab";
-import type { LabSuite } from "./types";
+import type { Device } from "../../store/types";
+import { directTests, isBusyOn, scenarioMs } from "./summary";
+import type { Lab, LabSuite } from "./types";
 
 export function buildAssignments(choices: Record<string, string>, suites: LabSuite[], extra: Pick<LabAssignment, "environment" | "allowWrites">, runnable: (scenario: string) => boolean = () => true, cost: (scenario: string) => number = () => 1): LabAssignment[] {
   const bySuite = new Map<string, string[]>();
@@ -19,10 +21,11 @@ export function buildAssignments(choices: Record<string, string>, suites: LabSui
     }
     const load = serials.map(() => 0);
     const owner = new Map<string, number>();
-    for (const scenario of [...scenarios].sort((a, b) => cost(b) - cost(a))) {
+    const weighted = scenarios.map((scenario) => ({ scenario, ms: Math.max(1, cost(scenario)) }));
+    for (const { scenario, ms } of weighted.sort((a, b) => b.ms - a.ms)) {
       const lightest = load.indexOf(Math.min(...load));
       owner.set(scenario, lightest);
-      load[lightest] += cost(scenario);
+      load[lightest] += ms;
     }
     serials.forEach((serial, i) => {
       const matrices = scenarios.filter((scenario) => owner.get(scenario) === i);
@@ -30,4 +33,31 @@ export function buildAssignments(choices: Record<string, string>, suites: LabSui
     });
   }
   return out;
+}
+
+export function planDevices(lab: Lab, devices: Device[], choices: Record<string, string>, environment: string, allowWrites: boolean) {
+  const selected = Object.entries(choices).filter(([, file]) => file);
+  const unavailable = selected.find(([serial]) =>
+    !devices.some((d) => d.serial === serial && d.state === "Online") || isBusyOn(lab, serial));
+  if (unavailable) return { assignments: [], problem: `${unavailable[0]} is busy or offline. Deselect it or refresh devices.` };
+
+  const suites = lab.suites ?? [];
+  const runnable = (scenario: string) => {
+    const matrix = lab.matrices.find((m) => m.file === scenario);
+    if (matrix && !matrix.rows?.length) return false;
+    const path = matrix?.test ?? scenario;
+    const test = lab.tests.find((t) => t.path === path);
+    if (test) return test.steps !== 0;
+    return directTests(lab.tests, path.replace(/\/$/, "")).some((t) => t.steps !== 0);
+  };
+  const assignments = buildAssignments(choices, suites, { environment, allowWrites: allowWrites || undefined }, runnable, (s) => scenarioMs(lab, s));
+  for (const assignment of assignments) {
+    const env = lab.environments?.find((e) => e.file === assignment.environment);
+    if (assignment.environment && !env) return { assignments, problem: `${assignment.environment} does not exist.` };
+    if (env?.checkpoint && !devices.find((d) => d.serial === assignment.serial)?.is_emulator) {
+      return { assignments, problem: "Saved starting states require an emulator. Deselect the physical device or change the environment." };
+    }
+  }
+  const idle = selected.find(([serial]) => !assignments.some((a) => a.serial === serial));
+  return { assignments, problem: idle ? `No runnable scenarios left for ${idle[0]}. Choose another suite or deselect it.` : null };
 }

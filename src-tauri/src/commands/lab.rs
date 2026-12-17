@@ -108,8 +108,16 @@ fn some(value: &Option<String>) -> Option<&str> {
 }
 
 #[tauri::command]
-pub fn lab_read(agent: State<'_, AgentState>) -> Value {
-    agent.store.lab().unwrap_or(Value::Null)
+pub async fn lab_read(agent: State<'_, AgentState>) -> Result<Value, String> {
+    let store = agent.store.clone();
+    tauri::async_runtime::spawn_blocking(move || store.lab().unwrap_or(Value::Null))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn lab_progress(agent: State<'_, AgentState>) -> Value {
+    agent.store.lab_progress().unwrap_or(Value::Null)
 }
 
 #[tauri::command]
@@ -487,7 +495,7 @@ fn launch_jobs(
         let outcome = match (&base.fresh, &runner) {
             (Some(install), Some(adb)) => {
                 phase(&store, "Booting a temporary emulator".into());
-                install.with_device(adb.as_ref(), || stopped(&store), |target| {
+                install.with_device(&app, adb.as_ref(), || stopped(&store), |target| {
                     if stopped(&store) {
                         return Ok(());
                     }
@@ -664,7 +672,7 @@ fn execute(
     let avd = some(&base.avd).filter(|avd| !chosen_avd.as_deref().is_some_and(|name| same_avd(name, avd)));
     if let (Some(avd), Some(runner)) = (avd, &runner) {
         phase(store, format!("Booting {avd}"));
-        let booted = boot_avd(store, runner, avd)?;
+        let booted = boot_avd(app, store, runner, avd)?;
         if store.device_taken(&booted) {
             return Err(format!("{booted} is already used by another lab run"));
         }
@@ -1309,10 +1317,10 @@ fn emulator_serial(runner: &Arc<RealRunner>, avd: &str) -> Option<String> {
         .map(|d| d.serial)
 }
 
-fn boot_avd(store: &LabSlot, runner: &Arc<RealRunner>, avd: &str) -> Result<String, String> {
+fn boot_avd(app: &tauri::AppHandle, store: &LabSlot, runner: &Arc<RealRunner>, avd: &str) -> Result<String, String> {
     if emulator_serial(runner, avd).is_none() {
         let sdk = RealSdkRunner::discover().map_err(|e| e.to_string())?;
-        bh_device::launch_emulator_detached(&sdk, avd).map_err(|e| e.to_string())?;
+        bh_device::launch_emulator_detached(&sdk, avd, super::devices::emulator_gpu(app)?).map_err(|e| e.to_string())?;
     }
     let start = std::time::Instant::now();
     loop {

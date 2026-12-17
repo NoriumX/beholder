@@ -13,10 +13,10 @@ export function useAvdsQuery() {
   });
 }
 
-export function useImagesQuery() {
+export function useImagesQuery(installedOnly: boolean) {
   return useQuery({
-    queryKey: ["images"],
-    queryFn: () => invoke<SystemImage[]>("list_images"),
+    queryKey: ["images", installedOnly],
+    queryFn: () => invoke<SystemImage[]>("list_images", { installedOnly }),
     staleTime: 60_000,
   });
 }

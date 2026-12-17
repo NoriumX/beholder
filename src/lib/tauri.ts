@@ -1,5 +1,6 @@
 import { createRoutesMock, ROUTE_MOCK_COMMANDS } from "./mock";
-import type { LabTest } from "../features/lab/types";
+import type { AvdInfo } from "../store/types";
+import type { LabRunning, LabTest } from "../features/lab/types";
 import type { CatalogAction, CatalogModule, CatalogScenario } from "../features/lab/catalog";
 import type { MapTestStep } from "../features/screenmap/testPath";
 
@@ -100,6 +101,26 @@ const catalog: CatalogModule[] = [{
   ],
 }];
 
+const mockAvds: AvdInfo[] = [
+  { name: "Pixel_10_Pro_XL", device: "pixel_10_pro_xl", image_tag: "google_apis_playstore_ps16k", abi: "arm64-v8a", api_level: 36, beholder_ready: false, running: false, serial: null },
+  { name: "Beholder_Dev", device: "pixel_7", image_tag: "google_apis", abi: "arm64-v8a", api_level: 32, beholder_ready: true, running: true, serial: "emulator-5554" },
+  { name: "Pixel_9_QA", device: "pixel_9_pro", image_tag: "google_apis", abi: "arm64-v8a", api_level: 36, beholder_ready: true, running: false, serial: null },
+];
+
+const mockImages = [
+  { pkg: "system-images;android-37;google_apis;arm64-v8a", api: 37, tag: "google_apis", abi: "arm64-v8a", installed: false },
+  { pkg: "system-images;android-36;google_apis;arm64-v8a", api: 36, tag: "google_apis", abi: "arm64-v8a", installed: true },
+];
+
+let mockRuns: LabRunning[] = [];
+
+function mockProgress() {
+  const now = Date.now();
+  mockRuns = mockRuns.filter((run) => now - run.startedAt < 12_000);
+  const runs = mockRuns.map((run) => ({ ...run, step: 1 + Math.floor((now - run.startedAt) / 1000) }));
+  return { dir: "/Users/me/e2e-lab", runs, running: runs[0] ?? null };
+}
+
 function mockLab() {
   const step = (index: number, kind: string, target: string, durationMs: number, shutdown = false) => ({
     index,
@@ -122,10 +143,13 @@ function mockLab() {
     ok: true, passed: 23, failed: 0, errored: 0, skipped: 0, startedAt: Date.now() - 600_000, durationMs, device: "emulator-5554", steps, vars,
   });
   return {
-    dir: "/Users/me/e2e-lab",
+    ...mockProgress(),
     catalog: structuredClone(catalog),
     tests: [
       ...createdTests,
+      ...["search-products", "review-cart", "check-delivery", "apply-discount"].map((test, i) => ({
+        path: `.argent/e2e/shop/checkout/${test}.yaml`, last: run([34000, 26000, 16000, 43000][i], {}), app: "com.example.shop", steps: 7,
+      })),
       { path: ".argent/e2e/shop/auth/sign-in.yaml", last: null, vars: [{ name: "user", default: "", secret: true }, { name: "password", default: "", secret: true }], app: "com.example.shop" },
       { path: ".argent/e2e/shop/checkout/add-to-cart.yaml", last: null, vars: [{ name: "category", default: "1", secret: false }, { name: "product", default: "0", secret: false }], app: "com.example.shop", values: [
         { name: "category", kind: "var", default: "1", moving: false, uses: [{ step: 2, role: "picked" }] },
@@ -138,8 +162,11 @@ function mockLab() {
       ] },
     ],
     problems: [],
-    running: null,
-    secretsSet: ["SHOP_QA_MX_USER"],
+    suites: [
+      { file: "suites/checkout.toml", scenarios: ["matrices/shop-plp.toml", ...["search-products", "review-cart", "check-delivery", "apply-discount"].map((test) => `.argent/e2e/shop/checkout/${test}.yaml`)] },
+      { file: "suites/smoke.toml", scenarios: [".argent/e2e/shop/open-app.yaml"] },
+    ],
+    secretsSet: ["SHOP_QA_MX_USER", "SHOP_QA_MX_PASSWORD"],
     environments: [
       {
         file: "environments/shop-qa-mx.toml",
@@ -178,11 +205,16 @@ function mockLab() {
 async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (ROUTE_MOCK_COMMANDS.includes(cmd)) return routesMock.invoke(cmd, args) as Promise<T>;
   switch (cmd) {
+    case "capture_start":
+    case "capture_restart":
+    case "capture_stop":
+      await routesMock.invoke("screenmap_set_recording", { enabled: false });
+      return (cmd === "capture_stop" ? undefined : 8080) as T;
     case "adb_status":
       return "/opt/mock/adb" as T;
     case "list_devices":
       return [
-        { serial: "emulator-5554", state: "Online", is_emulator: true, model: "sdk gphone64 arm64" },
+        ...mockAvds.filter((a) => a.running).map((a) => ({ serial: a.serial, state: "Online", is_emulator: true, model: a.device })),
         { serial: "ABC123", state: "Online", is_emulator: false, model: "SM S911B" },
       ] as T;
     case "probe_device":
@@ -207,6 +239,23 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       } as T;
     case "lab_read":
       return mockLab() as T;
+    case "lab_progress":
+      return mockProgress() as T;
+    case "lab_run":
+    case "lab_run_parallel": {
+      const plans = (args?.assignments ?? [args]) as { serial: string | null; suite?: string; matrices?: string[]; test?: string; matrix?: string }[];
+      for (const plan of plans) {
+        const row = plan.matrices?.[0] ?? plan.test ?? plan.matrix ?? "test";
+        mockRuns.push({
+          serial: plan.serial ?? "emulator-5554", suite: plan.suite, row, test: row, matrix: null,
+          phase: "Demo run", step: 1, startedAt: Date.now(), queue: plan.matrices?.slice(1) ?? [],
+        });
+      }
+      return undefined as T;
+    }
+    case "lab_stop":
+      mockRuns = mockRuns.filter((run) => args?.serial && run.serial !== args.serial);
+      return undefined as T;
     case "lab_catalog_create": {
       const file = `catalog/${args?.id}.toml`;
       if (catalog.some((m) => m.file === file)) throw new Error("This module already exists.");
@@ -280,15 +329,31 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
     case "export_har":
       return "{}" as T;
     case "list_avds":
-      return [
-        { name: "Pixel_10_Pro_XL", device: "pixel_10_pro_xl", image_tag: "google_apis_playstore_ps16k", abi: "arm64-v8a", api_level: 36, beholder_ready: false, running: true },
-        { name: "Beholder_Dev", device: "pixel_7", image_tag: "google_apis", abi: "arm64-v8a", api_level: 32, beholder_ready: true, running: false },
-      ] as T;
+      return structuredClone(mockAvds) as T;
     case "list_images":
-      return [
-        { pkg: "system-images;android-37;google_apis;arm64-v8a", api: 37, tag: "google_apis", abi: "arm64-v8a", installed: false },
-        { pkg: "system-images;android-36;google_apis;arm64-v8a", api: 36, tag: "google_apis", abi: "arm64-v8a", installed: true },
-      ] as T;
+      return structuredClone(mockImages.filter((i) => !args?.installedOnly || i.installed)) as T;
+    case "install_image": {
+      const image = mockImages.find((i) => i.pkg === args?.pkg);
+      if (image) image.installed = true;
+      return undefined as T;
+    }
+    case "create_avd": {
+      const image = mockImages.find((i) => i.pkg === args?.pkg);
+      if (!image || mockAvds.some((a) => a.name === args?.name)) throw new Error("Cannot create this emulator");
+      mockAvds.push({ name: String(args?.name), device: String(args?.profile), image_tag: image.tag, abi: image.abi, api_level: image.api, beholder_ready: true, running: false, serial: null });
+      return undefined as T;
+    }
+    case "emulator_launch_slots":
+      return 2 as T;
+    case "launch_avd": {
+      const avd = mockAvds.find((a) => a.name === args?.name);
+      if (!avd || avd.running) throw new Error("Cannot start this emulator");
+      avd.serial = `emulator-${5554 + mockAvds.filter((a) => a.running).length * 2}`;
+      avd.running = true;
+      return undefined as T;
+    }
+    case "resolve_serial_for_avd":
+      return mockAvds.find((a) => a.name === args?.name)?.serial as T;
     case "list_device_profiles":
       return ["pixel_7", "pixel_9_pro", "pixel_10_pro_xl"] as T;
     case "run_host_doctor":

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import clsx from "clsx";
 import { AlertCircle, ArrowRight, Check, Loader2, RotateCcw, X } from "lucide-react";
+import { resolveEmulator } from "./provision";
 import { invoke } from "../../lib/tauri";
 import { useTraffic } from "../../store/traffic";
 import { Button } from "../../components/ui/Button";
@@ -14,10 +15,6 @@ const STEP_CAPTURE = 2;
 const STEP_DONE = 3;
 
 const BOOT_STEP_LABELS = ["Emulator created", "Booting emulator", "Starting capture", "Capturing"];
-
-function sleep(ms: number) {
-  return new Promise((r) => setTimeout(r, ms));
-}
 
 export function OnboardingPanel({
   avdName,
@@ -67,19 +64,7 @@ export function OnboardingPanel({
       if (step === STEP_BOOT) {
         setStatus(STEP_BOOT, "active");
         setDetail("waiting for the emulator to appear in adb");
-        let serial: string | null = null;
-        const started = Date.now();
-        while (Date.now() - started < 30_000) {
-          try {
-            serial = await invoke<string>("resolve_serial_for_avd", { name: avdName });
-            break;
-          } catch {
-            await sleep(2000);
-          }
-        }
-        if (!serial) {
-          throw new Error("emulator never became visible to adb — is the emulator window opening?");
-        }
+        const serial = await resolveEmulator(avdName);
         serialRef.current = serial;
         setDetail("waiting for Android to finish booting (this takes 30-60s)");
         await invoke("wait_booted", { serial });

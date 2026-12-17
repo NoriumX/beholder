@@ -68,7 +68,12 @@ function ActionPath({ actions, values, module }: { actions: CatalogAction[]; val
 }
 
 function MapComparison({ ids, app }: { ids: string[]; app: string }) {
-  const query = useScreenMap(app, false);
+  const [requested, setRequested] = useState(false);
+  const query = useScreenMap(app, false, requested);
+  if (!requested && !query.data) {
+    return <Button size="sm" onClick={() => setRequested(true)}>Compare with saved Screen Map</Button>;
+  }
+  if (query.isPending) return <span className="text-muted">Loading saved map…</span>;
   const map = query.data?.map;
   if (query.isError) return <span className="text-warn">Screen Map unavailable</span>;
   if (!map || map.app !== app) return null;

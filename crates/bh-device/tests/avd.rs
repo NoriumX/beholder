@@ -291,3 +291,36 @@ fn a_copy_takes_the_next_free_name_and_leaves_runtime_files_behind() {
     assert!(!home.join("Missing_2.avd").exists());
     std::fs::remove_dir_all(&home).ok();
 }
+
+#[test]
+fn creation_never_forces_an_overwrite() {
+    let sdk = bh_device::FakeSdkRunner::new();
+    sdk.enqueue_ok("");
+    let manager = bh_device::AvdManager::new(&sdk);
+    manager.create_avd("Lab_1", "image", "pixel_7").unwrap();
+    let calls = sdk.calls.lock().unwrap();
+    assert_eq!(calls[0].1, ["create", "avd", "-n", "Lab_1", "-k", "image", "-d", "pixel_7"]);
+}
+
+#[test]
+fn invalid_names_never_reach_avdmanager() {
+    let sdk = bh_device::FakeSdkRunner::new();
+    let manager = bh_device::AvdManager::new(&sdk);
+    for name in ["", "../Lab", ".hidden", "Lab/1", "-f", "My Lab"] {
+        assert!(manager.create_avd(name, "image", "pixel_7").is_err());
+    }
+    assert!(sdk.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn local_image_discovery_does_not_request_the_remote_catalog() {
+    let sdk = bh_device::FakeSdkRunner::new();
+    sdk.enqueue_ok(SDK_LIST);
+    sdk.enqueue_ok(SDK_LIST);
+    let manager = bh_device::AvdManager::new(&sdk);
+    manager.list_images(true).unwrap();
+    manager.list_images(false).unwrap();
+    let calls = sdk.calls.lock().unwrap();
+    assert_eq!(calls[0].1, ["--list_installed"]);
+    assert_eq!(calls[1].1, ["--list"]);
+}

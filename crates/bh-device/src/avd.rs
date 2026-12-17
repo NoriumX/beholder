@@ -379,12 +379,13 @@ impl<'a> AvdManager<'a> {
         Ok(avds)
     }
 
-    pub fn list_images(&self) -> Result<Vec<SystemImage>, DeviceError> {
-        let out = self.runner.run(SdkTool::SdkManager, &["--list"])?;
+    pub fn list_images(&self, installed_only: bool) -> Result<Vec<SystemImage>, DeviceError> {
+        let flag = if installed_only { "--list_installed" } else { "--list" };
+        let out = self.runner.run(SdkTool::SdkManager, &[flag])?;
         if !out.success && out.stdout.trim().is_empty() {
             return Err(DeviceError::CommandFailed {
-                program: "sdkmanager --list".into(),
-                args: vec!["--list".into()],
+                program: "sdkmanager".into(),
+                args: vec![flag.into()],
                 stderr: out.stderr,
             });
         }
@@ -402,12 +403,8 @@ impl<'a> AvdManager<'a> {
         image_pkg: &str,
         profile: &str,
     ) -> Result<(), DeviceError> {
-        let out = self.runner.run(
-            SdkTool::AvdManager,
-            &[
-                "create", "avd", "-n", name, "-k", image_pkg, "-d", profile, "--force",
-            ],
-        )?;
+        let args = create_args(name, image_pkg, profile)?;
+        let out = self.runner.run(SdkTool::AvdManager, &args)?;
         if !out.success {
             return Err(DeviceError::CommandFailed {
                 program: "avdmanager create avd".into(),
@@ -419,14 +416,18 @@ impl<'a> AvdManager<'a> {
     }
 }
 
-pub fn emulator_launch_args(name: &str) -> Vec<String> {
-    vec!["-avd".to_string(), name.to_string()]
+pub fn emulator_launch_args(name: &str, gpu: Option<&str>) -> Vec<String> {
+    let mut args = vec!["-avd".to_string(), name.to_string()];
+    if let Some(mode) = gpu {
+        args.extend(["-gpu".to_string(), mode.to_string()]);
+    }
+    args
 }
 
-fn emulator_command(runner: &RealSdkRunner, avd_name: &str) -> Command {
+fn emulator_command(runner: &RealSdkRunner, avd_name: &str, gpu: Option<&str>) -> Command {
     let emulator = runner.tool_path(SdkTool::Emulator);
     let mut cmd = Command::new(emulator);
-    cmd.args(&emulator_launch_args(avd_name))
+    cmd.args(&emulator_launch_args(avd_name, gpu))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .stdin(Stdio::null());
@@ -438,8 +439,8 @@ fn emulator_command(runner: &RealSdkRunner, avd_name: &str) -> Command {
     cmd
 }
 
-pub fn launch_emulator_detached(runner: &RealSdkRunner, avd_name: &str) -> Result<(), DeviceError> {
-    let mut cmd = emulator_command(runner, avd_name);
+pub fn launch_emulator_detached(runner: &RealSdkRunner, avd_name: &str, gpu: Option<&str>) -> Result<(), DeviceError> {
+    let mut cmd = emulator_command(runner, avd_name, gpu);
     spawn_reaped(&mut cmd)
         .map_err(|e| DeviceError::Other(format!("failed to launch emulator: {e}")))?;
     Ok(())
@@ -453,8 +454,9 @@ pub fn launch_temporary_emulator(
     runner: &RealSdkRunner,
     avd_name: &str,
     port: u16,
+    gpu: Option<&str>,
 ) -> Result<std::process::Child, DeviceError> {
-    emulator_command(runner, avd_name)
+    emulator_command(runner, avd_name, gpu)
         .args(temporary_args(port))
         .spawn()
         .map_err(|e| DeviceError::Other(format!("failed to launch emulator: {e}")))
@@ -538,6 +540,20 @@ pub fn accept_licenses(sdkmanager: &Path, java_home: Option<&Path>) -> Result<()
     Ok(())
 }
 
+fn create_args<'a>(
+    name: &'a str,
+    image_pkg: &'a str,
+    profile: &'a str,
+) -> Result<[&'a str; 8], DeviceError> {
+    if name.is_empty()
+        || name.starts_with(['.', '-'])
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    {
+        return Err(DeviceError::Other(format!("{name:?} is not an AVD name")));
+    }
+    Ok(["create", "avd", "-n", name, "-k", image_pkg, "-d", profile])
+}
+
 pub fn create_avd_with_stdin(
     avdmanager: &Path,
     java_home: Option<&Path>,
@@ -545,13 +561,17 @@ pub fn create_avd_with_stdin(
     image_pkg: &str,
     profile: &str,
 ) -> Result<(), DeviceError> {
+    let args = create_args(name, image_pkg, profile)?;
+    if let Some(home) = avd_home() {
+        if home.join(format!("{name}.ini")).exists() || home.join(format!("{name}.avd")).exists() {
+            return Err(DeviceError::Other(format!("{name} already exists. Choose another name.")));
+        }
+    }
     let mut cmd = Command::new(avdmanager);
-    cmd.args([
-        "create", "avd", "-n", name, "-k", image_pkg, "-d", profile, "--force",
-    ])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    cmd.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     if let Some(jh) = java_home {
         cmd.env("JAVA_HOME", jh);
     }
@@ -568,7 +588,7 @@ pub fn create_avd_with_stdin(
         return Err(DeviceError::CommandFailed {
             program: "avdmanager create avd".into(),
             args: vec![name.into(), image_pkg.into(), profile.into()],
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            stderr: format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
         });
     }
     if let Some(home) = avd_home() {
@@ -725,14 +745,25 @@ mod tests {
 
     #[test]
     fn temporary_instances_keep_the_avd_settings_and_discard_changes() {
-        let mut args = emulator_launch_args("Example");
+        let mut args = emulator_launch_args("Example", None);
         args.extend(temporary_args(5554));
         assert_eq!(args, ["-avd", "Example", "-port", "5554", "-read-only", "-no-snapshot"]);
     }
 
     #[test]
+    fn gpu_override_applies_to_regular_and_temporary_launches() {
+        let mut args = emulator_launch_args("Example", Some("host"));
+        assert_eq!(args, ["-avd", "Example", "-gpu", "host"]);
+        args.extend(temporary_args(5556));
+        assert_eq!(
+            args,
+            ["-avd", "Example", "-gpu", "host", "-port", "5556", "-read-only", "-no-snapshot"]
+        );
+    }
+
+    #[test]
     fn emulator_launch_args_contains_avd_flag_then_name() {
-        let args = emulator_launch_args("Pixel_7");
+        let args = emulator_launch_args("Pixel_7", None);
         let flag = args
             .iter()
             .position(|a| a.as_str() == "-avd")

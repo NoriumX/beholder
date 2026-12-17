@@ -655,7 +655,7 @@ function FolderCard({ dir }: { dir?: string }) {
 }
 
 export function LabView() {
-  const lab = useLab();
+  const lab = useLab(true);
   const serial = useTraffic((s) => s.targetSerial);
   const [selection, setSelection] = useState<Selection>(() => {
     const id = useLabSession.getState().pendingTest;
@@ -675,7 +675,6 @@ export function LabView() {
   const runEnvFile = useLabSession((s) => s.environment);
   const removeEnv = useLabCommand<{ file: string }>("lab_delete_environment");
   const showSetup = useLabSetup((s) => s.show);
-  const { start, pending } = useStartRun(serial);
   const data = lab.data;
   const noLab = lab.isSuccess && !lab.data;
   useEffect(() => {
@@ -707,7 +706,9 @@ export function LabView() {
   const catalog = selection?.kind === "catalog" ? modules.find((m) => m.file === selection.id) : undefined;
   const environments = data.environments ?? [];
   const suites = data.suites ?? [];
-  const suite = selection?.kind === "suite" ? suites.find((x) => x.file === selection.id) : undefined;
+  const activeSuite = data.runs?.find((r) => !r.done && r.suite)?.suite;
+  const suite = selection?.kind === "suite" ? suites.find((x) => x.file === selection.id)
+    : selection == null ? (suites.find((x) => x.file === activeSuite) ?? suites[0]) : undefined;
   const environment = selection?.kind === "environment" ? environments.find((e) => e.file === selection.id) : undefined;
   const signIns = new Set(environments.map((e) => e.sign_in).filter((x): x is string => Boolean(x)));
   const matrices = new Map(data.matrices.map((m) => [m.test, m]));
@@ -718,7 +719,7 @@ export function LabView() {
   const test =
     selection?.kind === "test"
       ? data.tests.find((t) => t.path === selection.id)
-      : selection == null
+      : selection == null && !suite
         ? (data.tests.find((t) => !signIns.has(t.path)) ?? data.tests[0])
         : undefined;
   const clear = () => setSelection(null);
@@ -741,6 +742,30 @@ export function LabView() {
         <button type="button" onClick={showSetup} className="focus-ring mt-1 flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[12px] text-muted hover:bg-surface-2">
           <Wand2 size={13} /> Set up Lab
         </button>
+
+        <SectionTitle onAdd={() => setDialog({ kind: "newSuite" })} addLabel="New suite">
+          Suites
+        </SectionTitle>
+        {suites.length === 0 && <p className="px-2.5 py-1 text-[12px] text-muted">A suite runs several tests in order.</p>}
+        {suites.map((x) => {
+          const sum = suiteSummary(data, x);
+          return (
+            <button
+              key={x.file}
+              type="button"
+              aria-current={x === suite ? "page" : undefined}
+              onClick={() => setSelection({ kind: "suite", id: x.file })}
+              className={clsx(
+                "focus-ring flex w-full items-center gap-2 rounded-[8px] px-2.5 py-2 text-left text-[13px] hover:bg-surface-2",
+                x.file === suite?.file && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]",
+              )}
+            >
+              <Layers size={13} className="shrink-0 text-muted" />
+              <span className="min-w-0 flex-1 truncate">{suiteName(x.file)}</span>
+              <span className={clsx("text-[11px]", sum.failing ? "text-danger" : "text-muted")}>{sum.text}</span>
+            </button>
+          );
+        })}
 
         <SectionTitle onAdd={() => setNewModule(true)} addLabel="New module">Action catalog</SectionTitle>
         {!modules.length && <button type="button" className="focus-ring w-full rounded-lg border border-dashed border-line p-2 text-left text-[12px] text-muted hover:bg-surface-2" onClick={() => setNewModule(true)}>Create a module to reuse actions across scenarios</button>}
@@ -853,28 +878,6 @@ export function LabView() {
           </>
         )}
 
-        <SectionTitle onAdd={() => setDialog({ kind: "newSuite" })} addLabel="New suite">
-          Suites
-        </SectionTitle>
-        {suites.length === 0 && <p className="px-2.5 py-1 text-[12px] text-muted">A suite runs several tests in order.</p>}
-        {suites.map((x) => {
-          const sum = suiteSummary(data, x);
-          return (
-            <button
-              key={x.file}
-              type="button"
-              onClick={() => setSelection({ kind: "suite", id: x.file })}
-              className={clsx(
-                "focus-ring flex w-full items-center gap-2 rounded-[8px] px-2.5 py-2 text-left text-[13px] hover:bg-surface-2",
-                x.file === suite?.file && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]",
-              )}
-            >
-              <Layers size={13} className="shrink-0 text-muted" />
-              <span className="min-w-0 flex-1 truncate">{suiteName(x.file)}</span>
-              <span className={clsx("text-[11px]", sum.failing ? "text-danger" : "text-muted")}>{sum.text}</span>
-            </button>
-          );
-        })}
         {data.problems.map((p) => (
           <p key={p.file} className="px-2.5 py-1 text-[11px] text-danger" title={p.error}>
             {p.file}: {p.error.includes("[run]") ? "has old run settings" : "has a syntax error"}
@@ -888,13 +891,10 @@ export function LabView() {
           renderResult={(last) => <StepsCard title="Run evidence" last={last} empty="Run a scenario to see the results." marked={[]} />} />
       ) : suite ? (
         <SuitePanel
-          key={suite.file}
+          key={data.dir + suite.file}
           suite={suite}
           lab={data}
           env={suiteEnv}
-          runBar={<RunBar runs={data.runs ?? []} />}
-          busy={isBusyOn(data, serial) || pending}
-          onRun={(scenarios) => start({ matrices: scenarios, suite: suite.file, rows: [], environment: suite.environment }, {})}
           onOpen={openScenario}
           onEditEnvironment={() => editEnvironment(suiteEnv)}
           onDelete={() =>
@@ -914,7 +914,7 @@ export function LabView() {
           lab={data}
           serial={serial}
           runBar={<RunBar runs={data.runs ?? []} />}
-          busy={isBusyOn(data, serial) || pending}
+          busy={isBusyOn(data, serial)}
           onDelete={() =>
             setDialog({
               kind: "confirm",

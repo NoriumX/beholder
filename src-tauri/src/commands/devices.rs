@@ -119,22 +119,73 @@ pub async fn wait_booted(state: State<'_, AppState>, serial: String) -> Result<(
     }
 }
 
+pub(super) fn emulator_gpu(app: &tauri::AppHandle) -> Result<Option<&'static str>, String> {
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let config = bh_config::load(&dir).map_err(|e| e.to_string())?;
+    Ok(config.emulator.gpu.map(bh_config::EmulatorGpu::as_str))
+}
+
+fn launch_slots(cpus: usize, memory_ok: bool) -> usize {
+    if cpus >= 6 && memory_ok { 2 } else { 1 }
+}
+
+#[cfg(target_os = "macos")]
+fn has_boot_memory() -> bool {
+    let Ok(out) = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "hw.memsize", "kern.memorystatus_vm_pressure_level"])
+        .output()
+    else {
+        return false;
+    };
+    let values = String::from_utf8_lossy(&out.stdout);
+    let mut lines = values.lines();
+    let bytes = lines.next().and_then(|line| line.parse::<u64>().ok()).unwrap_or(0);
+    out.status.success() && bytes >= 16 * 1024 * 1024 * 1024 && lines.next() == Some("1")
+}
+
+#[cfg(target_os = "linux")]
+fn has_boot_memory() -> bool {
+    std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|info| {
+            info.lines().find_map(|line| {
+                line.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok()
+            })
+        })
+        .is_some_and(|available_kib| available_kib >= 8 * 1024 * 1024)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn has_boot_memory() -> bool {
+    true
+}
+
 #[tauri::command]
-pub async fn launch_avd(name: String) -> Result<(), String> {
+pub async fn emulator_launch_slots() -> usize {
+    tokio::task::spawn_blocking(|| {
+        let cpus = std::thread::available_parallelism().map(usize::from).unwrap_or(1);
+        launch_slots(cpus, has_boot_memory())
+    })
+    .await
+    .unwrap_or(1)
+}
+
+#[tauri::command]
+pub async fn launch_avd(app: tauri::AppHandle, name: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         let sdk = RealSdkRunner::discover().map_err(|e| e.to_string())?;
-        launch_emulator_detached(&sdk, &name).map_err(|e| e.to_string())
+        launch_emulator_detached(&sdk, &name, emulator_gpu(&app)?).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn list_images() -> Result<Vec<bh_device::SystemImage>, String> {
+pub async fn list_images(installed_only: Option<bool>) -> Result<Vec<bh_device::SystemImage>, String> {
     tokio::task::spawn_blocking(move || {
         let sdk = RealSdkRunner::discover().map_err(|e| e.to_string())?;
         let manager = AvdManager::new(&sdk);
-        manager.list_images().map_err(|e| e.to_string())
+        manager.list_images(installed_only.unwrap_or(false)).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -475,8 +526,15 @@ pub async fn install_system_ca(
 
 #[cfg(test)]
 mod tests {
-    use super::stream_process;
+    use super::{launch_slots, stream_process};
     use std::sync::Mutex;
+
+    #[test]
+    fn limits_simultaneous_boots_when_capacity_is_low() {
+        assert_eq!(launch_slots(4, true), 1);
+        assert_eq!(launch_slots(12, false), 1);
+        assert_eq!(launch_slots(8, true), 2);
+    }
 
     #[tokio::test]
     async fn streams_lines_split_on_cr_and_ln() {

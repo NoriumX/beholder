@@ -216,6 +216,7 @@ impl Install {
 
     pub(super) fn with_device<T>(
         &self,
+        app: &tauri::AppHandle,
         runner: &dyn CommandRunner,
         stopped: impl Fn() -> bool,
         run: impl FnOnce(&str) -> Result<T, String>,
@@ -243,7 +244,8 @@ impl Install {
             .ok_or("No free emulator port")?;
         let sdk = RealSdkRunner::discover().map_err(|e| e.to_string())?;
         let serial = format!("emulator-{port}");
-        let mut child = bh_device::avd::launch_temporary_emulator(&sdk, avd, port)
+        let gpu = crate::commands::devices::emulator_gpu(app)?;
+        let mut child = bh_device::avd::launch_temporary_emulator(&sdk, avd, port, gpu)
             .map_err(|e| e.to_string())?;
         let mut owned = false;
         let result = (|| {

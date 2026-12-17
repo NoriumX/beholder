@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildAssignments } from "./parallel";
-import type { LabSuite } from "./types";
+import type { Device } from "../../store/types";
+import { buildAssignments, planDevices } from "./parallel";
+import type { Lab, LabSuite } from "./types";
 
 const suites: LabSuite[] = [
   { file: "suites/smoke.toml", scenarios: ["a.yaml", "b.yaml", "c.yaml"] },
@@ -49,5 +50,39 @@ describe("buildAssignments", () => {
   it("drops devices left without tests and devices without a choice", () => {
     const result = buildAssignments({ a: "suites/cart.toml", b: "suites/cart.toml", c: "" }, suites, {});
     expect(result).toEqual([{ serial: "a", suite: "suites/cart.toml", matrices: ["d.yaml"] }]);
+  });
+});
+
+describe("device plan", () => {
+  const devices: Device[] = ["A", "B", "C"].map((serial) => ({ serial, state: "Online", is_emulator: serial !== "C", model: null }));
+  const lab: Lab = {
+    dir: "lab", suites, matrices: [], problems: [], running: null,
+    environments: [{ file: "qa", app: "app", checkpoint: true }],
+    tests: ["a.yaml", "b.yaml", "c.yaml", "d.yaml"].map((path, i) => ({ path, last: null, steps: i })),
+  };
+  const selected = { A: suites[0].file, B: suites[0].file };
+
+  it("splits runnable work, respects write permissions and ignores unrelated busy devices", () => {
+    const running = { serial: "C", row: "D", queue: [], matrix: null, step: 1, startedAt: 1 };
+    const plan = planDevices({ ...lab, running }, devices, selected, "qa", false);
+    expect(plan.problem).toBeNull();
+    expect(plan.assignments.map((a) => [a.serial, a.matrices, a.environment, a.allowWrites])).toEqual([
+      ["A", ["c.yaml"], "qa", undefined], ["B", ["b.yaml"], "qa", undefined],
+    ]);
+    expect(planDevices({ ...lab, running: { ...running, serial: "B" } }, devices, selected, "qa", true).problem).toContain("busy");
+    expect(planDevices(lab, devices, selected, "qa", true).assignments[0].allowWrites).toBe(true);
+  });
+
+  it("blocks stale choices, missing environments, extra devices and incompatible checkpoints", () => {
+    expect(planDevices(lab, devices.slice(1), selected, "qa", false).problem).toContain("offline");
+    expect(planDevices(lab, devices, selected, "absent", false).problem).toContain("does not exist");
+    expect(planDevices(lab, devices, { ...selected, C: suites[0].file }, "", false).problem).toContain("No runnable");
+    expect(planDevices(lab, devices, { C: suites[1].file }, "qa", false).problem).toContain("emulator");
+  });
+
+  it("looks up each scenario cost once when balancing", () => {
+    const calls: string[] = [];
+    buildAssignments(selected, suites, {}, undefined, (scenario) => calls.push(scenario));
+    expect(calls).toEqual(suites[0].scenarios);
   });
 });
