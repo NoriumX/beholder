@@ -1,4 +1,5 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
+import { useTraffic } from "../store/traffic";
 import { invoke } from "../lib/tauri";
 import type { ScreenMapApps, ScreenMapStatus } from "../features/screenmap/types";
 
@@ -10,21 +11,44 @@ export function screenmapQueryKey(app: string | null) {
   return ["screenmap", app] as const;
 }
 
-export function useScreenMapApps() {
+const recordingKey = ["screenmap-recording"] as const;
+
+export function updateRecording(client: QueryClient, active: boolean) {
+  if (client.getQueryData(recordingKey) === active) return;
+  client.setQueryData(recordingKey, active);
+  void client.invalidateQueries({ queryKey: screenmapAppsQueryKey });
+  void client.invalidateQueries({ queryKey: ["screenmap"] });
+}
+
+export function useRecording() {
+  const captureOn = useTraffic((s) => s.captureOn);
+  return useQuery({
+    queryKey: recordingKey,
+    queryFn: () => invoke<boolean>("screenmap_recording"),
+    enabled: captureOn,
+    staleTime: Infinity,
+    retry: 0,
+  });
+}
+
+export function useScreenMapApps(poll = false) {
   return useQuery({
     queryKey: screenmapAppsQueryKey,
     queryFn: () => invoke<ScreenMapApps>("screenmap_apps"),
-    refetchInterval: SCREENMAP_INTERVAL_MS,
+    refetchInterval: poll ? SCREENMAP_INTERVAL_MS : false,
+    refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
     retry: 0,
   });
 }
 
-export function useScreenMap(app: string | null, poll = true) {
+export function useScreenMap(app: string | null, poll = false, enabled = true) {
   return useQuery({
     queryKey: screenmapQueryKey(app),
+    enabled,
     queryFn: () => invoke<ScreenMapStatus>("screenmap_current", { app }),
     refetchInterval: poll ? SCREENMAP_INTERVAL_MS : false,
+    refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
     retry: 0,
   });
@@ -53,7 +77,8 @@ export function useScreenRequests(app: string, screen: string, enabled: boolean)
     queryKey: screenRequestsQueryKey(app, screen),
     queryFn: () => invoke<number[]>("screenmap_requests", { app, screen }),
     enabled,
-    refetchInterval: SCREENMAP_INTERVAL_MS,
+    refetchInterval: enabled ? SCREENMAP_INTERVAL_MS : false,
+    refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
     retry: 0,
   });

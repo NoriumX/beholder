@@ -48,6 +48,7 @@ export interface UiConfig {
   console?: ConsoleConfig;
   apks?: ApksConfig;
   metro?: MetroConfig;
+  emulator?: { gpu?: "auto" | "host" | "software" | null };
   routes?: RoutesConfig;
   window?: WindowConfig;
 }

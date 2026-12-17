@@ -54,6 +54,29 @@ impl Default for ConsoleConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EmulatorGpu {
+    Auto,
+    Host,
+    Software,
+}
+
+impl EmulatorGpu {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Host => "host",
+            Self::Software => "software",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EmulatorConfig {
+    pub gpu: Option<EmulatorGpu>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LabConfig {
     #[serde(default)]
@@ -277,6 +300,8 @@ pub struct UiConfig {
     #[serde(default)]
     pub screenmap: bh_screenmap::Options,
     #[serde(default)]
+    pub emulator: EmulatorConfig,
+    #[serde(default)]
     pub lab: LabConfig,
     #[serde(default)]
     pub window: WindowConfig,
@@ -319,6 +344,7 @@ impl Default for UiConfig {
             proxy: ProxyConfig::default(),
             routes: RoutesConfig::default(),
             screenmap: bh_screenmap::Options::default(),
+            emulator: EmulatorConfig::default(),
             lab: LabConfig::default(),
             window: WindowConfig::default(),
         }
@@ -636,6 +662,18 @@ mod tests {
         assert!(raw.starts_with("# Beholder UI configuration"));
         assert!(raw.contains("mono_font_size = 13"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn emulator_gpu_is_optional_and_only_accepts_supported_modes() {
+        assert_eq!(parse("").unwrap().emulator.gpu, None);
+        for mode in ["auto", "host", "software"] {
+            let raw = format!("[emulator]\ngpu = '{mode}'");
+            let config = parse(&raw).unwrap();
+            assert_eq!(config.emulator.gpu.unwrap().as_str(), mode);
+            assert_eq!(parse(&edit(&raw, &config).unwrap()).unwrap(), config);
+        }
+        assert!(parse("[emulator]\ngpu = 'unknown'").is_err());
     }
 
     #[test]

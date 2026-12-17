@@ -3,6 +3,7 @@ use bh_console::LogLine;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 pub struct AgentLimits {
@@ -168,7 +169,7 @@ fn now_ms() -> u64 {
 }
 
 type ScreenmapOptions = Box<dyn Fn() -> bh_screenmap::Options + Send + Sync>;
-type RequestHook = Box<dyn Fn(&bh_core::types::HttpRequest) + Send + Sync>;
+type ScreenHook = Box<dyn Fn(String, u64) + Send + Sync>;
 type LabDir = Box<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 type DbPuller = Box<dyn Fn(&str, &str, Option<&str>) -> Result<Value, String> + Send + Sync>;
 type LabRunner = (Box<dyn Fn() -> bool + Send + Sync>, Box<dyn Fn(Value) -> Result<(), String> + Send + Sync>);
@@ -451,7 +452,8 @@ impl std::ops::Deref for LabSlot {
 
 pub struct AgentStore {
     screenmap_options: Mutex<ScreenmapOptions>,
-    request_hook: Mutex<Option<RequestHook>>,
+    screen_hook: Mutex<Option<ScreenHook>>,
+    mapping_epoch: AtomicU64,
     db_puller: Mutex<Option<DbPuller>>,
     lab_runner: Mutex<Option<LabRunner>>,
     ui_tree_reader: Mutex<Option<UiTreeReader>>,
@@ -477,7 +479,8 @@ impl AgentStore {
     pub fn new(limits: AgentLimits) -> Self {
         AgentStore {
             screenmap_options: Mutex::new(Box::new(bh_screenmap::Options::default)),
-            request_hook: Mutex::new(None),
+            screen_hook: Mutex::new(None),
+            mapping_epoch: AtomicU64::new(0),
             db_puller: Mutex::new(None),
             lab_runner: Mutex::new(None),
             ui_tree_reader: Mutex::new(None),
@@ -507,8 +510,8 @@ impl AgentStore {
         *self.screenmap_options.lock().unwrap() = Box::new(options);
     }
 
-    pub fn set_request_hook(&self, hook: impl Fn(&bh_core::types::HttpRequest) + Send + Sync + 'static) {
-        *self.request_hook.lock().unwrap() = Some(Box::new(hook));
+    pub fn set_screen_hook(&self, hook: impl Fn(String, u64) + Send + Sync + 'static) {
+        *self.screen_hook.lock().unwrap() = Some(Box::new(hook));
     }
 
     pub fn set_lab_dir(&self, dir: impl Fn() -> Option<PathBuf> + Send + Sync + 'static) {
@@ -521,6 +524,17 @@ impl AgentStore {
 
     pub fn lab(&self) -> Option<Value> {
         let mut lab = crate::lab::read(&self.lab_path()?);
+        self.attach_lab_runs(&mut lab);
+        Some(lab)
+    }
+
+    pub fn lab_progress(&self) -> Option<Value> {
+        let mut progress = serde_json::json!({ "dir": self.lab_path()?.display().to_string() });
+        self.attach_lab_runs(&mut progress);
+        Some(progress)
+    }
+
+    fn attach_lab_runs(&self, lab: &mut Value) {
         let runs = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
         let listed: Vec<Value> = runs
             .iter()
@@ -536,7 +550,6 @@ impl AgentStore {
             .or(if runs.is_empty() { None } else { Some(0) })
             .map_or(Value::Null, |i| listed[i].clone());
         lab["runs"] = Value::Array(listed);
-        Some(lab)
     }
 
     pub fn try_start_lab_run(&self, serial: Option<&str>, running: Value) -> Result<(), String> {
@@ -690,7 +703,7 @@ impl AgentStore {
     }
 
     pub fn screenmap_begin(&self, device: &str, package: Option<String>) {
-        self.screenmap_flush();
+        self.screenmap_end();
         let mut state = self.screenmap_state.lock().unwrap();
         state.session = Some(ScreenSession {
             id: now_ms(),
@@ -708,9 +721,19 @@ impl AgentStore {
         });
         state.noted = None;
         state.tap_error = None;
+        self.mapping_epoch.fetch_add(1, Ordering::Release);
+    }
+
+    pub fn mapping_session(&self) -> Option<u64> {
+        let epoch = self.mapping_epoch.load(Ordering::Acquire);
+        (epoch % 2 == 1).then_some(epoch)
     }
 
     pub fn screenmap_end(&self) {
+        if self.mapping_session().is_none() {
+            return;
+        }
+        self.mapping_epoch.fetch_add(1, Ordering::Release);
         self.screenmap_flush();
         self.screenmap_state.lock().unwrap().session = None;
     }
@@ -1131,14 +1154,26 @@ impl AgentStore {
         self.pinned_logs.lock().unwrap().clear();
     }
 
-    fn record_signals(&self, request: &bh_core::types::HttpRequest) {
-        if self.screenmap_state.lock().unwrap().session.is_none() {
-            return;
+    fn record_signals(&self, request: &bh_core::types::HttpRequest, epoch: u64, serial: Option<&str>) {
+        if let Some(serial) = serial {
+            let state = self.screenmap_state.lock().unwrap();
+            if !state.session.as_ref().is_some_and(|session| session.device == serial) {
+                return;
+            }
         }
         let options = (self.screenmap_options.lock().unwrap())();
-        for (time, id) in bh_screenmap::app_sessions(request, &options.rule) {
-            let mut state = self.screenmap_state.lock().unwrap();
-            let Some(session) = state.session.as_mut() else { return };
+        let restarts = bh_screenmap::app_sessions(request, &options.rule);
+        let signals = bh_screenmap::kept(bh_screenmap::signals(request, &options.rule), &options.ignore);
+        if restarts.is_empty() && signals.is_empty() {
+            return;
+        }
+        let newest = signals.iter().max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, name)| name.clone());
+        let mut state = self.screenmap_state.lock().unwrap();
+        if self.mapping_session() != Some(epoch) {
+            return;
+        }
+        let Some(session) = state.session.as_mut() else { return };
+        for (time, id) in restarts {
             let previous = session.app_session.replace(id);
             if previous.is_some_and(|previous| previous != id) {
                 session.events.push(bh_screenmap::Event::Restart { time });
@@ -1146,8 +1181,19 @@ impl AgentStore {
                 session.dirty = true;
             }
         }
-        for (time, name) in bh_screenmap::kept(bh_screenmap::signals(request, &options.rule), &options.ignore) {
-            self.screenmap_push(bh_screenmap::Event::Screen { time, name });
+        for (time, name) in signals {
+            session.events.push(bh_screenmap::Event::Screen { time, name });
+            session.version += 1;
+            session.dirty = true;
+        }
+        if session.events.len() > EVENT_CAP + EVENT_SLACK {
+            trim_events(&mut session.events);
+        }
+        drop(state);
+        if let Some(name) = newest {
+            if let Some(hook) = self.screen_hook.lock().unwrap().as_ref() {
+                hook(name, epoch);
+            }
         }
     }
 
@@ -1174,16 +1220,16 @@ impl AgentStore {
                     }
                 }
                 drop(q);
+                let mapping = self.mapping_session().map(|epoch| (epoch, serials.get(id).cloned()));
                 drop(serials);
                 {
                     let mut st = self.session.lock().unwrap();
                     st.count += 1;
                     st.bytes_out += request.body.as_ref().map(|b| b.size as u64).unwrap_or(0);
                 }
-                if let Some(hook) = self.request_hook.lock().unwrap().as_ref() {
-                    hook(request);
+                if let Some((epoch, serial)) = mapping {
+                    self.record_signals(request, epoch, serial.as_deref());
                 }
-                self.record_signals(request);
             }
             TrafficEvent::ExchangeCompleted { id, response, timing, protocol } => {
                 let mut q = self.exchanges.lock().unwrap();
@@ -1379,6 +1425,21 @@ mod tests {
     }
 
     #[test]
+    fn progress_contains_only_the_folder_and_current_runs() {
+        let store = AgentStore::new(AgentLimits::default());
+        store.set_lab_dir(|| Some("example-lab".into()));
+        store.try_start_lab_run(Some("emulator-5554"), run(json!({}))).unwrap();
+        store.try_start_lab_run(Some("emulator-5556"), run(json!({}))).unwrap();
+        let progress = store.lab_progress().unwrap();
+        assert_eq!(progress.as_object().unwrap().len(), 3);
+        assert_eq!(progress["dir"], "example-lab");
+        assert_eq!(progress["running"], progress["runs"][0]);
+        assert_eq!(progress["runs"][1]["serial"], "emulator-5556");
+        store.finish_lab_run("emulator-5554");
+        assert_eq!(store.lab_progress().unwrap()["running"]["serial"], "emulator-5556");
+    }
+
+    #[test]
     fn lab_runs_overlap_only_on_different_serials() {
         let s = AgentStore::new(AgentLimits::default());
         s.try_start_lab_run(Some("emulator-5554"), run(json!({}))).unwrap();
@@ -1555,15 +1616,21 @@ mod tests {
     }
 
     #[test]
-    fn request_hook_sees_each_started_request() {
+    fn screen_hook_receives_only_screen_views_from_the_active_session() {
         let s = AgentStore::new(AgentLimits::default());
         let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
         let sink = seen.clone();
-        s.set_request_hook(move |request| sink.lock().unwrap().push(request.path.clone()));
+        s.set_screen_hook(move |name, epoch| sink.lock().unwrap().push((name, epoch)));
+        s.screenmap_begin("a", None);
+        let epoch = s.mapping_session().unwrap();
         s.ingest_traffic(&started(1, "/login"));
         s.ingest_traffic(&completed(1, 200));
-        s.ingest_traffic(&started(2, "/ok"));
-        assert_eq!(*seen.lock().unwrap(), vec!["/login".to_string(), "/ok".to_string()]);
+        s.ingest_traffic(&signal(2, "HOME", 1000.0));
+        assert_eq!(*seen.lock().unwrap(), vec![("HOME".to_string(), epoch)]);
+        s.screenmap_end();
+        assert!(s.mapping_session().is_none());
+        s.screenmap_begin("a", None);
+        assert_ne!(s.mapping_session(), Some(epoch));
     }
 
     #[test]
@@ -1640,6 +1707,28 @@ mod tests {
 
     fn visits(map: &bh_screenmap::ScreenMap, name: &str) -> u64 {
         map.screens.iter().find(|s| s.name == name).map(|s| s.visits).unwrap_or(0)
+    }
+
+    #[test]
+    fn mapping_ignores_background_traffic_and_other_devices() {
+        let s = named("com.app");
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        s.set_screen_hook(move |name, _| sink.lock().unwrap().push(name));
+        s.set_capture(true);
+        s.ingest_traffic(&signal(1, "OFF", 1000.0));
+        assert!(seen.lock().unwrap().is_empty());
+        s.screenmap_begin("a", None);
+        s.tag_exchange(2, "b");
+        s.ingest_traffic(&signal(2, "OTHER", 2000.0));
+        s.tag_exchange(3, "a");
+        s.ingest_traffic(&signal(3, "HOME", 3000.0));
+        let map = s.screenmap_status(None).map;
+        assert_eq!(visits(&map, "OTHER"), 0);
+        assert_eq!(visits(&map, "HOME"), 1);
+        s.screenmap_end();
+        s.ingest_traffic(&signal(4, "AFTER", 4000.0));
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     #[test]

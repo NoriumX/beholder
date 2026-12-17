@@ -10,8 +10,9 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { toast } from "../../components/ui/toast";
 import { invoke, pickScreenMapDestination } from "../../lib/tauri";
 import { qError } from "../../lib/query";
-import { screenmapAppsQueryKey, screenmapQueryKey, useScreenMap } from "../../queries/screenmap";
+import { screenmapAppsQueryKey, screenmapQueryKey, useRecording, useScreenMap } from "../../queries/screenmap";
 import { AppsDashboard, LiveDot } from "./AppsDashboard";
+import { MappingControl } from "./MappingControl";
 import { MapTestDialog } from "./MapTestDialog";
 import { ScreenDetails } from "./ScreenDetails";
 import { ScreenGraph } from "./ScreenGraph";
@@ -32,7 +33,7 @@ function ResetDialog({ app, busy, onCancel, onConfirm }: { app: string; busy: bo
       <div className="flex flex-col gap-3 p-4">
         <h2 className="text-[13px] font-semibold text-txt">Reset the map of {appLabel(app)}?</h2>
         <p className="text-[12px] text-muted">
-          This deletes the stored map and the screenshots of this app. The next capture starts a new map. It cannot be undone.
+          This deletes the stored map and the screenshots of this app. The next mapping session starts a new map. It cannot be undone.
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onCancel}>
@@ -48,7 +49,8 @@ function ResetDialog({ app, busy, onCancel, onConfirm }: { app: string; busy: bo
 }
 
 export function AppMap({ app, onBack }: { app: string; onBack: () => void }) {
-  const query = useScreenMap(app);
+  const recording = useRecording().data;
+  const query = useScreenMap(app, recording);
   const client = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<MapFilter>("all");
@@ -153,7 +155,7 @@ export function AppMap({ app, onBack }: { app: string; onBack: () => void }) {
         <EmptyState
           icon={<Waypoints size={18} />}
           title="No screens yet"
-          hint="Start capture and move through the app. Screen views are read as set in [screenmap] in config.toml."
+          hint="Start capture, choose Start mapping and move through the app. Screen views are read as set in [screenmap] in config.toml."
         />
       ) : (
         <>
@@ -221,6 +223,12 @@ export function AppMap({ app, onBack }: { app: string; onBack: () => void }) {
 
 export function ScreenMapView() {
   const [app, setApp] = useState<string | null>(null);
-  if (app == null) return <AppsDashboard onOpen={setApp} />;
-  return <AppMap app={app} onBack={() => setApp(null)} />;
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      <MappingControl />
+      <div className="min-h-0 flex-1">
+        {app == null ? <AppsDashboard onOpen={setApp} /> : <AppMap app={app} onBack={() => setApp(null)} />}
+      </div>
+    </div>
+  );
 }

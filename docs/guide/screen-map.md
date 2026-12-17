@@ -2,7 +2,9 @@
 
 The screen map records how you moved through your app: which screens it showed, which element you tapped to get from one to the next, and which elements you have not tapped yet. It is stored per app and grows capture by capture, so you can map an app a little at a time. It needs no change in the app beyond the screen view analytics it already sends.
 
-Open the **Screen map** view (Cmd/Ctrl+9), start a capture on a device and use the app.
+Start a device capture, open **Screen map** (Cmd/Ctrl+9) and select **Start mapping**. Mapping starts off on every capture, including Lab runs. Browsing saved maps keeps it off.
+
+Mapping continues while you switch views. Use **Stop mapping** in the view or the top bar to finish without interrupting network capture. Stopping or restarting capture ends mapping. While mapping is off, the recorder skips signal parsing, screenshots, touch monitoring and hierarchy reads.
 
 ## What it records
 
@@ -10,7 +12,7 @@ Open the **Screen map** view (Cmd/Ctrl+9), start a capture on a device and use t
 - **Taps** are read from the device with `adb`. Each tap is resolved to the element under the finger, using the element's `testID` when it has one
 - **Transitions** link two screens. When you tapped something right before the new screen appeared, the transition keeps that element as the one that led there
 
-A *session* is one capture, from start to stop. Every session adds to the map of its app: counts sum across sessions, and the view lists each session with the screens and taps it added. Taps on elements with no `testID` fall back to the content description, then to the visible text.
+A *session* runs from the moment you start mapping until you stop it. Every session adds to the map of its app: counts sum across sessions, and the view lists each session with the screens and taps it added. Taps on elements with no `testID` fall back to the content description, then to the visible text.
 
 ## How screens are detected
 
@@ -61,7 +63,7 @@ The map can combine observations from different sessions. It does not reconstruc
 
 ## Screenshots
 
-When a signal arrives while a device capture is running, Beholder takes a screenshot of that device with `adb exec-out screencap -p`. It keeps only the latest one per app and screen, shrunk to 360 px wide, in the `screenmap/screens` folder of its app data. Analytics send screen views in batches, so a screenshot can show the next screen when you move fast; visiting the screen again replaces it.
+When a signal arrives while mapping is active, Beholder takes a screenshot of that device with `adb exec-out screencap -p`. It keeps only the latest one per app and screen, shrunk to 360 px wide, in the `screenmap/screens` folder of its app data. Analytics send screen views in batches, so a screenshot can show the next screen when you move fast; visiting the screen again replaces it.
 
 ## Declared screens
 
@@ -83,7 +85,7 @@ The screenshots show whatever was on screen, real data included: keep that folde
 
 ## Requirements and limits
 
-- Taps need a running capture on a device that `adb` can read. Set `taps = false` in `[screenmap]` to turn the tap recorder off
+- Taps need active mapping on a device that `adb` can read. Set `taps = false` in `[screenmap]` to turn the tap recorder off
 - Reading the screen with `uiautomator dump` takes about two seconds, so a tap made right after a screen change can be missed or resolved against the previous screen
 - Swipes are not recorded, only taps
 - Android allows one UI automation client at a time. While Argent keeps its helper on the device, Beholder reads the screen through that helper instead of `uiautomator dump`, so taps made by hand or by Argent are still recorded. Any other tool that holds the UI automation service makes the dump fail, and the map view shows the error
@@ -108,7 +110,7 @@ Taps made before the first screen view of a capture go to the saved screen whose
 
 The agent bridge serves the map of an app, with the steps from launch to each screen whose path is known, the absolute folder of its screenshots, and the absolute path of each screen's screenshot in `shot` (null when none was taken):
 
-- `GET /screenmap` returns the live app, or the most recently mapped one when no capture runs
+- `GET /screenmap` returns the live app, or the most recently mapped one when mapping is off
 - `GET /screenmap?app=<name>` returns that app. An app with no map is a 404 that names the mapped apps
 - `GET /screenmap/apps` returns `{ "apps": [...], "sessions": [...] }`: the mapped apps, newest first, and the most recent sessions
 

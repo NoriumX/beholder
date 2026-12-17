@@ -4,7 +4,7 @@ import { Button } from "../../components/ui/Button";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 import { EmptyState } from "../../components/ui/primitives";
 import { qError } from "../../lib/query";
-import { useScreenMapApps, useScreenshot } from "../../queries/screenmap";
+import { useRecording, useScreenMapApps, useScreenshot } from "../../queries/screenmap";
 import { useTraffic } from "../../store/traffic";
 import { appLabel, appsLabel, formatSpan, formatWhen, relativeTime } from "./summary";
 import type { AppSummary, SessionRow } from "./types";
@@ -147,7 +147,8 @@ function SessionsTable({ sessions, now }: { sessions: SessionRow[]; now: number 
 }
 
 export function AppsDashboard({ onOpen, now = Date.now() }: { onOpen: (app: string) => void; now?: number }) {
-  const query = useScreenMapApps();
+  const recording = useRecording().data;
+  const query = useScreenMapApps(recording);
   const setView = useTraffic((s) => s.setActiveView);
   const apps = query.data?.apps ?? [];
   const sessions = query.data?.sessions ?? [];
@@ -163,7 +164,7 @@ export function AppsDashboard({ onOpen, now = Date.now() }: { onOpen: (app: stri
         <EmptyState
           icon={<Waypoints size={18} />}
           title="No apps mapped yet"
-          hint="Start capture and move through the app. Screen views are read as set in [screenmap] in config.toml."
+          hint="Start capture, choose Start mapping and move through the app. Screen views are read as set in [screenmap] in config.toml."
         />
       ) : (
         <div className="min-h-0 flex-1 overflow-auto p-4">

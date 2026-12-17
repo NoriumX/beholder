@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Activity, lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import clsx from "clsx";
 import {
   ArrowLeftRight,
@@ -25,31 +25,21 @@ import { applyUiConfig } from "./lib/theme/applyConfig";
 import type { UiConfig } from "./lib/theme/config-types";
 import { loadFilters, loadFollow, saveFilters, saveFollow } from "./lib/prefs";
 import { startMock } from "./lib/mock";
+import { queryClient } from "./lib/query";
+import { updateRecording } from "./queries/screenmap";
 import { CommandBar } from "./features/capture/CommandBar";
 import type { Filters } from "./features/requests/filters";
 import { RequestsView } from "./features/requests/RequestsView";
-import { WebSocketsView } from "./features/websockets/WebSocketsView";
-import { MetricsView } from "./features/metrics/MetricsView";
-import { RoutesView } from "./features/routes/RoutesView";
-import { HostsView } from "./features/hostRules/HostsView";
 import { VIEW_SHORTCUTS } from "./features/shortcuts/shortcuts";
 import { useRoutes } from "./features/routes/store";
 import { ConnectWizard } from "./features/routes/ConnectWizard";
 import { refreshShare } from "./features/routes/shareStore";
 import { useRefreshRoutesOnCapture } from "./queries/routes";
-import { EmulatorsView } from "./features/emulators/EmulatorsView";
-import { ApksView } from "./features/apks/ApksView";
-import { DatabasesView } from "./features/database/DatabasesView";
-import { SettingsView } from "./features/settings/SettingsView";
 import {
   isAgentClientActive,
   type AgentConnections,
 } from "./features/settings/agentBridge";
 import { rememberActiveSection } from "./features/settings/sections";
-import { ConsoleView } from "./features/console/ConsoleView";
-import { ScreenMapView } from "./features/screenmap/ScreenMapView";
-import { LabView } from "./features/lab/LabView";
-import { UiTreeView } from "./features/uitree/UiTreeView";
 import { OnboardingPanel } from "./features/emulators/OnboardingPanel";
 import { SetupView } from "./features/setup/SetupView";
 import { DeviceWizard } from "./features/devices/DeviceWizard";
@@ -65,6 +55,29 @@ import { Toaster } from "./components/ui/toast";
 import { Modal } from "./components/ui/Modal";
 import { Tooltip } from "./components/ui/Tooltip";
 import { Button } from "./components/ui/Button";
+
+function deferredView(load: () => Promise<{ default: ComponentType }>) {
+  return { component: lazy(load), preload: load };
+}
+
+const views = {
+  websockets: deferredView(() => import("./features/websockets/WebSocketsView").then((m) => ({ default: m.WebSocketsView }))),
+  metrics: deferredView(() => import("./features/metrics/MetricsView").then((m) => ({ default: m.MetricsView }))),
+  routes: deferredView(() => import("./features/routes/RoutesView").then((m) => ({ default: m.RoutesView }))),
+  hosts: deferredView(() => import("./features/hostRules/HostsView").then((m) => ({ default: m.HostsView }))),
+  emulators: deferredView(() => import("./features/emulators/EmulatorsView").then((m) => ({ default: m.EmulatorsView }))),
+  apks: deferredView(() => import("./features/apks/ApksView").then((m) => ({ default: m.ApksView }))),
+  database: deferredView(() => import("./features/database/DatabasesView").then((m) => ({ default: m.DatabasesView }))),
+  console: deferredView(() => import("./features/console/ConsoleView").then((m) => ({ default: m.ConsoleView }))),
+  screenmap: deferredView(() => import("./features/screenmap/ScreenMapView").then((m) => ({ default: m.ScreenMapView }))),
+  lab: deferredView(() => import("./features/lab/LabView").then((m) => ({ default: m.LabView }))),
+  uitree: deferredView(() => import("./features/uitree/UiTreeView").then((m) => ({ default: m.UiTreeView }))),
+  settings: deferredView(() => import("./features/settings/SettingsView").then((m) => ({ default: m.SettingsView }))),
+};
+
+const SettingsView = views.settings.component;
+const DatabaseView = views.database.component;
+const loading = <div role="status" className="p-5 text-[12px] text-muted">Loading…</div>;
 
 const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeof Waves }[] }[] = [
   {
@@ -98,6 +111,12 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
 
 export default function App() {
   const activeView = useTraffic((s) => s.activeView);
+  const displayed = useDeferredValue(activeView);
+  const ActiveView = displayed === "requests" || displayed === "database" ? null : views[displayed].component;
+  const [databaseOpened, setDatabaseOpened] = useState(false);
+  useEffect(() => {
+    if (displayed === "database") setDatabaseOpened(true);
+  }, [displayed]);
   const setActiveView = useTraffic((s) => s.setActiveView);
   const ingest = useTraffic((s) => s.ingest);
   const settingsOpen = useTraffic((s) => s.settingsOpen);
@@ -186,6 +205,7 @@ export default function App() {
     let disposeMetro: (() => void) | undefined;
     let disposeAgent: (() => void) | undefined;
     let disposeShare: (() => void) | undefined;
+    let disposeRecording: (() => void) | undefined;
     let disposeLabCapture: (() => void) | undefined;
     let stopMockFn: (() => void) | undefined;
     listenTraffic((events) => ingest(events as never)).then((un) => {
@@ -224,6 +244,9 @@ export default function App() {
         }).then((un) => {
           disposeAgent = un;
         });
+        listen<boolean>("screenmap-recording", (e) => updateRecording(queryClient, e.payload)).then((un) => {
+          disposeRecording = un;
+        });
         listen<{ serial: string; port: number }>("lab-capture-started", (e) => {
           useTraffic.getState().setCapture(true, e.payload.port);
         }).then((un) => {
@@ -239,6 +262,7 @@ export default function App() {
       disposeMetro?.();
       disposeAgent?.();
       disposeShare?.();
+      disposeRecording?.();
       disposeLabCapture?.();
       stopMockFn?.();
     };
@@ -302,6 +326,8 @@ export default function App() {
                           setActiveView(id);
                           setSettingsOpen(false);
                         }}
+                        onPointerEnter={() => { if (id !== "requests") void views[id].preload(); }}
+                        onFocus={() => { if (id !== "requests") void views[id].preload(); }}
                         aria-label={label}
                         aria-current={active ? "page" : undefined}
                         className={clsx(
@@ -368,28 +394,27 @@ export default function App() {
         </aside>
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-2 pb-2 pr-2">
           <UpdateBanner />
-          <div key={activeView} className="anim-view-enter min-h-0 flex-1">
-            {activeView === "requests" && (
-              <RequestsView
-                filters={filters}
-                onFiltersChange={setFilters}
-                follow={follow}
-                onFollowChange={setFollow}
-                searchRef={searchRef}
-              />
+          <Suspense fallback={loading}>
+            {(databaseOpened || displayed === "database") && (
+              <Activity mode={displayed === "database" ? "visible" : "hidden"}>
+                <div className="anim-view-enter min-h-0 flex-1">
+                  <DatabaseView />
+                </div>
+              </Activity>
             )}
-            {activeView === "websockets" && <WebSocketsView />}
-            {activeView === "metrics" && <MetricsView />}
-            {activeView === "routes" && <RoutesView />}
-            {activeView === "hosts" && <HostsView />}
-            {activeView === "emulators" && <EmulatorsView />}
-            {activeView === "apks" && <ApksView />}
-            {activeView === "database" && <DatabasesView />}
-            {activeView === "console" && <ConsoleView />}
-            {activeView === "screenmap" && <ScreenMapView />}
-            {activeView === "lab" && <LabView />}
-            {activeView === "uitree" && <UiTreeView />}
-          </div>
+            {displayed !== "database" && <div key={displayed} className="anim-view-enter min-h-0 flex-1">
+              {displayed === "requests" && (
+                <RequestsView
+                  filters={filters}
+                  onFiltersChange={setFilters}
+                  follow={follow}
+                  onFollowChange={setFollow}
+                  searchRef={searchRef}
+                />
+              )}
+              {ActiveView && <ActiveView />}
+            </div>}
+          </Suspense>
 
           {settingsOpen && (
             <div
@@ -412,7 +437,7 @@ export default function App() {
                 </Tooltip>
               </div>
               <div className="min-h-0 flex-1">
-                <SettingsView />
+                <Suspense fallback={loading}><SettingsView /></Suspense>
               </div>
             </div>
           )}

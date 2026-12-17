@@ -51,9 +51,20 @@ describe("routes mock", () => {
 describe("screen map mock", () => {
   const NOW = 1_800_000_000_000;
 
+  it("keeps saved maps readable with no recording before activation or after stop", async () => {
+    const { createScreenMapMock } = await import("./mock");
+    const mock = createScreenMapMock(() => NOW);
+    for (const enabled of [false, true, false]) {
+      if (enabled || await mock.invoke("screenmap_recording")) await mock.invoke("screenmap_set_recording", { enabled });
+      expect(await mock.invoke("screenmap_recording")).toBe(enabled);
+      expect(await mock.invoke("screenmap_current")).toMatchObject({ live: enabled, map: { app: "com.example.shop" } });
+    }
+  });
+
   it("lists two invented apps with sessions, newest first", async () => {
     const { createScreenMapMock } = await import("./mock");
     const mock = createScreenMapMock(() => NOW);
+    await mock.invoke("screenmap_set_recording", { enabled: true });
     const { apps, sessions } = (await mock.invoke("screenmap_apps")) as {
       apps: { app: string; live: boolean; shots: string[]; screens: number; sessions: number }[];
       sessions: { app: string; startedAt: number }[];
@@ -68,6 +79,7 @@ describe("screen map mock", () => {
   it("returns the version 2 map of the requested app", async () => {
     const { createScreenMapMock } = await import("./mock");
     const mock = createScreenMapMock(() => NOW);
+    await mock.invoke("screenmap_set_recording", { enabled: true });
     const shop = (await mock.invoke("screenmap_current", { app: "com.example.shop" })) as {
       map: { version: number; app: string; screens: { elements: unknown[] }[]; sessions: unknown[] };
       live: boolean;
@@ -93,6 +105,7 @@ describe("screen map mock", () => {
   it("lists request ids for the live app only", async () => {
     const { createScreenMapMock } = await import("./mock");
     const mock = createScreenMapMock(() => NOW);
+    await mock.invoke("screenmap_set_recording", { enabled: true });
     const ids = (await mock.invoke("screenmap_requests", { app: "com.example.shop", screen: "HOME" })) as number[];
     expect(ids.length).toBeGreaterThan(0);
     expect(ids.every((id) => Number.isInteger(id))).toBe(true);
@@ -102,6 +115,7 @@ describe("screen map mock", () => {
   it("saves, resets and serves no screenshots", async () => {
     const { createScreenMapMock } = await import("./mock");
     const mock = createScreenMapMock(() => NOW);
+    await mock.invoke("screenmap_set_recording", { enabled: true });
     expect(await mock.invoke("screenmap_screen", { mapApp: "com.example.shop", name: "HOME" })).toBeNull();
     expect(await mock.invoke("screenmap_save", { path: "/x.json", app: "com.example.shop" })).toContain("com.example.shop");
     await mock.invoke("screenmap_reset", { app: "com.example.shop" });

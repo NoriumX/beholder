@@ -1,7 +1,7 @@
 use crate::state::AppState;
 pub use bh_capture::CaptureCheck;
 use std::sync::Arc;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use super::emu_avd_name;
 
 fn allow_capture_change(guard: &bh_proxy::RequestGuard) -> Result<(), String> {
@@ -142,10 +142,8 @@ async fn start_capture(
     .await
     .map_err(|e| e.to_string())?;
 
-    state.stop_taps().await;
-    if let Some(agent) = app.try_state::<crate::state::AgentState>() {
-        agent.store.screenmap_end();
-    }
+    stop_mapping(state, app).await;
+    *state.capture_package.lock().await = None;
     let mut previous_port = None;
     if let Some(existing) = state.proxy.lock().await.take() {
         previous_port = Some(existing.port);
@@ -214,9 +212,7 @@ async fn start_capture(
         Err(e) => {
             handle.stop().await;
             *state.active_serial.lock().await = None;
-            state.stop_taps().await;
             if let Some(agent) = app.try_state::<crate::state::AgentState>() {
-                agent.store.screenmap_end();
                 agent.store.set_capture(false);
             }
             return Err(e);
@@ -237,21 +233,63 @@ async fn start_capture(
     if let Some(agent) = app.try_state::<crate::state::AgentState>() {
         agent.store.set_target(Some(serial.to_string()), avd);
         agent.store.set_capture(true);
-        agent.store.screenmap_begin(serial, tap_package.clone());
-        let taps = bh_config::load(&dir).map(|c| c.screenmap.taps).unwrap_or(true);
-        if taps {
-            let store = agent.store.clone();
-            let serial = serial.to_string();
-            let task = tokio::task::spawn_blocking(move || crate::taps::TapTask::spawn(store, serial))
-                .await
-                .ok()
-                .flatten();
-            *state.taps.lock().await = task;
-        }
     }
+    *state.capture_package.lock().await = tap_package;
     state.proxy.lock().await.replace(handle);
     *state.metro_task.lock().await = Some(metro_task);
     Ok(port)
+}
+
+async fn stop_mapping(state: &AppState, app: &tauri::AppHandle) {
+    let Some(agent) = app.try_state::<crate::state::AgentState>() else { return };
+    if agent.store.mapping_session().is_some() {
+        state.stop_taps().await;
+        agent.store.screenmap_end();
+        let _ = app.emit("screenmap-recording", false);
+    }
+}
+
+#[tauri::command]
+pub fn screenmap_recording(agent: State<'_, crate::state::AgentState>) -> bool {
+    agent.store.mapping_session().is_some()
+}
+
+#[tauri::command]
+pub async fn screenmap_set_recording(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+    enabled: bool,
+    port: Option<u16>,
+) -> Result<(), String> {
+    let _capturing = state.capture_lock.lock().await;
+    if !enabled {
+        stop_mapping(&state, &app).await;
+        return Ok(());
+    }
+    let agent = app.state::<crate::state::AgentState>();
+    let serial = state.active_serial.lock().await.clone().ok_or("Start capture before mapping.")?;
+    if port.is_none() || state.proxy.lock().await.as_ref().map(|p| p.port) != port {
+        return Err("Capture changed. Check the active device before starting mapping.".into());
+    }
+    if agent.store.mapping_session().is_some() {
+        return Ok(());
+    }
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let taps = bh_config::load(&dir).map(|c| c.screenmap.taps).unwrap_or(true);
+    agent.store.screenmap_begin(&serial, state.capture_package.lock().await.clone());
+    if taps {
+        let store = agent.store.clone();
+        let task = tokio::task::spawn_blocking(move || crate::taps::TapTask::spawn(store, serial))
+            .await
+            .ok()
+            .flatten();
+        if task.is_none() {
+            agent.store.screenmap_set_tap_error(Some("Could not start the tap recorder. Check adb.".into()));
+        }
+        *state.taps.lock().await = task;
+    }
+    let _ = app.emit("screenmap-recording", true);
+    Ok(())
 }
 
 #[tauri::command]
@@ -266,10 +304,8 @@ pub async fn capture_stop(
 }
 
 async fn stop_capture(state: &AppState, app: &tauri::AppHandle) -> Result<(), String> {
-    state.stop_taps().await;
-    if let Some(agent) = app.try_state::<crate::state::AgentState>() {
-        agent.store.screenmap_end();
-    }
+    stop_mapping(state, app).await;
+    *state.capture_package.lock().await = None;
     state.stop_guardian().await;
     if let Some(metro_task) = state.metro_task.lock().await.take() {
         metro_task.stop().await;

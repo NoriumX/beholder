@@ -131,28 +131,28 @@ pub fn run() {
                         }
                     }
                 };
-                let hook_options = options.clone();
                 let hook_store = Arc::downgrade(&agent_store);
-                agent_store.set_request_hook(move |request| {
+                agent_store.set_screen_hook(move |name, epoch| {
                     let Some(hook_store) = hook_store.upgrade() else { return };
-                    let rule = hook_options().rule;
-                    let Some(name) = bh_screenmap::latest_screen(request, &rule) else { return };
+                    if hook_store.mapping_session() != Some(epoch) { return; }
                     let (handle, screens, app_id) = (handle.clone(), screens.clone(), hook_store.screenmap_app());
                     let gate = gate.clone();
                     tauri::async_runtime::spawn(async move {
                         let Some(state) = handle.try_state::<state::AppState>() else { return };
                         if let Some(task) = state.taps.lock().await.as_ref() {
+                            if hook_store.mapping_session() != Some(epoch) { return; }
                             task.poke();
                         }
                         let Some(serial) = state.active_serial.lock().await.clone() else { return };
-                        if !gate.admit(&name, std::time::Instant::now()) {
+                        if hook_store.mapping_session() != Some(epoch) || !gate.admit(&name, std::time::Instant::now()) {
                             return;
                         }
                         let _ = tauri::async_runtime::spawn_blocking(move || {
                             let runner = bh_device::RealRunner::discover().map_err(|e| e.to_string())?;
+                            if hook_store.mapping_session() != Some(epoch) { return Err("Mapping stopped".into()); }
                             let saved = screenshots::capture(&runner, &serial, &screens, &app_id, &name)?;
                             for _ in 0..20 {
-                                if !app_id.is_empty() || screenshots::adopt(&screens, &hook_store.screenmap_app(), &name) {
+                                if hook_store.mapping_session() != Some(epoch) || !app_id.is_empty() || screenshots::adopt(&screens, &hook_store.screenmap_app(), &name) {
                                     break;
                                 }
                                 std::thread::sleep(std::time::Duration::from_millis(500));
@@ -268,6 +268,8 @@ pub fn run() {
             commands::doctor::apply_doctor_fix,
             commands::devices::clear_stale_proxies,
             commands::capture::capture_start,
+            commands::capture::screenmap_set_recording,
+            commands::capture::screenmap_recording,
             commands::capture::capture_stop,
             commands::capture::capture_health,
             commands::capture::capture_restart,

@@ -69,6 +69,8 @@ function mockHealth(target: string): RouteHealth {
 }
 
 export const SCREENMAP_MOCK_COMMANDS = [
+  "screenmap_recording",
+  "screenmap_set_recording",
   "screenmap_apps",
   "screenmap_current",
   "screenmap_screen",
@@ -271,6 +273,7 @@ const MOCK_ARRIVALS: Record<string, Record<string, { from: string; tap: string |
 };
 
 export function createScreenMapMock(now: () => number = Date.now) {
+  let recording = false;
   const removed = new Set<string>();
   const builders: Record<string, (at: number) => ScreenMap> = {
     "com.example.shop": shopMap,
@@ -285,6 +288,11 @@ export function createScreenMapMock(now: () => number = Date.now) {
     async invoke(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
       const at = now();
       switch (cmd) {
+        case "screenmap_recording":
+          return recording;
+        case "screenmap_set_recording":
+          recording = args.enabled === true;
+          return null;
         case "screenmap_apps": {
           const all = maps(at);
           const apps: AppSummary[] = all.map((map) => ({
@@ -294,7 +302,7 @@ export function createScreenMapMock(now: () => number = Date.now) {
             elements: map.screens.reduce((sum, s) => sum + s.elements.filter((e) => e.taps > 0).length, 0),
             sessions: map.sessions.length,
             lastSeen: Math.max(0, ...map.screens.map((s) => s.lastSeen)),
-            live: map.app === MOCK_LIVE_APP,
+            live: recording && map.app === MOCK_LIVE_APP,
             shots: map.screens.filter((s) => s.visits > 0).slice(0, 5).map((s) => s.name),
           }));
           const sessions: SessionRow[] = all
@@ -307,7 +315,7 @@ export function createScreenMapMock(now: () => number = Date.now) {
           const all = maps(at);
           const wanted = typeof args.app === "string" ? args.app : MOCK_LIVE_APP;
           const map = all.find((m) => m.app === wanted) ?? { ...(builders[MOCK_LIVE_APP](at)), screens: [], transitions: [], sessions: [], app: wanted };
-          const live = map.app === MOCK_LIVE_APP && !removed.has(MOCK_LIVE_APP);
+          const live = recording && map.app === MOCK_LIVE_APP && !removed.has(MOCK_LIVE_APP);
           return {
             map,
             projectError: null,
@@ -323,7 +331,7 @@ export function createScreenMapMock(now: () => number = Date.now) {
           removed.add(String(args.app ?? ""));
           return null;
         case "screenmap_requests":
-          return args.app === MOCK_LIVE_APP && !removed.has(MOCK_LIVE_APP) ? [1, 2, 3] : [];
+          return recording && args.app === MOCK_LIVE_APP && !removed.has(MOCK_LIVE_APP) ? [1, 2, 3] : [];
         case "screenmap_save":
           return `/mock/${String(args.app ?? "app")}.screenmap.json`;
         default:

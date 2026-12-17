@@ -6,6 +6,7 @@ import { qError } from "../../lib/query";
 import { useAdbDevicesQuery, useInvalidateDevices } from "../../queries/devices";
 import { useAvdsQuery, useInvalidateEmulators } from "../../queries/emulators";
 import { buildTargetItems } from "./targetItems";
+import { MappingControl } from "../screenmap/MappingControl";
 import { startCapture, stopCapture } from "./startCapture";
 import { useDeviceWizard } from "../devices/store";
 import { useCaptureHealthQuery, type CaptureCheckT } from "../../queries/captureHealth";
@@ -206,6 +207,7 @@ export function CommandBar() {
           </Button>
         )}
 
+        {captureOn && <MappingControl compact />}
         {captureOn && (
           <CaptureDoctor
             summary={summary.text}
