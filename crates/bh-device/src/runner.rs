@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -26,6 +27,10 @@ pub struct Output {
 
 pub trait CommandRunner: Send + Sync {
     fn run(&self, args: &[&str]) -> Result<Output, DeviceError>;
+
+    fn run_with_input(&self, _args: &[&str], _input: &[u8]) -> Result<Output, DeviceError> {
+        Err(DeviceError::Other("This runner cannot stream input".into()))
+    }
 
     fn run_to_file(&self, args: &[&str], dest: &Path) -> Result<Output, DeviceError> {
         let out = self.run(args)?;
@@ -90,6 +95,31 @@ fn which_adb() -> Option<PathBuf> {
 }
 
 impl CommandRunner for RealRunner {
+    fn run_with_input(&self, args: &[&str], input: &[u8]) -> Result<Output, DeviceError> {
+        let failure = |e: std::io::Error| DeviceError::Other(e.to_string());
+        let mut child = Command::new(&self.adb_path)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(failure)?;
+        let mut stdin = child.stdin.take().unwrap();
+        let (out, sent) = std::thread::scope(|scope| {
+            let writer = scope.spawn(move || stdin.write_all(input));
+            (child.wait_with_output(), writer.join().unwrap())
+        });
+        let out = out.map_err(failure)?;
+        if out.status.success() {
+            sent.map_err(failure)?;
+        }
+        Ok(Output {
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            success: out.status.success(),
+        })
+    }
+
     fn run(&self, args: &[&str]) -> Result<Output, DeviceError> {
         let out = Command::new(&self.adb_path)
             .args(args)
@@ -155,6 +185,10 @@ impl Default for FakeRunner {
 }
 
 impl CommandRunner for FakeRunner {
+    fn run_with_input(&self, args: &[&str], _input: &[u8]) -> Result<Output, DeviceError> {
+        self.run(args)
+    }
+
     fn run(&self, args: &[&str]) -> Result<Output, DeviceError> {
         self.calls
             .lock()

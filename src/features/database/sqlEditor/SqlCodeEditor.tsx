@@ -71,6 +71,7 @@ export default function SqlCodeEditor({
     >
       <CodeMirror
         ref={editorRef}
+        autoFocus
         value={value}
         onChange={onChange}
         theme="none"

@@ -1,10 +1,10 @@
 import { Database, Loader2 } from "lucide-react";
 import { EmptyState } from "../../components/ui/primitives";
 import { ErrorBox } from "../../components/ui/ErrorBox";
-import type { QueryResult } from "../../queries/databases";
+import type { QueryResult, TableOrder } from "../../queries/databases";
 import { copyText } from "./clipboard";
 import { queryResultToPage } from "./dbdisplay";
-import { QUERY_PAGE_SIZE } from "./queryResults";
+
 import { TableGrid } from "./TableGrid";
 
 export function ResultBody({
@@ -12,7 +12,10 @@ export function ResultBody({
   tabRunning,
   result,
   selectedDb,
-  page,
+  offset,
+  order,
+  onSort,
+  onFilter,
   editing,
   onCommitCell,
   onDeleteRow,
@@ -21,9 +24,12 @@ export function ResultBody({
   tabRunning: boolean;
   result: QueryResult | null;
   selectedDb: string | null;
-  page: number;
+  offset: number;
+  order?: TableOrder | null;
+  onSort?: (col: string) => void;
+  onFilter?: (col: string, value: unknown, exclude: boolean) => void;
   editing: boolean;
-  onCommitCell: (col: string, value: number | string | null, rowid: number) => void;
+  onCommitCell: (col: string, value: number | string | null, rowid: number) => Promise<boolean>;
   onDeleteRow: (rowid: number) => void;
 }) {
   return queryError != null ? (
@@ -37,15 +43,18 @@ export function ResultBody({
   ) : result == null ? (
     <EmptyState
       icon={<Database size={20} />}
-      title="Run a query to see results"
-      hint={`Type SQL above or click a table in the sidebar · ${selectedDb}`}
+      title="Run a query or select a table"
+      hint={`Select a table in ${selectedDb} to generate and run a SELECT query.`}
     />
   ) : result.rows.length === 0 ? (
     <EmptyState title="No rows" hint="The query ran successfully and returned nothing" />
   ) : (
     <TableGrid
       page={queryResultToPage(result)}
-      offsetBase={page * QUERY_PAGE_SIZE}
+      offsetBase={offset}
+      order={order}
+      onSort={onSort}
+      onFilter={onFilter}
       editing={editing}
       onCommitCell={onCommitCell}
       onDeleteRow={onDeleteRow}

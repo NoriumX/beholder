@@ -1,5 +1,4 @@
-import clsx from "clsx";
-import { ChevronDown, Copy, FileDown, HardDriveDownload, Loader2, Pencil } from "lucide-react";
+import { ChevronDown, Copy, FileDown, HardDriveDownload, Loader2 } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Menu } from "../../components/ui/Menu";
 import type { MutationResult, QueryResult } from "../../queries/databases";
@@ -21,7 +20,6 @@ export function ResultFooter({
   result,
   editMode,
   gridEditable,
-  onToggleEditMode,
   exporting,
   exportingResult,
   onCopyResult,
@@ -41,7 +39,6 @@ export function ResultFooter({
   result: QueryResult | null;
   editMode: boolean;
   gridEditable: boolean;
-  onToggleEditMode: () => void;
   exporting: boolean;
   exportingResult: boolean;
   onCopyResult: () => void;
@@ -101,7 +98,7 @@ export function ResultFooter({
           </Button>
         </span>
       )}
-      <span className="shrink-0 whitespace-nowrap font-mono">{summaryText}</span>
+      <span className="hidden shrink-0 whitespace-nowrap font-mono min-[1060px]:inline">{summaryText}</span>
       {lastMutation != null && !busy && (
         <span
           title={`Applied to the local snapshot; the grid keeps the previous query result:\n${lastMutation.changes} change${lastMutation.changes === 1 ? "" : "s"} · ${lastMutation.elapsed_ms} ms`}
@@ -111,7 +108,7 @@ export function ResultFooter({
           changed · {lastMutation.elapsed_ms} ms
         </span>
       )}
-      {!tabRunning && queryError == null && result?.truncated && (
+      {!tabRunning && queryError == null && !pagerVisible && result?.truncated && (
         <span
           title="The result was capped at 500 rows — narrow it with WHERE or LIMIT"
           className="shrink-0 rounded-[var(--radius-sm)] bg-warn/12 px-1.5 py-px text-[10px] font-medium text-warn"
@@ -121,7 +118,7 @@ export function ResultFooter({
       )}
       <span className="ml-auto flex min-w-0 items-center justify-end gap-1.5">
         {!tabRunning && editMode && gridEditable && (
-          <span className="min-w-0 truncate">Double-click or right-click a cell to edit</span>
+          <span className="min-w-0 truncate">Use the row pencil or double-click a cell</span>
         )}
         {!tabRunning && editMode && !gridEditable && result != null && (
           <span
@@ -132,16 +129,6 @@ export function ResultFooter({
             rows
           </span>
         )}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onToggleEditMode}
-          aria-pressed={editMode}
-          title="Edit mode: writes apply to the local snapshot, then Apply to device pushes them"
-          className={clsx("shrink-0", editMode && "bg-danger/10! text-danger! hover:text-danger!")}
-        >
-          <Pencil size={13} /> Edit
-        </Button>
         <Menu
           items={exportItems}
           onClose={noop}

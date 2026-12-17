@@ -1,3 +1,4 @@
+import type { TableControls, TableFilter } from "./conditions";
 import type { QueryResult } from "../../queries/databases";
 
 export interface TabResult {
@@ -7,6 +8,8 @@ export interface TabResult {
   page: number;
   total: number | null;
   activeTable: string | null;
+  filters?: TableFilter[];
+  controls?: TableControls;
   running: boolean;
   runId: number;
 }
@@ -34,7 +37,7 @@ export function beginRun(
   results: TabResults,
   tabId: string,
   runId: number,
-  query?: { sql: string; activeTable?: string | null },
+  query?: { sql: string; activeTable?: string | null; filters?: TableFilter[]; controls?: TableControls },
 ): TabResults {
   const current = tabResultFor(results, tabId);
   const next: TabResult = { ...current, running: true, runId };
@@ -42,7 +45,13 @@ export function beginRun(
     next.lastRunSql = query.sql;
     next.page = 0;
     next.total = null;
-    if (query.activeTable !== undefined) next.activeTable = query.activeTable;
+    if (query.activeTable !== undefined) {
+      next.activeTable = query.activeTable;
+      if (query.filters?.length) next.filters = query.filters;
+      else delete next.filters;
+      if (query.controls) next.controls = query.controls;
+      else delete next.controls;
+    }
   }
   return { ...results, [tabId]: next };
 }

@@ -12,6 +12,7 @@ import {
   setActiveTabSql,
   switchTab,
   tabLabel,
+  tableTab,
   type SqlTab,
   type SqlTabs,
 } from "./tabs";
@@ -347,5 +348,27 @@ describe("tabLabel", () => {
   it("labels blank tabs as empty", () => {
     expect(tabLabel("", 0)).toBe("Q1 · Empty");
     expect(tabLabel("   \n  ", 2)).toBe("Q3 · Empty");
+  });
+});
+
+describe("opening tables in SQL", () => {
+  it("preserves user queries and reuses unchanged table previews", () => {
+    const draft = state(["select custom"]);
+    const preview = tableTab(draft, "select orders")!;
+    expect(preview.tabs.map((t) => t.sql)).toEqual(["select custom", "select orders"]);
+    expect(activeTab(preview).sql).toBe("select orders");
+    const next = tableTab(preview, "select items")!;
+    expect(next.tabs.map((t) => t.sql)).toEqual(["select custom", "select items"]);
+    expect(tableTab(state(Array(MAX_TABS).fill("draft")), "select items")).toBeNull();
+  });
+
+  it("reuses the visual query across refreshes without persisting clicked values", () => {
+    const preview = tableTab(state(["select custom"]), "select private_value")!;
+    expect(serializeTabs(preview)).not.toContain("private_value");
+    const next = tableTab(switchTab(preview, "t0"), "select item")!;
+    expect(next.tabs.map((tab) => tab.sql)).toEqual(["select custom", "select item"]);
+    const manual = setActiveTabSql(next, "select another");
+    expect(activeTab(parseTabs(serializeTabs(manual))).sql).toBe("select another");
+    expect(tableTab(manual, "select third")!.tabs).toHaveLength(3);
   });
 });

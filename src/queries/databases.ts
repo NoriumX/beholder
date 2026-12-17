@@ -10,6 +10,7 @@ export interface DbFile {
 }
 
 export interface SnapshotInfo {
+  revision: number;
   local_path: string;
   size_bytes: number;
   pulled_at_epoch_ms: number;
@@ -56,6 +57,8 @@ export interface QueryResult {
 }
 
 export interface MutationResult {
+  local_only?: boolean;
+  revision: number;
   changes: number;
   elapsed_ms: number;
 }
@@ -169,9 +172,10 @@ export function useRunDbQuery() {
 export function useRunDbMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { serial: string; pkg: string; dbName: string; sql: string }) =>
+    mutationFn: (vars: { serial: string; pkg: string; dbName: string; revision: number; sql: string }) =>
       invoke<MutationResult>("run_db_mutation", {
         serial: vars.serial,
+        revision: vars.revision,
         package: vars.pkg,
         dbName: vars.dbName,
         sql: vars.sql,
@@ -190,9 +194,10 @@ export function useRunDbMutation() {
 export function useApplyDbToDevice() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { serial: string; pkg: string; dbName: string }) =>
+    mutationFn: (vars: { serial: string; pkg: string; dbName: string; revision: number }) =>
       invoke<void>("apply_db_to_device", {
         serial: vars.serial,
+        revision: vars.revision,
         package: vars.pkg,
         dbName: vars.dbName,
       }),

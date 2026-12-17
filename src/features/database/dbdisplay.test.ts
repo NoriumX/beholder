@@ -197,24 +197,24 @@ describe("prefillQuery", () => {
     expect(prefillQuery(null)).toBe("");
   });
 
-  it("builds a quoted select with limit 50", () => {
-    expect(prefillQuery("users")).toBe('SELECT * FROM "users" LIMIT 50');
+  it("leaves pagination to the grid for a quoted select", () => {
+    expect(prefillQuery("users")).toBe('SELECT * FROM "users"');
   });
 
   it("escapes embedded double quotes in the table name", () => {
     expect(prefillQuery('weird "quoted"')).toBe(
-      'SELECT * FROM "weird ""quoted""" LIMIT 50',
+      'SELECT * FROM "weird ""quoted"""',
     );
   });
 
-  it("prefaces a rowid column with limit 500 when requested", () => {
-    expect(prefillQuery("users", true)).toBe('SELECT rowid, * FROM "users" LIMIT 500');
+  it("keeps the rowid label for INTEGER PRIMARY KEY aliases when paging", () => {
+    expect(prefillQuery("users", true)).toBe('SELECT rowid AS rowid, * FROM "users"');
     expect(prefillQuery(null, true)).toBe("");
   });
 
   it("escapes embedded double quotes in the rowid variant", () => {
     expect(prefillQuery('weird "quoted"', true)).toBe(
-      'SELECT rowid, * FROM "weird ""quoted""" LIMIT 500',
+      'SELECT rowid AS rowid, * FROM "weird ""quoted"""',
     );
   });
 });

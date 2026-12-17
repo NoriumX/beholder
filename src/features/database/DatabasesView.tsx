@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { GripHorizontal, Loader2 } from "lucide-react";
+import { Code2, GripHorizontal, Loader2, Pencil } from "lucide-react";
 import { invoke, isTauri } from "../../lib/tauri";
 import { qError } from "../../lib/query";
 import { loadSqlHistory, loadSqlTabs, saveSqlHistory, saveSqlTabs } from "../../lib/prefs";
@@ -11,7 +11,7 @@ import {
   useAppDatabasesQuery,
   useAppPackagesQuery,
   useApplyDbToDevice,
-  useDatabaseTablesQuery,
+  useDatabaseSchemaQuery,
   useDeleteSnapshot,
   useInvalidateDatabases,
   usePullSnapshot,
@@ -21,11 +21,15 @@ import {
   type QueryResult,
   type SnapshotInfo,
 } from "../../queries/databases";
+import { initialBrowse, sortTable } from "./browse";
+import { SampleDatabase } from "./SampleDatabase";
 import { DbSidebar } from "./DbSidebar";
 import { PendingBar, type WritePanel } from "./PendingBar";
 import { ResultFooter } from "./ResultFooter";
 import { SqlConsole } from "./SqlConsole";
 import { ResultBody } from "./ResultBody";
+import { TableFilters } from "./TableFilters";
+import { cellFilter, filteredQuery, type TableControls, type TableFilter } from "./conditions";
 import { TablesTree } from "./TablesTree";
 import { useDbExports } from "./useDbExports";
 import { useDbLayout } from "./useDbLayout";
@@ -36,6 +40,7 @@ import {
   closeTab,
   setActiveTabSql,
   switchTab,
+  tableTab,
   type SqlTabs,
 } from "./tabs";
 import {
@@ -48,8 +53,6 @@ import {
   type TabResults,
 } from "./tabResults";
 import {
-  filterTables,
-  prefillQuery,
   pushHistory,
   snapshotKey,
   sortDatabases,
@@ -74,7 +77,16 @@ import {
   type PendingWrite,
 } from "./writes";
 
-const TABLE_FILTER_THRESHOLD = 8;
+const TABLE_PAGE_SIZE = 100;
+
+function pendingWarning() {
+  toast("Apply or revert your local edits before changing the database.", "danger");
+}
+
+function tablePage(result: QueryResult) {
+  if (result.rows.length <= TABLE_PAGE_SIZE) return result;
+  return { ...result, rows: result.rows.slice(0, TABLE_PAGE_SIZE), row_count: TABLE_PAGE_SIZE, truncated: true };
+}
 
 export function DatabasesView() {
   const [serial, setSerial] = useState("");
@@ -82,7 +94,8 @@ export function DatabasesView() {
   const [selectedDb, setSelectedDb] = useState<string | null>(null);
   const [snapshots, setSnapshots] = useState<Record<string, SnapshotInfo>>({});
   const [pullError, setPullError] = useState<string | null>(null);
-  const [sqlOpen, setSqlOpen] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [sqlOpen, setSqlOpen] = useState(true);
   const [sqlTabs, setSqlTabs] = useState<SqlTabs>(loadSqlTabs);
   const [sqlHistory, setSqlHistory] = useState<string[]>(loadSqlHistory);
   const [tabResults, setTabResults] = useState<TabResults>(clearTabResults);
@@ -91,7 +104,6 @@ export function DatabasesView() {
   const [snapshotDirty, setSnapshotDirty] = useState(false);
   const [lastMutation, setLastMutation] = useState<MutationResult | null>(null);
   const [writePanel, setWritePanel] = useState<WritePanel>("none");
-  const [tableFilter, setTableFilter] = useState("");
   const runIdRef = useRef(0);
 
   useEffect(() => {
@@ -134,61 +146,59 @@ export function DatabasesView() {
   const activeSnapshot = activeKey != null ? snapshots[activeKey] : undefined;
   const viewerReady = activeKey != null && activeSnapshot != null;
 
-  const tablesQ = useDatabaseTablesQuery(serial, pkg ?? "", selectedDb ?? "", viewerReady);
+  const tablesQ = useDatabaseSchemaQuery(serial, pkg ?? "", selectedDb ?? "", viewerReady);
   const tables = useMemo(
     () => [...(tablesQ.data ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
     [tablesQ.data],
   );
-  const visibleTables = useMemo(() => filterTables(tables, tableFilter), [tables, tableFilter]);
-  const tableFilterActive = tableFilter.trim() !== "";
   const tablesError = qError(tablesQ.error);
+  const activeSchema = tables.find((t) => t.name === activeTable);
+  const hasRowidColumn = activeSchema?.columns.some((c) => c.name.toLowerCase() === "rowid");
 
   const { layout, setLayout, columnRef, dbsResize, dockResize, dockHeight } =
     useDbLayout(viewerReady);
 
-  useEffect(() => {
-    setPkg(null);
-    setSnapshots({});
-    setEditMode(false);
-    setPendingWrites(clearPending());
-    setSnapshotDirty(false);
-    setLastMutation(null);
-    setWritePanel("none");
-  }, [serial]);
-
-  useEffect(() => {
-    setSelectedDb(null);
+  function selectDatabase(name: string | null) {
+    if (name === selectedDb) return;
+    setSelectedDb(name);
     setPullError(null);
-    setEditMode(false);
-    setPendingWrites(clearPending());
-    setSnapshotDirty(false);
-    setLastMutation(null);
-    setWritePanel("none");
-  }, [pkg]);
-
-  useEffect(() => {
-    setSqlOpen(false);
+    setApplyError(null);
+    setSqlOpen(true);
+    setSqlTabs((tabs) => activeTab(tabs).generated ? setActiveTabSql(tabs, "") : tabs);
     setTabResults(clearTabResults());
     setEditMode(false);
     setPendingWrites(clearPending());
     setSnapshotDirty(false);
     setLastMutation(null);
     setWritePanel("none");
-    setTableFilter("");
-  }, [selectedDb]);
+  }
 
-  useEffect(() => {
-    if (!viewerReady) return;
-    setSqlOpen(true);
-  }, [viewerReady]);
+  function selectDevice(next: string) {
+    if (serial === next || busy) return;
+    if (snapshotDirty) return pendingWarning();
+    setSerial(next);
+    setPkg(null);
+    setSnapshots({});
+    selectDatabase(null);
+  }
+
+  function selectPackage(next: string) {
+    if (pkg === next || busy) return;
+    if (snapshotDirty) return pendingWarning();
+    setPkg(next);
+    selectDatabase(null);
+  }
 
   function storeSnapshot(dev: string, app: string, name: string, info: SnapshotInfo) {
+    setApplyError(null);
+    setLastMutation(null);
     setSnapshots((cur) => ({ ...cur, [snapshotKey(dev, app, name)]: info }));
     setTabResults(clearTabResults());
   }
 
   async function openDb(name: string) {
-    if (serial === "" || pkg == null || pull.isPending) return;
+    if (serial === "" || pkg == null || pull.isPending || busy) return;
+    if (snapshotDirty && selectedDb !== name) return pendingWarning();
     const viewerOpen = viewerReady && name === selectedDb;
     const confirmNeeded = repullNeedsConfirm({
       viewerOpen,
@@ -203,7 +213,7 @@ export function DatabasesView() {
       );
       if (!yes) return;
     }
-    setSelectedDb(name);
+    selectDatabase(name);
     setPullError(null);
     try {
       const info = await pull.mutateAsync({ serial, pkg, dbName: name });
@@ -223,21 +233,24 @@ export function DatabasesView() {
 
   async function runSql(
     sqlArg: string,
-    opts: { manual: boolean; activeTable?: string | null },
+    opts: { manual: boolean; activeTable?: string | null; tabId?: string; filters?: TableFilter[]; controls?: TableControls },
   ) {
     const sql = sqlArg.trim();
-    if (sql === "" || run.isPending || runMutation.isPending || !viewerReady) return;
-    const tabId = activeTabId;
+    if (sql === "" || busy || !viewerReady) return;
+    const tabId = opts.tabId ?? activeTabId;
     const runId = ++runIdRef.current;
-    const table = opts.activeTable !== undefined ? opts.activeTable : opts.manual ? null : undefined;
-    setTabResults((r) => beginRun(r, tabId, runId, { sql, activeTable: table }));
+    const table = opts.activeTable !== undefined ? opts.activeTable : opts.manual && sql !== lastRunSql ? null : undefined;
+    const generated = table === undefined ? !!activeTable : !!table;
+    setTabResults((r) => beginRun(r, tabId, runId, { sql, activeTable: table, filters: opts.filters, controls: opts.controls }));
     if (editMode && isWriteStatement(sql)) {
       await executeWrite(sql);
-      setTabResults((r) => settleRun(r, tabId, runId, {}));
+      setTabResults((r) => settleRun(r, tabId, runId, { result: null, error: null }));
       return;
     }
     try {
-      const res = await run.mutateAsync({ serial, pkg: pkg ?? "", dbName: selectedDb ?? "", sql });
+      const raw = await run.mutateAsync({ serial, pkg: pkg ?? "", dbName: selectedDb ?? "",
+        sql: generated ? wrapPageQuery(sql, TABLE_PAGE_SIZE + 1, 0) : sql });
+      const res = generated ? tablePage(raw) : raw;
       setTabResults((r) =>
         settleRun(r, tabId, runId, {
           result: res,
@@ -245,7 +258,7 @@ export function DatabasesView() {
           total: res.truncated ? null : deriveTotal(false, 0, res.row_count, QUERY_PAGE_SIZE),
         }),
       );
-      setSqlHistory((h) => pushHistory(h, sql));
+      if (opts.manual) setSqlHistory((h) => pushHistory(h, sql));
       if (res.truncated) void resolveTotal(tabId, sql);
     } catch (e) {
       const message = qError(e) ?? String(e);
@@ -254,14 +267,21 @@ export function DatabasesView() {
   }
 
   async function executeWrite(sql: string): Promise<boolean> {
-    if (!viewerReady || selectedDb == null) return false;
+    if (!viewerReady || selectedDb == null || busy || !activeSnapshot) return false;
     try {
       const res = await runMutation.mutateAsync({
         serial,
         pkg: pkg ?? "",
         dbName: selectedDb,
+        revision: lastMutation?.revision ?? activeSnapshot.revision,
         sql,
       });
+      if (!res.changes && !res.local_only) {
+        toast("No rows changed");
+        return false;
+      }
+      setApplyError(null);
+      setTabResults((r) => retainTabResults(r, [activeTabId]));
       setPendingWrites((w) => appendPending(w, { sql, changes: res.changes, at: Date.now() }));
       setSnapshotDirty(true);
       setLastMutation(res);
@@ -273,17 +293,28 @@ export function DatabasesView() {
   }
 
   async function onApplyToDevice() {
-    if (!viewerReady || selectedDb == null || pkg == null || applyToDevice.isPending) return;
+    if (!viewerReady || selectedDb == null || pkg == null || !lastMutation || busy || applyError) return;
     try {
-      await applyToDevice.mutateAsync({ serial, pkg, dbName: selectedDb });
-      setPendingWrites(clearPending());
-      setSnapshotDirty(false);
-      setWritePanel("none");
+      await applyToDevice.mutateAsync({ serial, pkg, dbName: selectedDb, revision: lastMutation.revision });
+    } catch (e) {
+      setApplyError(qError(e) ?? String(e));
+      setWritePanel("apply");
+      return;
+    }
+    setPendingWrites(clearPending());
+    setSnapshotDirty(false);
+    setWritePanel("none");
+    setLastMutation(null);
+    try {
       const info = await pull.mutateAsync({ serial, pkg, dbName: selectedDb });
       storeSnapshot(serial, pkg, selectedDb, info);
-      toast(`Applied ${selectedDb} to ${serial}`);
+      if (activeTable && lastRunSql) {
+        await runSql(lastRunSql, { manual: false, activeTable, filters: current.filters, controls: current.controls });
+      }
+      toast(`Applied changes to ${selectedDb} on ${serial}`);
     } catch (e) {
-      toast(qError(e) ?? String(e), "danger");
+      setSnapshots({});
+      setPullError(`Changes applied on ${serial}. Refresh failed. ${qError(e) ?? String(e)}`);
     }
   }
 
@@ -309,7 +340,8 @@ export function DatabasesView() {
   }
 
   async function onDeleteSnapshot(name: string) {
-    if (serial === "" || pkg == null || deleteSnap.isPending) return;
+    if (serial === "" || pkg == null || deleteSnap.isPending || busy) return;
+    if (snapshotDirty && selectedDb === name) return pendingWarning();
     const { confirm } = await import("@tauri-apps/plugin-dialog");
     const yes = await confirm(
       `Delete the local snapshot of ${name}? Opening it again pulls a fresh copy from the device.`,
@@ -325,8 +357,7 @@ export function DatabasesView() {
         return next;
       });
       if (selectedDb === name) {
-        setSelectedDb(null);
-        setPullError(null);
+        selectDatabase(null);
       }
       toast(`Deleted local snapshot of ${name}`);
     } catch (e) {
@@ -335,7 +366,13 @@ export function DatabasesView() {
   }
 
   async function refreshAfterWrite() {
-    if (lastRunSql != null) await runSql(lastRunSql, { manual: false });
+    if (!lastRunSql) return;
+    if (page > 0 && result && result.rows.length > 1) {
+      await runPage(page);
+      await resolveTotal(activeTabId, lastRunSql);
+    } else {
+      await runSql(lastRunSql, { manual: false });
+    }
   }
 
   async function commitCellEdit(
@@ -343,13 +380,14 @@ export function DatabasesView() {
     value: number | string | null,
     rowid: number,
   ) {
-    if (!viewerReady || activeTable == null) return;
+    if (!viewerReady || !gridEditable || !activeTable || !Number.isSafeInteger(rowid) || busy) return false;
     const ok = await executeWrite(cellUpdateSql(activeTable, col, value, rowid));
     if (ok) await refreshAfterWrite();
+    return ok;
   }
 
   async function onDeleteRow(rowid: number) {
-    if (!viewerReady || activeTable == null) return;
+    if (!viewerReady || !gridEditable || !activeTable || !Number.isSafeInteger(rowid) || busy) return;
     const { confirm } = await import("@tauri-apps/plugin-dialog");
     const yes = await confirm(
       `Delete row ${rowid} from "${activeTable}" on the local snapshot?`,
@@ -361,22 +399,23 @@ export function DatabasesView() {
   }
 
   async function runPage(nextPage: number) {
-    if (lastRunSql == null || run.isPending || runMutation.isPending || !viewerReady || nextPage < 0)
+    if (lastRunSql == null || busy || !viewerReady || nextPage < 0)
       return;
     const tabId = activeTabId;
     const sourceSql = lastRunSql;
     const knownTotal = total;
     const runId = ++runIdRef.current;
-    const offset = nextPage * QUERY_PAGE_SIZE;
+    const offset = nextPage * pageSize;
     setTabResults((r) => beginRun(r, tabId, runId));
     try {
-      const res = await run.mutateAsync({
+      const raw = await run.mutateAsync({
         serial,
         pkg: pkg ?? "",
         dbName: selectedDb ?? "",
-        sql: wrapPageQuery(sourceSql, QUERY_PAGE_SIZE, offset),
+        sql: wrapPageQuery(sourceSql, activeTable ? pageSize + 1 : pageSize, offset),
       });
-      const derived = deriveTotal(true, offset, res.row_count, QUERY_PAGE_SIZE);
+      const res = activeTable ? tablePage(raw) : raw;
+      const derived = deriveTotal(true, offset, res.row_count, pageSize);
       setTabResults((r) => {
         const prevTotal = tabResultFor(r, tabId).total;
         return settleRun(r, tabId, runId, {
@@ -386,7 +425,7 @@ export function DatabasesView() {
           total: derived != null && prevTotal == null ? derived : prevTotal,
         });
       });
-      if (knownTotal == null && (res.truncated || res.row_count >= QUERY_PAGE_SIZE)) {
+      if (knownTotal == null && (res.truncated || res.row_count >= pageSize)) {
         void resolveTotal(tabId, sourceSql);
       }
     } catch (e) {
@@ -412,11 +451,18 @@ export function DatabasesView() {
     }
   }
 
-  function onTableClick(name: string, includeRowid = editMode) {
-    const sql = prefillQuery(name, includeRowid);
-    setSqlTabs((cur) => setActiveTabSql(cur, sql));
-    setSqlOpen(true);
-    void runSql(sql, { manual: false, activeTable: name });
+  function onTableClick(name: string, includeRowid = editMode, filters: TableFilter[] = [], controls: TableControls = {}) {
+    const shadowed = tables.find((t) => t.name === name)?.columns.some((c) => c.name.toLowerCase() === "rowid");
+    const columns = tables.find((t) => t.name === name)?.columns.map((c) => c.name);
+    const sql = filteredQuery(name, includeRowid && !shadowed, filters, controls, columns);
+    if (busy) return;
+    const next = tableTab(sqlTabs, sql);
+    if (!next) {
+      toast("Close a SQL tab to open this table without replacing a query.", "danger");
+      return;
+    }
+    setSqlTabs(next);
+    void runSql(sql, { manual: false, activeTable: name, tabId: next.activeId, filters, controls });
   }
 
   function onSqlTextChange(next: string) {
@@ -426,24 +472,19 @@ export function DatabasesView() {
   function onToggleEditMode() {
     const next = !editMode;
     setEditMode(next);
-    if (!next || activeTable == null || isEditableResult(result)) return;
-    onTableClick(activeTable, true);
+    if (activeTable) onTableClick(activeTable, next, current.filters, current.controls);
   }
 
-  if (!isTauri) {
-    return (
-      <div className="panel h-full">
-        <EmptyState
-          title="Databases runs inside the Beholder app"
-          hint="Browse an app's SQLite files on a connected emulator."
-        />
-      </div>
-    );
-  }
+  if (!isTauri) return <SampleDatabase />;
 
   const refreshing =
     (packagesQ.isFetching && !packagesQ.isPending) || (dbsQ.isFetching && !dbsQ.isPending);
-  const busy = run.isPending || runMutation.isPending;
+  const busy = run.isPending || runMutation.isPending || applyToDevice.isPending || pull.isPending || deleteSnap.isPending;
+  const pageSize = activeTable ? TABLE_PAGE_SIZE : QUERY_PAGE_SIZE;
+  const controls = current.controls ?? {};
+  const updateControls = (next: TableControls) => {
+    if (activeTable) onTableClick(activeTable, editMode, current.filters, next);
+  };
   const tabRunning = current.running;
 
   const summaryText =
@@ -453,30 +494,22 @@ export function DatabasesView() {
         ? resultSummary(result)
         : "no result";
 
-  const gridEditable = editMode && activeTable != null && isEditableResult(result);
+  const gridEditable = editMode && activeSchema != null && !hasRowidColumn && isEditableResult(result);
 
   const pagerVisible =
     result != null && queryError == null && lastRunSql != null && isPageableQuery(lastRunSql);
-  const pagerFrom = result != null && result.rows.length > 0 ? page * QUERY_PAGE_SIZE + 1 : 0;
-  const pagerTo = result != null ? page * QUERY_PAGE_SIZE + result.rows.length : 0;
+  const pagerFrom = result != null && result.rows.length > 0 ? page * pageSize + 1 : 0;
+  const pagerTo = result != null ? page * pageSize + result.rows.length : 0;
   const pagerOnLastPage =
-    total != null ? (page + 1) * QUERY_PAGE_SIZE >= total : result == null || !result.truncated;
-
-
-  const showTableFilter = tables.length > TABLE_FILTER_THRESHOLD || tableFilterActive;
+    total != null ? (page + 1) * pageSize >= total : result == null || !result.truncated;
 
   const tablesTree = viewerReady ? (
     <TablesTree
+      key={activeKey}
       tables={tables}
-      visibleTables={visibleTables}
-      tableFilter={tableFilter}
-      onFilterChange={setTableFilter}
-      showTableFilter={showTableFilter}
-      tableFilterActive={tableFilterActive}
       tablesError={tablesError}
       tablesPending={tablesQ.isPending}
       activeTable={activeTable}
-      editMode={editMode}
       onTableClick={onTableClick}
     />
   ) : null;
@@ -487,9 +520,9 @@ export function DatabasesView() {
       setLayout={setLayout}
       dbs={dbs}
       serial={serial}
-      onSelectSerial={setSerial}
+      onSelectSerial={selectDevice}
       pkg={pkg}
-      onSelectPkg={setPkg}
+      onSelectPkg={selectPackage}
       apps={apps}
       packagesPending={packagesQ.isPending}
       refreshing={refreshing}
@@ -517,11 +550,12 @@ export function DatabasesView() {
       writePanel={writePanel}
       setWritePanel={setWritePanel}
       pendingWrites={pendingWrites}
-      onClearPending={() => setPendingWrites(clearPending())}
+      error={applyError}
+      localOnly={lastMutation?.local_only}
       selectedDb={selectedDb}
       pkg={pkg}
       serial={serial}
-      applying={applyToDevice.isPending}
+      applying={busy}
       pulling={pull.isPending}
       onRevert={() => void onRevert()}
       onApplyToDevice={() => void onApplyToDevice()}
@@ -530,7 +564,8 @@ export function DatabasesView() {
 
   const viewer = (
     <div ref={columnRef} className="flex min-h-0 flex-1 flex-col">
-      <SqlConsole
+      {sqlOpen && <SqlConsole
+        key={`${activeKey}:${activeTabId}`}
         serial={serial}
         pkg={pkg ?? ""}
         dbName={selectedDb ?? ""}
@@ -544,8 +579,6 @@ export function DatabasesView() {
         history={sqlHistory}
         running={busy}
         onRun={(sql) => void runSql(sql, { manual: true })}
-        editorOpen={sqlOpen}
-        onToggleEditor={() => setSqlOpen((o) => !o)}
         editorHeight={dockHeight}
         resizer={
           <div
@@ -557,20 +590,32 @@ export function DatabasesView() {
             <GripHorizontal size={11} className="text-muted/70" />
           </div>
         }
-      />
+      />}
+      {activeSchema && (
+        <TableFilters key={JSON.stringify([activeTabId, activeSchema.name])} table={activeSchema.name}
+          columns={activeSchema.columns.map((col) => col.name)} filters={current.filters ?? []}
+          disabled={busy} controls={controls} onControls={updateControls}
+          onChange={(filters) => onTableClick(activeSchema.name, editMode, filters, controls)} />
+      )}
+      {editMode && hasRowidColumn && <p className="px-3 py-2 text-xs text-warn">This table declares its own rowid. Use SQL with a unique key to edit it.</p>}
       <div className="relative min-h-0 flex-1">
         <ResultBody
+          key={current.runId}
           queryError={queryError}
           tabRunning={tabRunning}
           result={result}
           selectedDb={selectedDb}
-          page={page}
-          editing={editMode && activeTable != null}
-          onCommitCell={(col, value, rowid) => void commitCellEdit(col, value, rowid)}
+          offset={page * pageSize}
+          order={controls.order}
+          onSort={!activeSchema || busy ? undefined : (col) => updateControls({ ...controls, order: sortTable({ ...initialBrowse, order: controls.order ?? null }, col).order })}
+          onFilter={!activeSchema || busy ? undefined : (col, value, exclude) =>
+            onTableClick(activeSchema.name, editMode, [...(current.filters ?? []), cellFilter(col, value, exclude)], controls)}
+          editing={gridEditable && !busy}
+          onCommitCell={commitCellEdit}
           onDeleteRow={(rowid) => void onDeleteRow(rowid)}
         />
-        {pendingBar}
       </div>
+      {pendingBar}
       <ResultFooter
         pagerVisible={pagerVisible}
         pagerText={pageLabel(pagerFrom, pagerTo, total)}
@@ -585,7 +630,6 @@ export function DatabasesView() {
         result={result}
         editMode={editMode}
         gridEditable={gridEditable}
-        onToggleEditMode={onToggleEditMode}
         exporting={exporting}
         exportingResult={exportingResult}
         onCopyResult={() => void onCopyResult()}
@@ -611,11 +655,11 @@ export function DatabasesView() {
       <section className="panel relative flex min-h-0 min-w-0 flex-1 flex-col">
         {selectedDb == null ? (
           <EmptyState
-            title={pkg == null ? "Select a package to browse its databases" : "Select a database"}
+            title={pkg == null ? "Select an app to query its databases" : "Select a database"}
             hint={
               pkg == null
                 ? "Pick an installed app, then choose one of its SQLite files."
-                : "A read-only snapshot is pulled from the device on demand. The device file is never modified."
+                : "Open a local snapshot to run SQL or build a query from a table."
             }
           />
         ) : !viewerReady && pull.isPending ? (
@@ -639,7 +683,24 @@ export function DatabasesView() {
             </Button>
           </div>
         ) : viewerReady ? (
-          viewer
+          <>
+            <div className="flex items-center gap-3 border-b border-line px-3 py-2">
+              <div className="min-w-0 flex-1 truncate text-xs text-muted" title={`${serial} · ${pkg} · ${selectedDb}`}>
+                <strong className="font-medium text-txt">{selectedDb}</strong>
+                {activeTable && <span className="font-mono text-txt"> / {activeTable}</span>}
+                <span className="ml-2">{snapshotDirty ? "Local changes" : "Local snapshot"}</span>
+              </div>
+              <Button size="sm" icon={Code2} aria-expanded={sqlOpen} onClick={() => setSqlOpen(!sqlOpen)}>
+                {sqlOpen ? "Hide SQL" : "Show SQL"}
+              </Button>
+              <Button size="sm" icon={Pencil} aria-pressed={editMode} disabled={busy}
+                variant={editMode ? "subtle" : "ghost"} className={editMode ? "text-warn!" : ""}
+                title="Edit the local snapshot. Review changes before applying them to the device." onClick={onToggleEditMode}>
+                {editMode ? "Done editing" : "Edit"}
+              </Button>
+            </div>
+            {viewer}
+          </>
         ) : null}
       </section>
     </div>

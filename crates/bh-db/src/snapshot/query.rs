@@ -41,7 +41,7 @@ fn with_deadline<T>(
 pub const QUERY_ROW_CAP: usize = 500;
 pub const QUERY_DEADLINE: Duration = Duration::from_secs(5);
 
-fn leading_word(sql: &str) -> &str {
+pub(crate) fn leading_word(sql: &str) -> &str {
     let mut rest = sql;
     loop {
         rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '(');

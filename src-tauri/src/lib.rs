@@ -61,12 +61,15 @@ pub fn run() {
                 console_lines: agent_cfg.console_lines,
                 max_body_chars: agent_cfg.max_body_chars,
             }));
+            let db_edits = commands::db::EditSessions::default();
+            app.manage(db_edits.clone());
             if let Ok(cache) = app.path().app_cache_dir() {
                 let root = cache.join("db-snapshots");
                 let runner = LazyRunner(std::sync::OnceLock::new());
                 agent_store.set_db_puller(move |serial, pkg, db| match db {
-                    Some(db) => bh_db::pull_snapshot(&runner, serial, pkg, db, &root)
-                        .map_err(|e| e.to_string())
+                    Some(db) => db_edits.agent_pull(serial, pkg, db, || {
+                        bh_db::pull_snapshot(&runner, serial, pkg, db, &root).map_err(|e| e.to_string())
+                    })
                         .and_then(|info| serde_json::to_value(info).map_err(|e| e.to_string())),
                     None => bh_db::list_databases(&runner, serial, pkg)
                         .map_err(|e| e.to_string())

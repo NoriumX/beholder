@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
-import { ChevronDown, ChevronUp, History, Loader2, Play, Plus, Wand2, X } from "lucide-react";
+import { History, Loader2, Play, Plus, Wand2, X } from "lucide-react";
 import { useDropdownPosition } from "../../components/ui/popover";
 import { Button } from "../../components/ui/Button";
 import { useDatabaseSchemaQuery } from "../../queries/databases";
@@ -24,8 +24,6 @@ export function SqlConsole({
   history,
   running,
   onRun,
-  editorOpen,
-  onToggleEditor,
   editorHeight,
   resizer,
 }: {
@@ -42,8 +40,6 @@ export function SqlConsole({
   history: string[];
   running: boolean;
   onRun: (sql: string) => void;
-  editorOpen: boolean;
-  onToggleEditor: () => void;
   editorHeight: number;
   resizer: ReactNode;
 }) {
@@ -198,44 +194,32 @@ export function SqlConsole({
             {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />} Run{" "}
             <span className="font-mono">⌘↵</span>
           </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onToggleEditor}
-            aria-pressed={editorOpen}
-            title={editorOpen ? "Hide the SQL editor" : "Show the SQL editor"}
-            aria-label={editorOpen ? "Hide SQL editor" : "Show SQL editor"}
-          >
-            {editorOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-          </Button>
         </span>
       </header>
-      {editorOpen && (
-        <section
-          className="flex shrink-0 flex-col border-y border-line/60"
-          style={{ height: editorHeight }}
-        >
-          <div role="tabpanel" aria-label="SQL editor" className="min-h-0 flex-1">
-            <Suspense
-              fallback={
-                <div className="flex h-full items-center justify-center">
-                  <Loader2 size={14} className="animate-spin text-accent" />
-                </div>
-              }
-            >
-              <SqlCodeEditor
-                value={text}
-                onChange={onTextChange}
-                onRun={onRun}
-                selectionRef={selectionRef}
-                schema={schemaQuery.data ?? []}
-                placeholder='SELECT * FROM "table" LIMIT 50'
-              />
-            </Suspense>
-          </div>
-          {resizer}
-        </section>
-      )}
+      <section
+        className="flex shrink-0 flex-col border-y border-line/60"
+        style={{ height: editorHeight }}
+      >
+        <div role="tabpanel" aria-label="SQL editor" className="min-h-0 flex-1">
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center">
+                <Loader2 size={14} className="animate-spin text-accent" />
+              </div>
+            }
+          >
+            <SqlCodeEditor
+              value={text}
+              onChange={onTextChange}
+              onRun={onRun}
+              selectionRef={selectionRef}
+              schema={schemaQuery.data ?? []}
+              placeholder='SELECT * FROM "table" LIMIT 50'
+            />
+          </Suspense>
+        </div>
+        {resizer}
+      </section>
     </>
   );
 }

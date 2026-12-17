@@ -50,7 +50,7 @@ export function clearPending(): PendingWrite[] {
   return [];
 }
 
-function quoteIdent(name: string): string {
+export function quoteIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }
 
@@ -98,4 +98,14 @@ export function cellUpdateSql(
 
 export function deleteRowSql(table: string, rowid: number): string {
   return `DELETE FROM ${quoteIdent(table)} WHERE rowid = ${rowid}`;
+}
+
+export type FieldType = "text" | "number" | "null";
+
+export function fieldDraft(type: FieldType, text: string): string | number | null | undefined {
+  if (type === "null") return null;
+  if (type === "text") return text.includes("\0") ? undefined : text;
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text.trim())) return undefined;
+  const value = Number(text);
+  return Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value)) ? value : undefined;
 }

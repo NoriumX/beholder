@@ -4,6 +4,7 @@ import type {
   TableColumn,
   TablePage,
   TableSummary,
+  TableSchema,
 } from "../../queries/databases";
 
 const BLOB_MARKER_RE = /^<\d+ bytes>$/;
@@ -26,10 +27,13 @@ export function sortDatabases(dbs: DbFile[]): DbFile[] {
   return [...dbs].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function filterTables(tables: TableSummary[], query: string): TableSummary[] {
+export function filterTables<T extends TableSummary & Partial<Pick<TableSchema, "columns">>>(
+  tables: T[], query: string, nonempty = false, largest = false,
+): T[] {
   const q = query.trim().toLowerCase();
-  if (q === "") return tables;
-  return tables.filter((t) => t.name.toLowerCase().includes(q));
+  const matches = tables.filter((t) => (!nonempty || t.row_count !== 0) &&
+    (!q || t.name.toLowerCase().includes(q) || t.columns?.some((col) => col.name.toLowerCase().includes(q))));
+  return largest ? matches.sort((a, b) => (b.row_count ?? -1) - (a.row_count ?? -1)) : matches;
 }
 
 export function shortPackage(pkg: string): string {
@@ -76,12 +80,10 @@ export function joinExportPath(dir: string, fileName: string): string {
   return `${trimmed}/${fileName}`;
 }
 
-export function prefillQuery(tableName: string | null, includeRowid = false): string {
+export function prefillQuery(tableName: string | null, includeRowid = false, selection = "*"): string {
   if (tableName == null) return "";
   const quoted = `"${tableName.replace(/"/g, '""')}"`;
-  return includeRowid
-    ? `SELECT rowid, * FROM ${quoted} LIMIT 500`
-    : `SELECT * FROM ${quoted} LIMIT 50`;
+  return `SELECT ${includeRowid ? "rowid AS rowid, " : ""}${selection} FROM ${quoted}`;
 }
 
 export function pickRunText(fullText: string, selection: string): string {

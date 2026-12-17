@@ -119,14 +119,13 @@ export function DbSidebar({
           </div>
           <Button
             variant="ghost"
-            size="sm"
+            size="icon"
             onClick={onRepull}
             disabled={pkg == null || refreshing || pulling}
             title="Refetch the lists and re-pull the selected database snapshot"
             aria-label="Refetch the lists and re-pull the selected database snapshot"
           >
             <RefreshCw size={13} className={refreshing || pulling ? "animate-spin" : ""} />
-            Re-pull
           </Button>
         </div>
       </div>
@@ -179,8 +178,8 @@ export function DbSidebar({
           title={activeSnapshot?.local_path}
         >
           {activeSnapshot != null
-            ? `Snapshot pulled at ${formatPulledAt(activeSnapshot.pulled_at_epoch_ms)}. The device file is never modified until you push.`
-            : "Snapshots are read-only copies pulled on demand. The device file is never modified until you push."}
+            ? `Local snapshot · ${formatPulledAt(activeSnapshot.pulled_at_epoch_ms)}`
+            : "Select a file to pull a local snapshot."}
         </p>
       )}
     </aside>

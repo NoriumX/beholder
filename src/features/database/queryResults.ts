@@ -74,7 +74,7 @@ export function isEditableResult(result: QueryResult | null): boolean {
   return result != null && result.columns[0] === "rowid";
 }
 
-export type CellMenuAction = "edit" | "set-null" | "delete-row" | "copy-value" | "copy-row";
+export type CellMenuAction = "filter" | "exclude" | "edit" | "set-null" | "delete-row" | "copy-value" | "copy-row";
 
 export interface CellMenuItem {
   id: CellMenuAction;
@@ -86,7 +86,9 @@ export interface CellMenuItem {
 export function cellMenuItems({
   editable,
   isRowid,
+  filterable,
 }: {
+  filterable?: boolean;
   editable: boolean;
   isRowid: boolean;
 }): CellMenuItem[] {
@@ -94,6 +96,10 @@ export function cellMenuItems({
     { id: "copy-value", label: "Copy value", danger: false, enabled: true },
     { id: "copy-row", label: "Copy row", danger: false, enabled: true },
   ];
+  if (filterable) copyItems.unshift(
+    { id: "filter", label: "Filter by this value", danger: false, enabled: true },
+    { id: "exclude", label: "Exclude this value", danger: false, enabled: true },
+  );
   if (!editable || isRowid) return copyItems;
   return [
     { id: "edit", label: "Edit cell", danger: false, enabled: true },

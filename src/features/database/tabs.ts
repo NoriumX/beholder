@@ -3,6 +3,7 @@ export const MAX_TABS = 10;
 export interface SqlTab {
   id: string;
   sql: string;
+  generated?: boolean;
 }
 
 export interface SqlTabs {
@@ -51,16 +52,17 @@ export function switchTab(state: SqlTabs, id: string): SqlTabs {
   return { ...state, activeId: id };
 }
 
-export function setActiveTabSql(state: SqlTabs, sql: string): SqlTabs {
+export function setActiveTabSql(state: SqlTabs, sql: string, generated = false): SqlTabs {
   if (!state.tabs.some((t) => t.id === state.activeId)) return state;
   return {
     ...state,
-    tabs: state.tabs.map((t) => (t.id === state.activeId ? { ...t, sql } : t)),
+    tabs: state.tabs.map((t) => (t.id === state.activeId ? { id: t.id, sql, generated } : t)),
   };
 }
 
 export function serializeTabs(state: SqlTabs): string {
-  return JSON.stringify(state);
+  const tabs = state.tabs.map(({ id, sql, generated }) => ({ id, sql: generated ? "" : sql }));
+  return JSON.stringify({ ...state, tabs });
 }
 
 export function parseTabs(raw: string | null): SqlTabs {
@@ -113,4 +115,12 @@ export function tabLabel(sql: string, index: number): string {
       ? `${collapsed.slice(0, TAB_HINT_MAX).trimEnd()}…`
       : collapsed;
   return `Q${index + 1} · ${hint === "" ? "Empty" : hint}`;
+}
+
+export function tableTab(state: SqlTabs, sql: string): SqlTabs | null {
+  const current = activeTab(state);
+  if (!current.sql.trim() || current.generated) return setActiveTabSql(state, sql, true);
+  const available = state.tabs.find((t) => t.generated || !t.sql.trim());
+  const next = available ? switchTab(state, available.id) : addTab(state);
+  return next === state ? null : setActiveTabSql(next, sql, true);
 }
