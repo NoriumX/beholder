@@ -578,6 +578,58 @@ pub fn create_avd_with_stdin(
     Ok(())
 }
 
+pub fn duplicate_avd(name: &str) -> Result<String, DeviceError> {
+    let home = avd_home().ok_or_else(|| DeviceError::Other("the AVD folder was not found".into()))?;
+    duplicate_avd_in(&home, name)
+}
+
+pub fn duplicate_avd_in(home: &Path, name: &str) -> Result<String, DeviceError> {
+    if name.is_empty() || name.starts_with('.') || !name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+        return Err(DeviceError::Other(format!("{name:?} is not an AVD name")));
+    }
+    let ini = std::fs::read_to_string(home.join(format!("{name}.ini"))).map_err(|e| DeviceError::Other(format!("{name}.ini: {e}")))?;
+    let copy = (2u32..)
+        .map(|n| format!("{name}_{n}"))
+        .find(|c| !home.join(format!("{c}.ini")).exists() && !home.join(format!("{c}.avd")).exists())
+        .ok_or_else(|| DeviceError::Other("no free name for the copy".into()))?;
+    let target = home.join(format!("{copy}.avd"));
+    if let Err(e) = copy_avd_dir(&home.join(format!("{name}.avd")), &target) {
+        let _ = std::fs::remove_dir_all(&target);
+        return Err(DeviceError::Other(format!("copying {name}.avd: {e}")));
+    }
+    let ini = ini.replace(&format!("{name}.avd"), &format!("{copy}.avd"));
+    std::fs::write(home.join(format!("{copy}.ini")), ini).map_err(|e| DeviceError::Other(e.to_string()))?;
+    Ok(copy)
+}
+
+const AVD_RUNTIME_FILES: [&str; 8] = [
+    "snapshots",
+    "tmpAdbCmds",
+    "netsim.ini",
+    "emulator-user.ini",
+    "hardware-qemu.ini",
+    "emu-launch-params.txt",
+    "bootcompleted.ini",
+    "read-snapshot.txt",
+];
+
+fn copy_avd_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|n| n.ends_with(".lock") || AVD_RUNTIME_FILES.contains(&n)) {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            copy_avd_dir(&entry.path(), &to.join(&name))?;
+        } else {
+            std::fs::copy(entry.path(), to.join(&name))?;
+        }
+    }
+    Ok(())
+}
+
 fn avd_home() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("ANDROID_AVD_HOME") {
         let dir = PathBuf::from(dir);

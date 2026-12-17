@@ -257,3 +257,37 @@ fn find_aapt_returns_none_when_build_tools_missing() {
     assert_eq!(find_aapt(&dir), None);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn a_copy_takes_the_next_free_name_and_leaves_runtime_files_behind() {
+    let home = std::env::temp_dir().join(format!("bh-avd-copy-{}", std::process::id()));
+    let avd = home.join("Lab.avd");
+    std::fs::create_dir_all(avd.join("data/misc")).unwrap();
+    std::fs::create_dir_all(avd.join("snapshots/beholder-emulator-5554")).unwrap();
+    std::fs::write(home.join("Lab.ini"), "path=/x/avd/Lab.avd\npath.rel=avd/Lab.avd\ntarget=android-37.0\n").unwrap();
+    std::fs::write(avd.join("config.ini"), "avd.name = <build>\n").unwrap();
+    std::fs::write(avd.join("userdata-qemu.img.qcow2"), "disk").unwrap();
+    std::fs::write(avd.join("data/misc/state"), "kept").unwrap();
+    std::fs::write(avd.join("snapshots/beholder-emulator-5554/ram.bin"), "ram").unwrap();
+    std::fs::write(avd.join("multiinstance.lock"), "").unwrap();
+    std::fs::write(avd.join("hardware-qemu.ini"), "avd.name = Lab\n").unwrap();
+
+    assert_eq!(bh_device::avd::duplicate_avd_in(&home, "Lab").unwrap(), "Lab_2");
+    let copy = home.join("Lab_2.avd");
+    assert_eq!(
+        std::fs::read_to_string(home.join("Lab_2.ini")).unwrap(),
+        "path=/x/avd/Lab_2.avd\npath.rel=avd/Lab_2.avd\ntarget=android-37.0\n"
+    );
+    assert_eq!(std::fs::read_to_string(copy.join("userdata-qemu.img.qcow2")).unwrap(), "disk");
+    assert_eq!(std::fs::read_to_string(copy.join("data/misc/state")).unwrap(), "kept");
+    assert!(copy.join("config.ini").exists());
+    assert!(!copy.join("snapshots").exists());
+    assert!(!copy.join("multiinstance.lock").exists());
+    assert!(!copy.join("hardware-qemu.ini").exists());
+
+    assert_eq!(bh_device::avd::duplicate_avd_in(&home, "Lab").unwrap(), "Lab_3");
+    assert!(bh_device::avd::duplicate_avd_in(&home, "../Lab").is_err());
+    assert!(bh_device::avd::duplicate_avd_in(&home, "Missing").is_err());
+    assert!(!home.join("Missing_2.avd").exists());
+    std::fs::remove_dir_all(&home).ok();
+}

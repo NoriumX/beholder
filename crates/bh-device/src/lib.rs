@@ -1,19 +1,22 @@
 pub mod avd;
+pub mod checkpoint;
 pub mod companion;
 pub mod doctor;
 pub mod host_bootstrap;
 pub mod host_doctor;
 pub mod probe;
+pub mod quiet;
 pub mod runner;
 pub mod system_ca;
 pub mod types;
 
 pub use avd::{
-    accept_licenses, create_avd_with_stdin, enrich_avds_from_config, find_aapt,
+    accept_licenses, create_avd_with_stdin, duplicate_avd, enrich_avds_from_config, find_aapt,
     launch_emulator_detached, parse_avdmanager_list, parse_badging_package, parse_device_profiles,
     parse_sdkmanager_images, parse_sdkmanager_images_for, read_apk_package, AvdManager,
     FakeSdkRunner, RealSdkRunner, SdkTool, SdkToolRunner,
 };
+pub use checkpoint::{drop_checkpoint, load_checkpoint, save_checkpoint};
 pub use doctor::{
     apply_basic_fix, clock_skew_secs, host_now_millis, run_checks, run_checks_at, sync_clock,
     CheckStatus, DoctorCheck, FixId, CLOCK_TOLERANCE_SECS,
@@ -22,6 +25,7 @@ pub use probe::{
     probe, root_access, tiers, DeviceProbe, RootAccess, Tier, TierState, TierStatus,
     COMPANION_PACKAGE, SU_GRANT_HINT,
 };
+pub use quiet::{quiet_device, restore_device};
 pub use system_ca::{ensure_system_ca, remove_system_ca, CaOutcome};
 pub use runner::{CommandRunner, DeviceError, FakeRunner, Output, RealRunner};
 pub use types::{AvdInfo, Device, DeviceState, SystemImage};
@@ -207,7 +211,16 @@ impl<'a> AdbDevice<'a> {
     }
 
     pub fn root(&self) -> Result<(), DeviceError> {
-        let out = self.runner.run(&["-s", &self.serial, "root"])?;
+        let mut out = self.runner.run(&["-s", &self.serial, "root"])?;
+        for _ in 0..2 {
+            if out.success
+                || !format!("{}{}", out.stdout, out.stderr).contains("unable to connect for root")
+            {
+                break;
+            }
+            self.runner.run(&["-s", &self.serial, "wait-for-device"])?;
+            out = self.runner.run(&["-s", &self.serial, "root"])?;
+        }
         let combined = format!("{}{}", out.stdout, out.stderr).to_lowercase();
         let already = combined.contains("already running as root");
         let restarting = combined.contains("restarting adbd as root");
