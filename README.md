@@ -16,7 +16,7 @@ Non-invasive network traffic inspector for React Native apps on Android emulator
 - **Screen map** — screens, transitions and the endpoints each screen calls, built from your screen view analytics and optionally your React Native source ([screen map](https://JavierGaMa.github.io/beholder/guide/screen-map))
 - **Metrics** — downloaded/uploaded wire bytes per session and per domain, p50/p95 latency, slowest requests, media and download breakdowns, saved snapshots to compare runs
 - **SQL console** — pull any app database from the emulator and query it read-only with schema-aware autocomplete
-- **Agent bridge + MCP** — a local read-only API and an MCP server so coding agents can inspect traffic, metrics, and query databases without leaving the terminal
+- **Agent bridge + MCP** — a local API and an MCP server so coding agents can inspect traffic, metrics, and query databases without leaving the terminal. It is read-only unless you let agents start test lab runs
 - **Emulator management** — create capture-ready emulators and repair broken ones with the built-in [Doctor](https://JavierGaMa.github.io/beholder/guide/doctor)
 - **Exports and theming** — HAR, Postman, and Bruno collections; Ghostty-style [`config.toml`](https://JavierGaMa.github.io/beholder/config/) with live reload
 

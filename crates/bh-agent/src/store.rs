@@ -171,6 +171,7 @@ type ScreenmapOptions = Box<dyn Fn() -> bh_screenmap::Options + Send + Sync>;
 type RequestHook = Box<dyn Fn(&bh_core::types::HttpRequest) + Send + Sync>;
 type LabDir = Box<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 type DbPuller = Box<dyn Fn(&str, &str, Option<&str>) -> Result<Value, String> + Send + Sync>;
+type LabRunner = (Box<dyn Fn() -> bool + Send + Sync>, Box<dyn Fn(Value) -> Result<(), String> + Send + Sync>);
 pub type UiTreeRead = (Vec<bh_screenmap::tree::UiNode>, Option<String>);
 type UiTreeReader = Box<dyn Fn(&str, bool) -> Result<UiTreeRead, String> + Send + Sync>;
 
@@ -452,6 +453,7 @@ pub struct AgentStore {
     screenmap_options: Mutex<ScreenmapOptions>,
     request_hook: Mutex<Option<RequestHook>>,
     db_puller: Mutex<Option<DbPuller>>,
+    lab_runner: Mutex<Option<LabRunner>>,
     ui_tree_reader: Mutex<Option<UiTreeReader>>,
     lab_dir: Mutex<Option<LabDir>>,
     lab_runs: Mutex<Vec<(String, Value)>>,
@@ -477,6 +479,7 @@ impl AgentStore {
             screenmap_options: Mutex::new(Box::new(bh_screenmap::Options::default)),
             request_hook: Mutex::new(None),
             db_puller: Mutex::new(None),
+            lab_runner: Mutex::new(None),
             ui_tree_reader: Mutex::new(None),
             lab_dir: Mutex::new(None),
             lab_runs: Mutex::new(Vec::new()),
@@ -603,6 +606,24 @@ impl AgentStore {
             pids.extend(run["pid"].as_u64().map(|p| p as u32));
         }
         Ok(pids)
+    }
+
+    pub fn set_lab_runner(
+        &self,
+        allowed: impl Fn() -> bool + Send + Sync + 'static,
+        runner: impl Fn(Value) -> Result<(), String> + Send + Sync + 'static,
+    ) {
+        *self.lab_runner.lock().unwrap() = Some((Box::new(allowed), Box::new(runner)));
+    }
+
+    pub fn lab_runs_allowed(&self) -> bool {
+        self.lab_runner.lock().unwrap().as_ref().is_some_and(|(allowed, _)| allowed())
+    }
+
+    pub fn start_lab(&self, request: Value) -> Result<(), String> {
+        let guard = self.lab_runner.lock().unwrap();
+        let (_, runner) = guard.as_ref().ok_or("lab runs are not available in this build")?;
+        runner(request)
     }
 
     pub fn set_db_puller(

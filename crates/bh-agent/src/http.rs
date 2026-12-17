@@ -211,7 +211,32 @@ async fn route_post(store: &Arc<AgentStore>, target: &str, body: &str) -> (u16, 
                 .await
                 .unwrap_or_else(|_| (500, json!({ "error": "internal" })))
         }
+        "/lab/run" | "/lab/stop" => {
+            let store = store.clone();
+            let (path, body) = (path.to_string(), body.to_string());
+            tokio::task::spawn_blocking(move || route_lab_control(&store, &path, &body))
+                .await
+                .unwrap_or_else(|_| (500, json!({ "error": "internal" })))
+        }
         _ => (404, json!({ "error": "not_found" })),
+    }
+}
+
+fn route_lab_control(store: &AgentStore, path: &str, body: &str) -> (u16, Value) {
+    if !store.lab_runs_allowed() {
+        return (403, json!({ "error": "agents cannot control lab runs: the person using Beholder allows it with lab_runs = true under [agent] in config.toml" }));
+    }
+    let Ok(request) = serde_json::from_str::<Value>(body) else {
+        return (400, json!({ "error": "invalid_json" }));
+    };
+    let outcome = if path == "/lab/run" {
+        store.start_lab(request)
+    } else {
+        store.stop_lab_runs(request["serial"].as_str()).map(|pids| pids.into_iter().for_each(crate::lab::stop))
+    };
+    match outcome {
+        Ok(()) => (200, json!({ "ok": true })),
+        Err(error) => (400, json!({ "error": error })),
     }
 }
 
@@ -939,6 +964,39 @@ mod tests {
         let (status, body) = get(server.port, "tok", "/uitree?serial=other").await;
         assert_eq!(status, 400);
         assert_eq!(body["error"], "adb: device 'other' not found");
+        server.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn agents_control_lab_runs_only_when_the_config_allows_it() {
+        let store = std::sync::Arc::new(AgentStore::new(AgentLimits::default()));
+        let server = serve_with(store.clone(), "127.0.0.1:0", "tok", None).await.unwrap();
+        let (status, _) = post(server.port, "tok", "/lab/run", "{}").await;
+        assert_eq!(status, 403);
+        let allowed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (gate, log) = (allowed.clone(), seen.clone());
+        store.set_lab_runner(
+            move || gate.load(std::sync::atomic::Ordering::SeqCst),
+            move |request| {
+                log.lock().unwrap().push(request.clone());
+                if request["environment"].is_null() { Err("pass the environment".into()) } else { Ok(()) }
+            },
+        );
+        for path in ["/lab/run", "/lab/stop"] {
+            let (status, body) = post(server.port, "tok", path, r#"{"environment":"e"}"#).await;
+            assert_eq!(status, 403);
+            assert!(body["error"].as_str().unwrap().contains("lab_runs = true"));
+        }
+        assert!(seen.lock().unwrap().is_empty());
+        allowed.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (status, body) = post(server.port, "tok", "/lab/run", r#"{"environment":"e"}"#).await;
+        assert_eq!((status, &body["ok"]), (200, &json!(true)));
+        assert_eq!(seen.lock().unwrap().as_slice(), [json!({ "environment": "e" })]);
+        let (status, body) = post(server.port, "tok", "/lab/run", "{}").await;
+        assert_eq!((status, &body["error"]), (400, &json!("pass the environment")));
+        let (status, _) = post(server.port, "tok", "/lab/run", "not json").await;
+        assert_eq!(status, 400);
         server.shutdown().await;
     }
 

@@ -60,6 +60,48 @@ fn last_run(out: &Path) -> Value {
         .unwrap_or(Value::Null)
 }
 
+pub fn merge_runs(out: &Path, tests: &[(&str, &Path)]) -> Result<(), String> {
+    let runs: Vec<(&str, Value)> = tests.iter().map(|(test, dir)| (*test, last_run(dir))).filter(|(_, run)| !run.is_null()).collect();
+    let (Some((_, first)), Some((_, last))) = (runs.first(), runs.last()) else { return Ok(()) };
+    let number = |run: &Value, key: &str| run[key].as_f64().unwrap_or_default();
+    let mut steps = Vec::new();
+    for (test, run) in &runs {
+        for step in run["steps"].as_array().into_iter().flatten() {
+            let mut step = step.clone();
+            step["index"] = json!(steps.len());
+            step["test"] = json!(test);
+            steps.push(step);
+        }
+    }
+    let mut merged = json!({
+        "ok": runs.len() == tests.len() && runs.iter().all(|(_, run)| run["ok"] == true),
+        "startedAt": first["startedAt"],
+        "durationMs": number(last, "startedAt") + number(last, "durationMs") - number(first, "startedAt"),
+        "steps": steps,
+    });
+    for key in ["passed", "failed", "errored", "skipped"] {
+        merged[key] = json!(runs.iter().filter_map(|(_, run)| run[key].as_u64()).sum::<u64>());
+    }
+    for key in ["device", "vars", "evidence"] {
+        if let Some((_, run)) = runs.iter().find(|(_, run)| !run[key].is_null()) {
+            merged[key] = run[key].clone();
+        }
+    }
+    let guard: Vec<&Value> = runs.iter().filter_map(|(_, run)| run["guard"].as_array()).flatten().collect();
+    if !guard.is_empty() {
+        merged["guard"] = json!(guard);
+    }
+    let text = serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(out).and_then(|_| std::fs::write(out.join("run.json"), text)).map_err(|e| e.to_string())
+}
+
+pub fn log_run(dir: &Path, entry: &Value) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir.join("runs"))?;
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("runs").join("history.jsonl"))?;
+    file.write_all(format!("{entry}\n").as_bytes())
+}
+
 pub fn stop(pid: u32) {
     let group = format!("-{pid}");
     let _ = std::process::Command::new("kill").args(["-TERM", &group]).status();
@@ -313,14 +355,18 @@ fn run_summary(last: &Value) -> Value {
         .flatten()
         .filter(|step| step["status"] == "fail" || step["status"] == "error")
         .map(|step| {
-            json!({
+            let mut failure = json!({
                 "index": step["index"],
                 "kind": step["kind"],
                 "target": step["target"],
                 "reason": step["reason"],
                 "shutdown": step["shutdown"].as_bool().unwrap_or(false),
                 "screen": step["artifacts"]["screen"],
-            })
+            });
+            if !step["test"].is_null() {
+                failure["test"] = step["test"].clone();
+            }
+            failure
         })
         .collect();
     let mut summary = json!({ "failures": failures });
@@ -978,6 +1024,40 @@ mod tests {
         assert!(argent_suite(&dir, ".argent/e2e/app/flow").is_err());
         assert_eq!(argent_suite(&dir, ".argent/e2e/app").unwrap(), None);
         assert_eq!(argent_suite(&dir, "../etc").unwrap(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_reports_of_a_suite_folder_merge_into_one_for_its_variant() {
+        let out = std::env::temp_dir().join(format!("bh-lab-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        let write = |name: &str, run: Value| {
+            std::fs::create_dir_all(out.join(name)).unwrap();
+            std::fs::write(out.join(name).join("run.json"), run.to_string()).unwrap();
+        };
+        write("a", json!({ "ok": true, "passed": 2, "startedAt": 1000, "durationMs": 500, "device": "emulator-5554", "vars": { "qty": "3" }, "steps": [{ "index": 0, "status": "pass" }, { "index": 1, "status": "pass" }] }));
+        write("b", json!({ "ok": false, "passed": 1, "failed": 1, "startedAt": 2000, "durationMs": 700, "guard": ["POST /orders"], "evidence": { "screen": ["x"] }, "steps": [{ "index": 0, "status": "fail", "reason": "gone" }] }));
+        let (a, b, c) = (out.join("a"), out.join("b"), out.join("c"));
+        merge_runs(&out, &[("a.yaml", &a), ("b.yaml", &b)]).unwrap();
+        let run = last_run(&out);
+        assert_eq!((run["ok"].as_bool(), run["passed"].as_u64(), run["failed"].as_u64()), (Some(false), Some(3), Some(1)));
+        assert_eq!((run["startedAt"].as_f64(), run["durationMs"].as_f64()), (Some(1000.0), Some(1700.0)));
+        assert_eq!((&run["device"], &run["vars"]["qty"], &run["guard"][0], &run["evidence"]["screen"][0]), (&json!("emulator-5554"), &json!("3"), &json!("POST /orders"), &json!("x")));
+        assert_eq!(run_summary(&run)["failures"][0], json!({ "index": 2, "kind": null, "target": null, "reason": "gone", "shutdown": false, "screen": null, "test": "b.yaml" }));
+        merge_runs(&out, &[("a.yaml", &a), ("c.yaml", &c)]).unwrap();
+        assert_eq!(last_run(&out)["ok"], false);
+        std::fs::remove_dir_all(&out).unwrap();
+    }
+
+    #[test]
+    fn every_run_adds_a_line_to_the_history() {
+        let dir = std::env::temp_dir().join(format!("bh-lab-history-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for ok in [true, false] {
+            log_run(&dir, &json!({ "test": "a.yaml", "ok": ok })).unwrap();
+        }
+        let text = std::fs::read_to_string(dir.join("runs/history.jsonl")).unwrap();
+        assert_eq!(text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["ok"].clone()).collect::<Vec<_>>(), vec![json!(true), json!(false)]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

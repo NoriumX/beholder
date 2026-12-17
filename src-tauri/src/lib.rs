@@ -104,6 +104,13 @@ pub fn run() {
                 });
             }
             if let Ok(dir) = app.path().app_local_data_dir() {
+                let handle = app.handle().clone();
+                agent_store.set_lab_runner(
+                    move || bh_config::load(&dir).is_ok_and(|c| c.agent.lab_runs),
+                    move |request| commands::lab::run_for_agent(&handle, request),
+                );
+            }
+            if let Ok(dir) = app.path().app_local_data_dir() {
                 agent_store.set_screenmap_dir(dir.join("screenmap").join("maps"));
                 let screens = screenshots::screens_dir(&dir);
                 let handle = app.handle().clone();
@@ -249,6 +256,7 @@ pub fn run() {
             commands::doctor::apply_host_fix,
             commands::doctor::preview_shell_env,
             commands::devices::create_avd,
+            commands::devices::duplicate_avd,
             commands::devices::probe_device,
             commands::devices::push_user_ca,
             commands::devices::open_security_settings,

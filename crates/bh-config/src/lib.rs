@@ -72,6 +72,8 @@ pub struct AgentConfig {
     pub ring_requests: usize,
     #[serde(default = "default_console_lines")]
     pub console_lines: usize,
+    #[serde(default)]
+    pub lab_runs: bool,
 }
 
 fn default_agent_enabled() -> bool {
@@ -98,6 +100,7 @@ impl Default for AgentConfig {
             max_body_chars: default_max_body_chars(),
             ring_requests: default_ring_requests(),
             console_lines: default_console_lines(),
+            lab_runs: false,
         }
     }
 }

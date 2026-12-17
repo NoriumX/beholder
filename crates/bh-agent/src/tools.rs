@@ -53,7 +53,15 @@ pub const TOOL_CATALOG: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "beholder_lab",
-        description: "The test lab folder set under [lab] in config.toml: its Argent e2e tests, their data (matrices/*.toml, each with a test, an app and [[rows]] of vars), environments, suites and action catalogs (catalog/*.toml) with reusable steps, feature scenarios and their run modes, each with a summary of its last run (counts and failed steps with reason and screenshot). Active runs are listed under runs, one per device serial (several devices can run at once), each with its phase, step and results so far. Pass row (and matrix when the row name repeats) or test to get every step of that last run with the requests each step sent. A row var is a fixed string or a live rule Beholder resolves before each run: { live = 'label', db = 'app.db', sql = 'select ...' } takes the first cell of the query on a fresh database pull, { live = 'label', request = '/path', pick = 'items.0.id' } reads the newest captured response. To add data that meets a condition, find it with beholder_db_pull, beholder_db_query and beholder_requests, then write the rule into the matrix file.",
+        description: "The test lab folder set under [lab] in config.toml: its Argent e2e tests, their data (matrices/*.toml, each with a test, an app and [[rows]] of vars), environments, suites and action catalogs (catalog/*.toml) with reusable steps, feature scenarios and their run modes, each with a summary of its last run (counts and failed steps with reason and screenshot). Active runs are listed under runs, one per device serial (several devices can run at once), each with its phase, step and results so far. Pass row (and matrix when the row name repeats) or test to get every step of that last run with the requests each step sent and, when it failed, what the screen showed and any crash (evidence). A row var is a fixed string or a live rule Beholder resolves before each run: { live = 'label', db = 'app.db', sql = 'select ...' } takes the first cell of the query on a fresh database pull, { live = 'label', request = '/path', pick = 'items.0.id' } reads the newest captured response. To add data that meets a condition, find it with beholder_db_pull, beholder_db_query and beholder_requests, then write the rule into the matrix file.",
+    },
+    ToolSpec {
+        name: "beholder_lab_run",
+        description: "Start test lab runs on devices that are already online, one assignment per device, all in one environment. It works only when the person using Beholder set lab_runs = true under [agent] in config.toml. Each assignment takes a serial and one of: suite (suites/*.toml), scenarios (tests, suite folders and matrices, run in order), test, or matrix (add rows to run only some variants). The requests the environment blocks stay blocked; an agent cannot let them through. It returns as soon as the runs start: call beholder_lab to follow them under runs, then pass test, or matrix and row, to read a failure with its steps, what the screen showed and any crash.",
+    },
+    ToolSpec {
+        name: "beholder_lab_stop",
+        description: "Stop the test lab run of one device (serial), or every active run when serial is missing. It works only when lab_runs = true under [agent] in config.toml.",
     },
     ToolSpec {
         name: "beholder_screenmap",
