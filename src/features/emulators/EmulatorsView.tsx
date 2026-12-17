@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CircleCheck,
   CircleDashed,
+  Copy,
   Download,
   MonitorSmartphone,
   Play,
@@ -101,6 +102,16 @@ export function EmulatorsView() {
       await invoke("launch_avd", { name: avdName });
       setOnboarding({ avdName, createdNew: false });
       setTimeout(() => void refresh(), 1500);
+    } catch (e) {
+      setActionError(String(e));
+    }
+  }
+
+  async function duplicate(avdName: string) {
+    setActionError(null);
+    try {
+      await invoke<string>("duplicate_avd", { name: avdName });
+      await refresh();
     } catch (e) {
       setActionError(String(e));
     }
@@ -248,9 +259,20 @@ export function EmulatorsView() {
                       {avd.running && <Badge tone="accent">running</Badge>}
                       {!avd.beholder_ready && <Badge tone="danger">no root</Badge>}
                       {!avd.running && avd.beholder_ready && (
-                        <Button variant="ghost" size="sm" icon={Play} onClick={() => launch(avd.name)}>
-                          Launch
-                        </Button>
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            icon={Copy}
+                            onClick={() => duplicate(avd.name)}
+                            title="Copy this emulator with its apps and data, to run Lab tests on several at once"
+                          >
+                            Duplicate
+                          </Button>
+                          <Button variant="ghost" size="sm" icon={Play} onClick={() => launch(avd.name)}>
+                            Launch
+                          </Button>
+                        </>
                       )}
                     </div>
                   </li>

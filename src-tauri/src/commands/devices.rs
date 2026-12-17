@@ -323,6 +323,26 @@ pub async fn create_avd(name: String, pkg: String, profile: String) -> Result<()
 }
 
 #[tauri::command]
+pub async fn duplicate_avd(state: State<'_, AppState>, name: String) -> Result<String, String> {
+    let runner = state.get_runner().await.ok();
+    tokio::task::spawn_blocking(move || {
+        if let Some(runner) = runner {
+            let devices = bh_device::AdbScanner::new(runner.as_ref()).list().unwrap_or_default();
+            let running = devices
+                .iter()
+                .filter(|d| d.is_emulator && d.state == DeviceState::Online)
+                .any(|d| emu_avd_name(&runner, &d.serial).as_deref() == Some(name.as_str()));
+            if running {
+                return Err(format!("Stop {name} before duplicating it, so the copy gets everything it saved."));
+            }
+        }
+        bh_device::duplicate_avd(&name).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn clear_stale_proxies(
     state: State<'_, AppState>,
     app: tauri::AppHandle,
