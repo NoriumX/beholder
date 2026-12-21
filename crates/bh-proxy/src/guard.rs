@@ -131,7 +131,7 @@ impl RequestGuard {
             return Err(crate::ProxyError::Build("Lab routes changed before capture. Check services again.".into()));
         }
         let pinned = crate::ActiveRoutes {
-            enabled: routes.iter().map(|r| r.key.clone()).collect(), routes, share: None,
+            enabled: routes.iter().map(|r| r.key.clone()).collect(), routes, share: None, mocks: Vec::new(),
         };
         Ok((Some(run), Arc::new(std::sync::RwLock::new(pinned))))
     }

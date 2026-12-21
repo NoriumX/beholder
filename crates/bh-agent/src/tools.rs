@@ -208,6 +208,13 @@ mod tests {
                 Action::RouteSet,
                 json!({"key":"a","enabled":false}),
             ),
+            (
+                "mocks",
+                Action::MockSet,
+                json!({"id":"a","method":"POST","path":"/a","body":{}}),
+            ),
+            ("mocks", Action::MockEnable, json!({"id":"a","enabled":false})),
+            ("mocks", Action::MockRemove, json!({"id":"a"})),
             ("hosts", Action::HostSet, json!({"host":"a","enabled":true})),
             (
                 "apks",

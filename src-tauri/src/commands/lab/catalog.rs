@@ -274,6 +274,7 @@ impl Selection {
             routes: self.routes.clone(),
             enabled: self.routes.iter().map(|r| r.key.clone()).collect(),
             share: None,
+            mocks: Vec::new(),
         };
         Ok((Arc::new(std::sync::RwLock::new(routes)), stats))
     }
@@ -898,7 +899,7 @@ mod tests {
             }),
         };
         let mut active = bh_proxy::ActiveRoutes {
-            enabled: [routes[1].key.clone()].into(), routes, share: None,
+            enabled: [routes[1].key.clone()].into(), routes, share: None, mocks: Vec::new(),
         };
         let rule = bh_proxy::GuardRule { method: "*".into(), host: None, path: "/cart/write".into() };
         let (table, first) = selected.private_capture(&active, vec![rule.clone()]).unwrap();

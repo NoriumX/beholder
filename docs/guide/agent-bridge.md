@@ -34,6 +34,7 @@ Beholder checks permissions on every control call. Remove a module to block subs
 | `capture` | `beholder_capture_start` may install the capture CA and configure a proxy. `beholder_capture_stop` checks the active serial. |
 | `console` | `beholder_console_start` and `beholder_console_stop` control logcat on one device. |
 | `routes` | `beholder_route_set` toggles an existing key. Disable a conflicting route before enabling another for the same host and prefix. |
+| `mocks` | `beholder_mock_set` adds or replaces a mock, `beholder_mock_enable` turns one on or off and `beholder_mock_remove` removes one or all. Mocks are saved and survive a restart. A mock makes Beholder answer matching requests itself, so the app sees data that the real service did not send. See [Mocks](./routes.md#mocks). |
 | `hosts` | `beholder_host_set` toggles an existing host rule in the local configuration. |
 | `apks` | `beholder_apk_install` installs a regular APK file listed in the downloads folder. It can update an installed app. |
 | `doctor` | `beholder_doctor` runs host or device diagnostics. Repairs stay manual. |
@@ -221,6 +222,6 @@ Poll `beholder_lab_progress` while tests run. Read `beholder_lab` for full evide
 
 ## Inspect without starting a recording
 
-Use `beholder_capture_health`, `beholder_requests`, `beholder_request`, `beholder_console`, `beholder_metrics`, `beholder_snapshots` and `beholder_snapshot` for current and saved data. `beholder_locate` searches the client's working directory with ripgrep. `beholder_to_curl` generates a command. `beholder_routes`, `beholder_hosts` and `beholder_apks` list existing resources.
+Use `beholder_capture_health`, `beholder_requests`, `beholder_request`, `beholder_console`, `beholder_metrics`, `beholder_snapshots` and `beholder_snapshot` for current and saved data. `beholder_locate` searches the client's working directory with ripgrep. `beholder_to_curl` generates a command. `beholder_routes`, `beholder_mocks`, `beholder_hosts` and `beholder_apks` list existing resources.
 
 `beholder_screenmaps`, `beholder_screenmap` and `beholder_screen_requests` read available map data. Only the user can start Screen map recording in the app. `beholder_uitree` requests a single tree and optionally a screenshot on demand.

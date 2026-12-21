@@ -18,6 +18,16 @@ impl ReportWindow {
     }
 }
 
+const MOCKS_FILE: &str = "mocks.json";
+
+fn change_mocks<T>(app: &tauri::AppHandle, state: &AppState, change: impl FnOnce(&mut Vec<bh_proxy::ActiveMock>) -> Result<T, String>) -> Result<T, String> {
+    let path = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join(MOCKS_FILE);
+    let mut table = state.routes.write().map_err(|e| e.to_string())?;
+    let result = change(&mut table.mocks)?;
+    bh_proxy::mocks::save(&path, &table.mocks).map_err(|e| format!("The change is active until Beholder quits, but {e}"))?;
+    Ok(result)
+}
+
 pub fn connect(app: &tauri::AppHandle) {
     let (ready, window) = tokio::sync::watch::channel(false);
     app.manage(ReportWindow(window));
@@ -29,6 +39,7 @@ pub fn connect(app: &tauri::AppHandle) {
     let Ok(dir) = app.path().app_local_data_dir() else {
         return;
     };
+    app.state::<AppState>().routes.write().unwrap_or_else(|e| e.into_inner()).mocks = bh_proxy::mocks::load(&dir.join(MOCKS_FILE));
     let store = &app.state::<AgentState>().store;
     store.bridge.connect(
         move || {
@@ -124,6 +135,9 @@ async fn execute(app: &tauri::AppHandle, op: Action, args: Value) -> Result<Valu
             | Action::LabSaveSuite
             | Action::HostSet
             | Action::RouteSet
+            | Action::MockSet
+            | Action::MockEnable
+            | Action::MockRemove
     ) && store.active_lab_runs() != 0
     {
         return Err("Wait for active Lab runs to finish before changing this resource.".into());
@@ -258,6 +272,23 @@ async fn execute(app: &tauri::AppHandle, op: Action, args: Value) -> Result<Valu
             let event = json!({"key":key,"enabled":enabled});
             let _ = app.emit("agent-route", &event);
             Ok(event)
+        }
+        Action::Mocks => Ok(bh_proxy::mocks::list(&state.routes.read().map_err(|e| e.to_string())?.mocks)),
+        Action::MockSet => {
+            let mut mock: bh_proxy::Mock = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            mock.method = mock.method.to_ascii_uppercase();
+            let event = json!({"id":mock.id,"enabled":mock.enabled});
+            change_mocks(app, &state, |mocks| bh_proxy::mocks::put(mocks, mock))?;
+            Ok(event)
+        }
+        Action::MockEnable => {
+            let (id, enabled) = (text("id"), enabled()?);
+            change_mocks(app, &state, |mocks| bh_proxy::mocks::set_enabled(mocks, &id, enabled))?;
+            Ok(json!({"id":id,"enabled":enabled}))
+        }
+        Action::MockRemove => {
+            let removed = change_mocks(app, &state, |mocks| Ok(bh_proxy::mocks::remove(mocks, args["id"].as_str())))?;
+            Ok(json!({"removed":removed}))
         }
         Action::Hosts => Ok(json!(host_rules::host_rules(app.clone(), state).await?)),
         Action::HostSet => {
