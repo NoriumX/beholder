@@ -169,6 +169,8 @@ fn blocked() -> Response<Body> {
     res
 }
 
+const MOCK_HEADER: &str = "x-beholder-mock";
+
 fn guarded() -> Response<Body> {
     let mut res = Response::new(Body::from("blocked by the Beholder Lab guard"));
     *res.status_mut() = StatusCode::FORBIDDEN;
@@ -435,9 +437,11 @@ impl HttpHandler for RecordingHttpHandler {
 
         let collected = body.collect().await;
         let request_failed = collected.is_err();
+        let mut sent = bytes::Bytes::new();
         let (body_capture, rebuilt_body) = match collected {
             Ok(collected) => {
                 let bytes = collected.to_bytes();
+                sent = bytes.clone();
                 let cap_bytes = if bytes.len() > self.shared.cap {
                     bytes.slice(0..self.shared.cap)
                 } else {
@@ -456,6 +460,16 @@ impl HttpHandler for RecordingHttpHandler {
         );
         let simulation = matches!(destination, Ok(crate::guard::Destination::Simulation));
         let redact = simulation || (destination.is_err() && self.shared.host_stats.guard.local_only());
+        let mock = if matches!(destination, Ok(crate::guard::Destination::Normal)) && !request_failed && !is_websocket_upgrade(&parts.headers) {
+            let active = self.shared.routes.read().unwrap_or_else(|e| e.into_inner());
+            crate::mocks::reply(&active.mocks, parts.method.as_str(), &guard_host(&uri, &parts.headers), uri.path(), &sent, chrono::Local::now().date_naive())
+        } else {
+            None
+        };
+        let routed = match &mock {
+            Some(mock) => Some(RoutedTo { route_id: format!("mock:{}", mock.id), target: "mock".into() }),
+            None => forward.as_ref().map(|f| f.routed.clone()),
+        };
 
         self.shared.sink.emit(TrafficEvent::ExchangeStarted {
             id,
@@ -467,7 +481,7 @@ impl HttpHandler for RecordingHttpHandler {
                 headers: if redact { Vec::new() } else { hdrs },
                 body: if redact { None } else { body_capture },
                 started_at: now_ms(),
-                routed: forward.as_ref().map(|f| f.routed.clone()),
+                routed,
             },
         });
 
@@ -478,6 +492,33 @@ impl HttpHandler for RecordingHttpHandler {
             });
             self.bypassing = true;
             return guarded().into();
+        }
+
+        if let Some(mock) = mock {
+            let elapsed = self.start.map(|s| s.elapsed().as_millis() as u64);
+            let mime = "application/json";
+            self.shared.sink.emit(TrafficEvent::ExchangeCompleted {
+                id,
+                response: HttpResponse {
+                    status: mock.status,
+                    headers: vec![
+                        Header { name: "content-type".into(), value: mime.into() },
+                        Header { name: MOCK_HEADER.into(), value: mock.id.clone() },
+                    ],
+                    body: Some(BodyCapture::from_bytes(mock.body.as_bytes(), Some(mime.into()), self.shared.cap)),
+                    ended_at: now_ms(),
+                },
+                timing: Timing { ttfb_ms: elapsed, download_ms: Some(0), total_ms: elapsed },
+                protocol: protocol_label(parts.version),
+            });
+            self.bypassing = true;
+            return Response::builder()
+                .status(mock.status)
+                .header("content-type", mime)
+                .header(MOCK_HEADER, mock.id)
+                .body(Body::from(mock.body))
+                .unwrap_or_else(|_| bad_gateway())
+                .into();
         }
 
         let route_failure = forward.as_ref().and_then(|f| f.failure);

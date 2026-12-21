@@ -2,7 +2,7 @@ import { useId, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import {
   Activity, ChevronRight, Database, Eye, FilePenLine, FlaskConical, Globe, KeyRound,
-  Package, Route, Search, ShieldAlert, Smartphone, SquareTerminal, Stethoscope,
+  Package, Reply, Route, Search, ShieldAlert, Smartphone, SquareTerminal, Stethoscope,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "../../components/ui/Button";
@@ -21,6 +21,7 @@ const icons: Record<string, LucideIcon> = {
   database: Database,
   apks: Package,
   routes: Route,
+  mocks: Reply,
   hosts: Globe,
   doctor: Stethoscope,
 };

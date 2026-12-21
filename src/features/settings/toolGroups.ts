@@ -41,6 +41,11 @@ const modules: Record<string, Module> = {
     label: "Local routes",
     summary: "Turn existing request redirects on or off and read route files again.",
   },
+  mocks: {
+    label: "Mocks",
+    summary: "Answer matching requests with fixed data in place of the real service.",
+    warning: "Agents can make the app show data that the real service did not send. Allow all connected agents to add, turn on or off and remove mocks?",
+  },
   hosts: {
     label: "Host rules",
     summary: "Enable or disable existing block and bypass rules.",

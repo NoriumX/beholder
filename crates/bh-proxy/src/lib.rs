@@ -2,6 +2,7 @@ mod authority;
 pub mod decode;
 pub mod guard;
 pub mod handler;
+pub mod mocks;
 pub mod stats;
 pub mod ws;
 
@@ -19,6 +20,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 use thiserror::Error;
 pub use guard::{GuardRule, RequestGuard};
+pub use mocks::{ActiveMock, Mock};
 pub use stats::HostStats;
 use ws::RecordingWsHandler;
 
@@ -33,6 +35,7 @@ pub struct ActiveRoutes {
     pub routes: Vec<Route>,
     pub enabled: HashSet<String>,
     pub share: Option<ShareRouting>,
+    pub mocks: Vec<ActiveMock>,
 }
 
 pub type SharedRoutes = Arc<RwLock<ActiveRoutes>>;
