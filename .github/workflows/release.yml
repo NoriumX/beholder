@@ -2,75 +2,83 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
+
+permissions:
+  contents: read
 
 jobs:
-  publish-tauri:
-    permissions:
-      contents: write
+  build:
+    runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            args: --target aarch64-apple-darwin
-          - platform: macos-latest
-            args: --target x86_64-apple-darwin
+          - target: aarch64-apple-darwin
+            arch: aarch64
+          - target: x86_64-apple-darwin
+            arch: x64
 
-    runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+      - name: Check the release version
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ matrix.target }}
 
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: ./src-tauri -> target
+      - uses: swatinem/rust-cache@v2
 
-      - name: Install frontend dependencies
-        run: npm ci
+      - run: npm ci
 
-      - name: Build and release
-        uses: tauri-apps/tauri-action@v0
+      - name: Build the DMG and sign the updater archive
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri build -- --target ${{ matrix.target }}
+
+      - name: Collect distribution files
+        run: |
+          bundle="target/${{ matrix.target }}/release/bundle"
+          name="Beholder_${GITHUB_REF_NAME#v}_${{ matrix.arch }}"
+          mkdir release
+          cp "$bundle/dmg/$name.dmg" release/
+          cp "$bundle/macos/Beholder.app.tar.gz" "release/$name.app.tar.gz"
+          cp "$bundle/macos/Beholder.app.tar.gz.sig" "release/$name.app.tar.gz.sig"
+
+      - uses: actions/upload-artifact@v7
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Beholder ${{ github.ref_name }}
-          releaseBody: |
-            ## Install (macOS)
+          name: macos-${{ matrix.arch }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 2
 
-            Recommended — Homebrew (no Gatekeeper first-launch dance):
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: macos-*
+          merge-multiple: true
 
-            ```bash
-            brew install --cask JavierGaMa/tap/beholder
-            ```
-
-            Alternative — direct download:
-
-            1. Download the DMG for your Mac:
-               - **Apple Silicon (M1/M2/M3/M4)** → the file ending in `aarch64.dmg`
-               - **Intel** → the file ending in `x64.dmg`
-            2. Open the DMG and drag **Beholder** into **Applications**.
-            3. First launch: the app is not notarized, so macOS blocks it.
-               Right-click Beholder in Applications → **Open** → **Open**
-               (on newer macOS: System Settings → Privacy & Security → **Open Anyway**).
-
-            The `.tar.gz`, `.sig` and `latest.json` assets power the in-app
-            auto-updater — Beholder updates itself, no need to download these.
-          releaseDraft: false
-          prerelease: false
-          args: ${{ matrix.args }}
+      - name: Publish both architectures to the public tap
+        env:
+          GH_TOKEN: ${{ secrets.TAP_TOKEN }}
+        run: |
+          gh release create "macos-$GITHUB_REF_NAME" \
+            --repo JavierGaMa/homebrew-tap --target main \
+            --title "Beholder for macOS $GITHUB_REF_NAME" \
+            --notes 'Install with `brew install --cask JavierGaMa/tap/beholder` or download the aarch64 DMG for Apple Silicon or x64 DMG for Intel. The signed archives are for in-app updates.' \
+            "Beholder_${GITHUB_REF_NAME#v}_"{aarch64,x64}.{dmg,app.tar.gz,app.tar.gz.sig}
