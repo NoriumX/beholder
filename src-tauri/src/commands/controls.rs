@@ -30,6 +30,7 @@ pub fn connect(app: &tauri::AppHandle) {
                 | Action::LabSaveSuite => Some("lab"),
                 Action::CreateAvd | Action::CopyAvd | Action::LaunchAvd => Some("avds"),
                 Action::HostSet => Some("host-rules"),
+                Action::RoutesReload => Some("routes"),
                 Action::ApkInstall => Some("console-apps"),
                 _ => None,
             };
@@ -81,6 +82,7 @@ async fn execute(app: &tauri::AppHandle, op: Action, args: Value) -> Result<Valu
             | Action::LabSaveSuite
             | Action::HostSet
             | Action::RouteSet
+            | Action::RoutesReload
     ) && store.active_lab_runs() != 0
     {
         return Err("Wait for active Lab runs to finish before changing this resource.".into());
@@ -169,8 +171,15 @@ async fn execute(app: &tauri::AppHandle, op: Action, args: Value) -> Result<Valu
             let _ = app.emit("agent-console", &event);
             Ok(event)
         }
-        Action::Routes => {
-            let routes = routes::list_routes(state, app.clone()).await?;
+        Action::Routes | Action::RoutesReload => {
+            let routes = if op == Action::RoutesReload {
+                if state.route_leases.lock().map_err(|e| e.to_string())?.holders() != 0 {
+                    return Err("Lab is managing these routes".into());
+                }
+                routes::reload_routes(state, app.clone()).await?
+            } else {
+                routes::list_routes(state, app.clone()).await?
+            };
             Ok(json!(routes.iter().flat_map(|f| &f.routes).map(|r|json!({"key":r.key,"id":r.id,"enabled":r.enabled,"host":r.host,"path_prefix":r.path_prefix})).collect::<Vec<_>>()))
         }
         Action::RouteSet => {

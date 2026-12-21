@@ -177,6 +177,7 @@ mod tests {
                 Action::RouteSet,
                 json!({"key":"a","enabled":false}),
             ),
+            ("routes", Action::RoutesReload, json!({})),
             ("hosts", Action::HostSet, json!({"host":"a","enabled":true})),
             (
                 "apks",

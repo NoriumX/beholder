@@ -18,6 +18,7 @@ pub enum Action {
     StopConsole,
     Routes,
     RouteSet,
+    RoutesReload,
     Hosts,
     HostSet,
     Apks,
@@ -341,6 +342,13 @@ pub fn catalog() -> &'static [Tool] {
             description: "Enable or disable one existing route by key outside active Lab runs. Requires \"routes\" in [agent].controls.",
             input: json!({"type":"object","properties":{"key":text,"enabled":flag},"additionalProperties":false,"required":["key", "enabled"]}),
             action: Some(Action::RouteSet),
+            permission: Some("routes"),
+        },
+        Tool {
+            name: "beholder_routes_reload",
+            description: "Read the configured route files again and list the routes, outside active Lab runs. Use it after a route file changes on disk. Requires \"routes\" in [agent].controls.",
+            input: json!({"type":"object","properties":{},"additionalProperties":false}),
+            action: Some(Action::RoutesReload),
             permission: Some("routes"),
         },
         Tool {

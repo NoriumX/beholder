@@ -39,7 +39,7 @@ const modules: Record<string, Module> = {
   },
   routes: {
     label: "Local routes",
-    summary: "Turn existing request redirects on or off.",
+    summary: "Turn existing request redirects on or off and read route files again.",
   },
   hosts: {
     label: "Host rules",
