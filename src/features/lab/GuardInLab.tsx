@@ -45,7 +45,7 @@ export function GuardInLab({ method, path }: { method: string; path: string }) {
           title={`Refuse ${rule.method} ${pattern} during Lab runs`}
           className="shrink-0 whitespace-nowrap"
         >
-          Block in Lab
+          <span className="@max-[410px]/detail:sr-only">Block in Lab</span>
           <ChevronDown size={12} />
         </Button>
       )}

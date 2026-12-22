@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import clsx from "clsx";
 import type { HttpExchange } from "../../store/types";
 import { formatBytes, formatMs } from "../../lib/format";
+import { requestQuery } from "./params";
 import { severity, waterfallBar, type Severity, type TimeWindow } from "./stripGeometry";
 
 export const ROW_GRID = "grid grid-cols-[50px_58px_minmax(0,1fr)_72px_minmax(150px,230px)] @max-[560px]/list:grid-cols-[50px_48px_minmax(0,1fr)_56px] items-center gap-2.5 px-2.5";
@@ -76,7 +77,7 @@ export function RequestRow({
         {ex.request.method}
         {pinned && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
       </span>
-      <span className="min-w-0 truncate">
+      <span className="min-w-0 truncate select-text">
         {ex.request.routed && (
           <span
             title={ex.request.routed.target}
@@ -85,8 +86,11 @@ export function RequestRow({
             local
           </span>
         )}
-        {!hideDomain && <span className="text-muted">{ex.request.host}</span>}
-        <span>{ex.request.path}</span>
+        <span title={ex.request.url}>
+          {!hideDomain && <span className="text-muted">{ex.request.host}</span>}
+          <span>{ex.request.path}</span>
+          <span className="text-muted">{requestQuery(ex.request.url)}</span>
+        </span>
       </span>
       <span className="text-right text-muted @max-[560px]/list:hidden">{size == null ? "" : formatBytes(size)}</span>
       <span className="flex h-full min-w-0 items-center gap-2">

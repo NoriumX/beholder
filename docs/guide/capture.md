@@ -18,7 +18,7 @@ Stopping the capture restores the saved proxy. Phones use a different transport,
 | Column | Meaning |
 | --- | --- |
 | **Method** | Color-coded HTTP method |
-| **Endpoint** | `host/path` — collapses to path only when you filter to a single domain |
+| **Endpoint** | Host, path and query string. Filtering to one domain hides the host. |
 | **St** | Status code, colored by class; a spinner dot while in flight |
 | **Time** | Total milliseconds; amber or red when over your slow threshold |
 | **Size** | Response or request body size |
@@ -51,12 +51,16 @@ Right-click any request for: Copy URL, Copy as cURL, Copy response body, Copy re
 
 ## The detail pane
 
-Click a request to open it. Tabs:
+Click a request to see its full URL. Drag to select any part of the text, or use the copy button beside the URL to copy it exactly as captured.
 
-- **Headers** — collapsible request/response sections; click a name to copy the key, a value to copy the value, or use the per-row menu for `name: value`
-- **Cookies** — parsed from `cookie` and `set-cookie` headers
-- **Body** — JSON bodies render as a collapsible tree; click any key to copy its JSON path (`user.addresses[0].city`). The **Copy** menu in the header copies the request as cURL, its URL, or either body
-- **Timing** — TTFB, download, and total with slow highlighting
+- **Request** shows decoded query parameters, the request body and request headers. Repeated and empty parameters stay in order.
+- **Response** shows the response body and headers.
+- **Cookies** lists values from the `cookie` and `set-cookie` headers.
+- **Timing** shows TTFB, download time and total duration.
+
+Collapse a section to reach the next one. In a field row, use the copy button for the value or the menu for the name or the full pair.
+
+Use **Tree** for JSON, **Form** for URL-encoded fields or **Raw** for the captured text. Hover over a JSON row to copy its path, such as `user.addresses[0].city`. The copy button next to the body copies the original captured text in any view. A truncation warning means only the beginning was captured. The size shows the total body size.
 
 ## WebSockets
 

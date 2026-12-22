@@ -3,8 +3,6 @@ import type { RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTraffic } from "../../store/traffic";
 import type { HttpExchange } from "../../store/types";
-
-type HttpExchangeLike = HttpExchange;
 import { invoke, isTauri } from "../../lib/tauri";
 import { loadRequestDetailLayout, loadSlowMs, saveRequestDetailLayout } from "../../lib/prefs";
 import { clampPaneWidth, RAIL_WIDTH } from "../../lib/pane";
@@ -22,15 +20,13 @@ import {
   ArrowDown,
   ChevronLeft,
   ChevronRight,
-  Copy,
   FileDown,
   FileJson,
   FolderGit2,
-  Link2,
   Package,
   Pin,
-  Terminal,
 } from "lucide-react";
+import { copyItems } from "./CopyActions";
 import { DetailPane } from "./DetailPane";
 import { togglePinned } from "./pins";
 import { followTarget, newIdsSince, PROGRAMMATIC_SCROLL_RESET_MS, shouldUnfollow } from "./follow";
@@ -215,6 +211,7 @@ export function RequestsView({
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (e.defaultPrevented) return;
       const target = e.target as HTMLElement;
       const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
       if (e.key === "Escape") {
@@ -229,7 +226,7 @@ export function RequestsView({
         searchRef.current?.select();
         return;
       }
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      if (e.shiftKey || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
       if (rows.length === 0) return;
       e.preventDefault();
       const currentIdx = selected != null ? rows.findIndex((r) => r.id === selected) : -1;
@@ -249,14 +246,9 @@ export function RequestsView({
 
   const selectedEx = selected != null ? exchanges.get(selected) ?? null : null;
 
-  function buildCtxItems(ex: HttpExchangeLike, close: () => void): MenuItem[] {
-    void close;
+  function buildCtxItems(ex: HttpExchange): MenuItem[] {
     return [
-      {
-        label: "Copy URL",
-        icon: Link2,
-        onSelect: () => navigator.clipboard.writeText(ex.request.url),
-      },
+      ...copyItems(ex),
       {
         label: pinned.has(ex.id) ? "Unpin for agent" : "Pin for agent",
         icon: Pin,
@@ -265,26 +257,6 @@ export function RequestsView({
           setPinned(togglePinned(pinned, ex.id));
           void invoke(wasPinned ? "agent_unpin_request" : "agent_pin_request", { id: ex.id });
         },
-      },
-      {
-        label: "Copy as cURL",
-        icon: Terminal,
-        onSelect: async () => {
-          const cmd = await invoke<string>("format_curl", { exchange: ex });
-          await navigator.clipboard.writeText(cmd);
-        },
-      },
-      {
-        label: "Copy response body",
-        icon: FileJson,
-        disabled: !ex.response?.body?.text,
-        onSelect: () => navigator.clipboard.writeText(ex.response?.body?.text ?? ""),
-      },
-      {
-        label: "Copy request body",
-        icon: Copy,
-        disabled: !ex.request.body?.text,
-        onSelect: () => navigator.clipboard.writeText(ex.request.body?.text ?? ""),
       },
     ];
   }
@@ -509,7 +481,7 @@ export function RequestsView({
         <ContextMenu
           x={ctxMenu.x}
           y={ctxMenu.y}
-          items={buildCtxItems(exchanges.get(ctxMenu.id)!, () => setCtxMenu(null))}
+          items={buildCtxItems(exchanges.get(ctxMenu.id)!)}
           onClose={() => setCtxMenu(null)}
         />
       )}
