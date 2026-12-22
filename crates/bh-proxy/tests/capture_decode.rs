@@ -156,6 +156,31 @@ async fn capture_decodes_while_client_receives_encoded_bytes() {
 
     let base = format!("http://127.0.0.1:{}", server_port);
 
+    client
+        .post(format!("{base}/upload?part=1&part=2"))
+        .header("content-type", "application/json")
+        .body(JSON_BIG)
+        .send()
+        .await
+        .unwrap();
+    let request = sink
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|event| match event {
+            TrafficEvent::ExchangeStarted { request, .. } if request.path == "/upload" => {
+                Some(request.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(request.url, format!("{base}/upload?part=1&part=2"));
+    let body = request.body.unwrap();
+    assert_eq!(body.size, JSON_BIG.len());
+    assert!(body.truncated);
+    assert_eq!(body.text, &JSON_BIG[..CAP]);
+
     let gz_small = gzip(JSON_SMALL.as_bytes());
     let res = client
         .get(format!("{}/gzip-small", base))
