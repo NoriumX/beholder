@@ -1,6 +1,6 @@
 [package]
 name = "beholder"
-version = "1.7.1"
+version = "1.7.2"
 description = "Network traffic inspector for React Native apps on Android emulators"
 authors = ["valinor"]
 edition = "2021"
