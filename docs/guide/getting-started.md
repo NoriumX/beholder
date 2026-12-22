@@ -25,7 +25,7 @@ You can also [download a DMG](https://github.com/JavierGaMa/homebrew-tap#macos).
 ## Install from source (repository access required)
 
 ```bash
-git clone https://github.com/JavierGaMa/beholder.git
+git clone https://github.com/NoriumX/beholder.git
 cd beholder
 npm install
 npm run tauri dev

@@ -52,7 +52,7 @@ export default defineConfig({
     },
 
     outline: { level: [2, 3] },
-    socialLinks: [{ icon: "github", link: "https://github.com/JavierGaMa/beholder" }],
+    socialLinks: [{ icon: "github", link: "https://github.com/NoriumX/beholder" }],
 
     footer: {
       message: "Released under the MIT License.",
