@@ -1140,7 +1140,7 @@ impl AgentStore {
     pub fn screenmap_requests(&self, app: &str, screen: &str) -> Vec<u64> {
         let rule = (self.screenmap_options.lock().unwrap())().rule;
         let current = self.screenmap_app();
-        let (windows, clock) = {
+        let (windows, clock, device) = {
             let state = self.screenmap_state.lock().unwrap();
             let Some(session) = state.session.as_ref() else { return Vec::new() };
             if current.is_empty() || current != app {
@@ -1161,15 +1161,17 @@ impl AgentStore {
                 .filter(|(_, (_, name))| *name == screen)
                 .map(|(i, (time, _))| (*time, marks.get(i + 1).map(|next| next.0).unwrap_or(f64::INFINITY)))
                 .collect();
-            (windows, state.clock)
+            (windows, state.clock, session.device.clone())
         };
         if windows.is_empty() {
             return Vec::new();
         }
+        let serials = self.exchange_serials.lock().unwrap_or_else(|e| e.into_inner());
         self.exchanges
             .lock()
             .unwrap()
             .iter()
+            .filter(|ex| serials.get(&ex.id).is_none_or(|serial| *serial == device))
             .filter(|ex| bh_screenmap::signals(&ex.request, &rule).is_empty())
             .filter(|ex| {
                 let at = ex.request.started_at + clock;
@@ -2552,6 +2554,18 @@ mod tests {
         s.ingest_traffic(&plain(11, 1600.0));
         assert_eq!(s.screenmap_requests("com.app", "HOME"), vec![10]);
         assert_eq!(s.screenmap_requests("com.app", "CART"), vec![11]);
+    }
+
+    #[test]
+    fn requests_come_only_from_the_mapped_device() {
+        let s = named("com.app");
+        s.screenmap_begin("a", None);
+        s.ingest_traffic(&signal(1, "HOME", 1000.0));
+        s.tag_exchange(10, "a");
+        s.ingest_traffic(&plain(10, 1100.0));
+        s.tag_exchange(11, "b");
+        s.ingest_traffic(&plain(11, 1200.0));
+        assert_eq!(s.screenmap_requests("com.app", "HOME"), vec![10]);
     }
 
     #[test]
