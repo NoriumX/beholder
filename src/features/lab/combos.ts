@@ -240,11 +240,16 @@ export function pictures(run: LabRun): LabStep[] {
   return (run.steps ?? []).filter((s) => !s.shutdown && picture(s));
 }
 
-export function expected(row: Row, bad: LabRun, step: LabStep | null): string | undefined {
+export interface Picture {
+  path: string;
+  taken: number;
+}
+
+export function expected(row: Row, bad: LabRun, step: LabStep | null): Picture | undefined {
   if (!step) return undefined;
   const good = row.holders.flatMap((h) => [h.last, ...(h.results ?? []).map((r) => r.last)])
     .filter((run): run is LabRun => Boolean(run) && run !== bad && lastVerdict(run) === "passed");
-  return good.flatMap((run) => pictures(run).filter((s) => s.index >= step.index).slice(0, 1)).map(picture)[0];
+  return good.flatMap((run) => pictures(run).filter((s) => s.index >= step.index).slice(0, 1).map((s) => ({ path: picture(s)!, taken: run.startedAt })))[0];
 }
 
 const ACTIONS: Record<string, string> = { tap: "Tap", "long-press": "Hold", type: "Type in", "scroll-to": "Scroll to", swipe: "Swipe", launch: "Open the app", await: "Wait for", assert: "Check", wait: "Wait", echo: "" };

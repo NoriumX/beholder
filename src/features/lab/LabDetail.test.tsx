@@ -55,6 +55,15 @@ describe("the detail of a test", () => {
     expect(page).toMatch(/<option value="1" selected="">Failed: Shop QA MX, Manager MX/);
   });
 
+  it("never shows the picture of an earlier run saved in the same place", () => {
+    const client = new QueryClient();
+    client.setQueryData(["lab-artifact", "/shots/bad.png", 1000], "data:old");
+    client.setQueryData(["lab-artifact", "/shots/bad.png", 2000], "data:new");
+    const page = renderToStaticMarkup(<QueryClientProvider client={client}><LabDetail row={rows[0]} busy={false} onClose={vi.fn()} onRun={vi.fn()} /></QueryClientProvider>);
+    expect(page).toContain("data:new");
+    expect(page).not.toContain("data:old");
+  });
+
   it("opens the column that was clicked", () => {
     const page = detail(columns[0]);
     expect(page).toMatch(/<option value="0" selected="">Passed: Shop QA MX, Seller MX/);

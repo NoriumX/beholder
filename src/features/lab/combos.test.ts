@@ -121,7 +121,7 @@ describe("what happened", () => {
     const wrong = bad({ steps: [step(4, { status: "fail" })] });
     const right = run({ steps: [step(2, { shot: "/a.png" }), step(5, { shot: "/b.png" }), step(9, { shot: "/c.png" })] });
     const [row] = rows({ tests: [{ path: cart, last: wrong, results: [on(qa, seller, wrong), on(qa, manager, right)] }, ...lab.tests.slice(1)] });
-    expect(expected(row, wrong, wrong.steps![0])).toBe("/b.png");
+    expect(expected(row, wrong, wrong.steps![0])?.path).toBe("/b.png");
     expect(expected({ ...row, holders: [{ last: wrong }] }, wrong, wrong.steps![0])).toBeUndefined();
   });
 

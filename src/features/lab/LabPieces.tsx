@@ -19,9 +19,9 @@ export function StatePill({ state }: { state: CellState }) {
   );
 }
 
-export function Shot({ path, label, width, bad, children }: { path?: string; label: string; width: number; bad?: boolean; children?: ReactNode }) {
+export function Shot({ path, taken, label, width, bad, children }: { path?: string; taken?: number; label: string; width: number; bad?: boolean; children?: ReactNode }) {
   const shot = useQuery({
-    queryKey: ["lab-artifact", path],
+    queryKey: ["lab-artifact", path, taken],
     queryFn: () => invoke<string>("lab_artifact", { path }),
     enabled: Boolean(path),
     staleTime: Infinity,

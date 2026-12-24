@@ -173,10 +173,10 @@ function StepList({ steps, failedIndex, marked }: { steps: LabStep[]; failedInde
   );
 }
 
-function FailureShot({ step }: { step: LabStep | null }) {
+function FailureShot({ step, taken }: { step: LabStep | null; taken: number }) {
   const path = step?.artifacts?.screen;
   const shot = useQuery({
-    queryKey: ["lab-artifact", path],
+    queryKey: ["lab-artifact", path, taken],
     queryFn: () => invoke<string>("lab_artifact", { path }),
     enabled: Boolean(path),
     staleTime: Infinity,
@@ -231,7 +231,7 @@ function StepsCard({ title, last, empty, marked }: { title: string; last: LabRun
           </div>
           {broken && (
             <div className="py-3">
-              <FailureShot step={broken} />
+              <FailureShot step={broken} taken={last?.startedAt ?? 0} />
             </div>
           )}
         </div>

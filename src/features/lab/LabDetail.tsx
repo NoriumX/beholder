@@ -122,10 +122,10 @@ export function LabDetail({ row, column, busy, onClose, onRun }: { row: Row; col
         {!run && <p className="text-muted">Not run yet.</p>}
         {step && showed && (
           <div className="grid grid-cols-2 gap-3">
-            {([["Should show", expected(row, run!, step), wanted(step)], ["Showed", showed, ""]] as const).map(([label, path, text], i) => (
+            {([["Should show", expected(row, run!, step), wanted(step)], ["Showed", { path: showed, taken: run!.startedAt }, ""]] as const).map(([label, shot, text], i) => (
               <figure key={label} className="flex flex-col items-center gap-2.5 rounded-[10px] bg-surface-2/60 pb-4 pt-3">
                 <figcaption className={clsx("font-medium", i ? "text-danger" : "text-txt")}>{label}</figcaption>
-                <Shot path={path} label={label} width={126} bad={Boolean(i)}>{path ? undefined : text}</Shot>
+                <Shot {...shot} label={label} width={126} bad={Boolean(i)}>{shot ? undefined : text}</Shot>
               </figure>
             ))}
           </div>
@@ -137,7 +137,7 @@ export function LabDetail({ row, column, busy, onClose, onRun }: { row: Row; col
             <div className="map-canvas flex items-center gap-1.5 overflow-x-auto rounded-[10px] border border-line p-4">
               {screens.map((s, i) => (
                 <div key={s.index} className="flex shrink-0 items-center gap-1.5">
-                  <Shot path={picture(s)} label={stepLine(s)} width={82} bad={s === step} />
+                  <Shot path={picture(s)} taken={run!.startedAt} label={stepLine(s)} width={82} bad={s === step} />
                   {i < screens.length - 1 && <ArrowRight size={14} className="text-muted" />}
                 </div>
               ))}
