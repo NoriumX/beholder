@@ -25,6 +25,13 @@ export function useMockDevices() {
   return deviceChoices(avds.data ?? [], devices.data ?? [], (mocks.data ?? []).flatMap((m) => m.devices));
 }
 
+export function useDeviceNames(ids: string[]) {
+  const avds = useAvdsQuery();
+  const devices = useAdbDevicesQuery();
+  const known = deviceChoices(avds.data ?? [], devices.data ?? [], ids);
+  return (id: string) => known.find((d) => d.id === id)?.label ?? id;
+}
+
 export function useMockAction(command: "mocks_save" | "mocks_enable" | "mocks_remove") {
   const client = useQueryClient();
   return useMutation({

@@ -43,6 +43,26 @@ describe("traffic store ingest", () => {
     expect(st.exchanges.get(5)?.error).toBe("boom");
   });
 
+  it("remembers which device each request and connection came from", () => {
+    useTraffic.getState().clear();
+    useTraffic.getState().ingest([
+      { ...started(1), device: "Pixel_9_QA" },
+      { ...started(2), device: "R5CT91" },
+      { ...completed(2, 500), device: "R5CT91" },
+      { type: "Ws", kind: "Opened", id: 9, url: "wss://x.dev", opened_at: 1, device: "R5CT91" },
+    ]);
+    const st = useTraffic.getState();
+    expect(st.exchanges.get(1)?.device).toBe("Pixel_9_QA");
+    expect(st.exchanges.get(2)).toMatchObject({ device: "R5CT91", response: { status: 500 } });
+    expect(st.wsConnections.get(9)?.device).toBe("R5CT91");
+  });
+
+  it("shows every device again after a clear", () => {
+    useTraffic.getState().setDeviceFilter("R5CT91");
+    useTraffic.getState().clear();
+    expect(useTraffic.getState().deviceFilter).toBeNull();
+  });
+
   it("tracks ws connections and frames", () => {
     useTraffic.getState().clear();
     useTraffic.getState().ingest([

@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   activeTokens,
+  applyDeviceFilter,
   applyScreenFilter,
   clearFilters,
   cycleDomain,
+  devicesIn,
   filterRequests,
   domainOptions,
   isFailed,
@@ -257,6 +259,20 @@ describe("screen filter", () => {
     const scoped = applyScreenFilter(rows, { screen: "HOME", ids: [2, 3] });
     const kept = scoped.filter((r) => matchFilters(r, { ...base, includeDomains: ["a.dev"] }));
     expect(kept.map((r) => r.id)).toEqual([3]);
+  });
+});
+
+describe("device filter", () => {
+  const rows = ["R5CT91", "Pixel_9_QA", "R5CT91", undefined].map((device, id) => ({ ...ex({}), id, device }));
+
+  it("lists each device once and keeps the chosen one after its requests are gone", () => {
+    expect(devicesIn(rows)).toEqual(["Pixel_9_QA", "R5CT91"]);
+    expect(devicesIn([], "R5CT91")).toEqual(["R5CT91"]);
+  });
+
+  it("keeps one device and is a no-op for all of them", () => {
+    expect(applyDeviceFilter(rows, "R5CT91").map((r) => r.id)).toEqual([0, 2]);
+    expect(applyDeviceFilter(rows, null)).toBe(rows);
   });
 });
 

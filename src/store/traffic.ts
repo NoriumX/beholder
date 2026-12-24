@@ -46,6 +46,7 @@ export interface WsFrame {
 export interface WsConnection {
   id: number;
   url: string;
+  device?: string;
   openedAt: number;
   closed: boolean;
   frames: WsFrame[];
@@ -80,6 +81,8 @@ interface TrafficState {
   screenFilter: ScreenFilter | null;
   openScreenRequests: (screen: string, ids: number[]) => void;
   clearScreenFilter: () => void;
+  deviceFilter: string | null;
+  setDeviceFilter: (device: string | null) => void;
   requestSelect: (id: number) => void;
   setPendingSelectId: (id: number | null) => void;
   setActiveView: (v: View) => void;
@@ -124,6 +127,8 @@ export const useTraffic = create<TrafficState>((set) => ({
   screenFilter: null,
   openScreenRequests: (screen, ids) => set({ screenFilter: { screen, ids }, activeView: "requests" }),
   clearScreenFilter: () => set({ screenFilter: null }),
+  deviceFilter: null,
+  setDeviceFilter: (deviceFilter) => set({ deviceFilter }),
   requestSelect: (id) => set({ pendingSelectId: id, activeView: "requests" }),
   setPendingSelectId: (id) => set({ pendingSelectId: id }),
   setActiveView: (v) => set({ activeView: v }),
@@ -155,6 +160,7 @@ export const useTraffic = create<TrafficState>((set) => ({
       sessionFailed: 0,
       routedHits: new Map(),
       screenFilter: null,
+      deviceFilter: null,
     }),
   ingest: (events) =>
     set((s) => {
@@ -179,6 +185,7 @@ export const useTraffic = create<TrafficState>((set) => ({
               error: null,
               timing: { ttfb_ms: null, download_ms: null, total_ms: null },
               protocol: "",
+              device: ev.device,
             });
             if (!seen.has(ev.id)) {
               if (!orderChanged) {
@@ -282,14 +289,14 @@ function evictWsConnections(map: Map<number, WsConnection>) {
   }
 }
 
-function applyWs(map: Map<number, WsConnection>, ev: WsEvent) {
+function applyWs(map: Map<number, WsConnection>, ev: WsEvent & { device?: string }) {
   switch (ev.kind) {
     case "Opened":
-      map.set(ev.id, { id: ev.id, url: ev.url, openedAt: ev.opened_at, closed: false, frames: [] });
+      map.set(ev.id, { id: ev.id, url: ev.url, device: ev.device, openedAt: ev.opened_at, closed: false, frames: [] });
       break;
     case "Frame": {
       const conn =
-        map.get(ev.id) ?? { id: ev.id, url: "(unknown)", openedAt: ev.at, closed: false, frames: [] };
+        map.get(ev.id) ?? { id: ev.id, url: "(unknown)", device: ev.device, openedAt: ev.at, closed: false, frames: [] };
       conn.frames.push({
         seq: ev.seq,
         direction: ev.direction,

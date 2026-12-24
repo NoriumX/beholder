@@ -6,8 +6,8 @@ export const MOCK_COMMANDS = ["mocks_read", "mocks_save", "mocks_enable", "mocks
 
 let mocks: MockEntry[] = [];
 
-export function browserReply(request: HttpExchange["request"]): { id: string; reply: Mock | Reply } | null {
-  const mock = mockFor(mocks.filter((m) => m.enabled), { request } as HttpExchange);
+export function browserReply(request: HttpExchange["request"], device: string): { id: string; reply: Mock | Reply } | null {
+  const mock = mockFor(mocks.filter((m) => m.enabled && (m.devices.length === 0 || m.devices.includes(device))), { request } as HttpExchange);
   if (!mock) return null;
   const reply = mock.hits === 0 ? mock : (mock.then[mock.hits - 1] ?? mock.then[mock.then.length - 1] ?? mock);
   mock.hits += 1;

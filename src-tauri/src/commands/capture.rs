@@ -130,7 +130,8 @@ async fn start_capture(
     super::share::refresh(app).await;
     state.apply_host_rules(&cfg.map(|c| c.proxy).unwrap_or_default());
     state.host_stats.reset();
-    state.host_stats.set_device(super::device_names(&runner, serial).await);
+    let names = super::device_names(&runner, serial).await;
+    state.host_stats.set_device(names.clone());
     let metro = bh_capture::start::metro_bypass(metro_cfg.port, metro_cfg.capture);
     let handle = bh_proxy::start_mitm_with_stats(
         port,
@@ -140,6 +141,7 @@ async fn start_capture(
             state.current_sink(),
             app.try_state::<crate::state::AgentState>().map(|a| a.store.clone()),
             serial,
+            names.get(1).map(String::as_str),
         )),
         metro,
         state.host_rules.clone(),

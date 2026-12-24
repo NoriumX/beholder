@@ -18,6 +18,7 @@ Stopping the capture restores the saved proxy. Phones use a different transport,
 | Column | Meaning |
 | --- | --- |
 | **Method** | Color-coded HTTP method |
+| **Device** | Where the request came from. Appears only when the list has requests from several devices |
 | **Endpoint** | `host/path` — collapses to path only when you filter to a single domain |
 | **St** | Status code, colored by class; a spinner dot while in flight |
 | **Time** | Total milliseconds; amber or red when over your slow threshold |
@@ -32,6 +33,7 @@ Toggle **follow** to keep the list pinned to the newest request. Scrolling up pa
 ## Filtering
 
 - **Search box** — matches host, path, or URL; enable **Search in bodies** to also search request and response bodies
+- **Devices** — with requests from several devices, choose one to see only its requests, or **All devices**. This choice is not saved between sessions
 - **Quick filter** — All, Errors (4xx/5xx/errors) or Slow (over your threshold)
 - **Filters panel** — status, method, local routes, and a domain list: click a domain to show only it, again to hide it, once more to reset
 - **Active filters** — every applied filter appears below the search box; click one to remove it, or **Clear all**
@@ -60,7 +62,7 @@ Click a request to open it. Tabs:
 
 ## WebSockets
 
-The WebSockets view lists connections with a live frame timeline (sent and received directions marked). Frames are virtualized, so thousands of frames stay smooth.
+The WebSockets view lists connections with a live frame timeline (sent and received directions marked). Frames are virtualized, so thousands of frames stay smooth. With several devices, each connection starts with the name of its device.
 
 ::: info WebSocket close events
 Android does not expose a close callback through the proxy layer, so connections may keep showing as open after they end.

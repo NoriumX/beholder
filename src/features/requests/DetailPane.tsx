@@ -164,7 +164,7 @@ function Fact({ label, value }: { label: string; value: string }) {
 
 const PHASE_OPACITY = ["opacity-100", "opacity-60", "opacity-35"];
 
-export function DetailPane({ ex, onClose }: { ex: HttpExchange; onClose: () => void }) {
+export function DetailPane({ ex, device, onClose }: { ex: HttpExchange; device?: string; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("headers");
   const mocks = useMocks();
   const openMock = useMockEditor((s) => s.open);
@@ -198,6 +198,7 @@ export function DetailPane({ ex, onClose }: { ex: HttpExchange; onClose: () => v
           <StatusPill ex={ex} failLabel="Connection failed" className="py-0.5 font-mono" />
           <span className="shrink-0 font-mono text-muted">{ex.request.method}</span>
           <span className="min-w-0 truncate font-mono text-[11px] text-muted/70">{ex.protocol}</span>
+          {device && <span className="min-w-0 truncate text-muted">{device}</span>}
           <span className="flex-1" />
           <IconButton title="Close" onClick={onClose}>
             <X size={14} />

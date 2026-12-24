@@ -1,4 +1,4 @@
-use crate::batch::BatchSink;
+use crate::batch::{BatchSink, DeviceEvent};
 use crate::state::{AgentState, AppState, GuardianHandle};
 use bh_core::{TrafficEvent, TrafficSink};
 use std::collections::HashMap;
@@ -9,11 +9,12 @@ pub struct SerialSink {
     inner: Arc<BatchSink>,
     store: Option<Arc<bh_agent::AgentStore>>,
     serial: String,
+    device: String,
 }
 
 impl SerialSink {
-    pub fn new(inner: Arc<BatchSink>, store: Option<Arc<bh_agent::AgentStore>>, serial: &str) -> Self {
-        SerialSink { inner, store, serial: serial.to_string() }
+    pub fn new(inner: Arc<BatchSink>, store: Option<Arc<bh_agent::AgentStore>>, serial: &str, avd: Option<&str>) -> Self {
+        SerialSink { inner, store, serial: serial.to_string(), device: avd.unwrap_or(serial).to_string() }
     }
 }
 
@@ -22,7 +23,7 @@ impl TrafficSink for SerialSink {
         if let (Some(store), TrafficEvent::ExchangeStarted { id, .. }) = (&self.store, &event) {
             store.tag_exchange(*id, &self.serial);
         }
-        self.inner.emit(event);
+        self.inner.send(DeviceEvent { event, device: self.device.clone() });
     }
 }
 
@@ -197,9 +198,10 @@ async fn start_secondary(app: &tauri::AppHandle, state: &AppState, serial: &str)
     }
     state.apply_host_rules(&cfg.map(|c| c.proxy).unwrap_or_default());
     let stats = Arc::new(bh_proxy::HostStats::default());
-    stats.set_device(crate::commands::device_names(&runner, serial).await);
+    let names = crate::commands::device_names(&runner, serial).await;
     let store = app.try_state::<AgentState>().map(|a| a.store.clone());
-    let sink = Arc::new(SerialSink::new(state.current_sink(), store, serial));
+    let sink = Arc::new(SerialSink::new(state.current_sink(), store, serial, names.get(1).map(String::as_str)));
+    stats.set_device(names);
     let metro = bh_capture::start::metro_bypass(metro_cfg.port, metro_cfg.capture);
     let handle = bh_proxy::start_mitm_with_stats(
         port,

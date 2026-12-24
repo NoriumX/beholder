@@ -6,6 +6,8 @@ import { useTraffic, type WsConnection, type WsFrame } from "../../store/traffic
 import { formatBytes, formatTime } from "../../lib/format";
 import { EmptyState } from "../../components/ui/primitives";
 import { Button } from "../../components/ui/Button";
+import { useDeviceNames } from "../../queries/mocks";
+import { devicesIn } from "../requests/filters";
 import { Input } from "../../components/ui/Input";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import {
@@ -66,6 +68,8 @@ function ConnectionList({
   onSelect: (id: number) => void;
 }) {
   const now = useNow(conns.some((c) => !c.closed));
+  const devices = useMemo(() => devicesIn(conns), [conns]);
+  const deviceName = useDeviceNames(devices);
   return (
     <section aria-label="Connections" className="panel flex flex-col">
       <header className="flex h-11 shrink-0 items-center gap-2 px-4">
@@ -94,7 +98,7 @@ function ConnectionList({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-mono text-[12px] font-semibold text-txt">{host}</span>
                   <span className="mt-0.5 block truncate font-mono text-[11px] text-muted">
-                    {path !== "" ? `${path}, ${status}` : status}
+                    {[devices.length > 1 && c.device != null && deviceName(c.device), path, status].filter(Boolean).join(", ")}
                   </span>
                 </span>
                 <span
