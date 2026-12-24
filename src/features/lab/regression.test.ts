@@ -9,9 +9,10 @@ const scope = { regressionDir: "lab", revision: "v1", file: "shop", scenario: "c
 const layers: BusinessCheck["layer"][] = ["UI", "HTTP", "SQLite", "Events", "SQL", "Queue"];
 function report(id: string): LabRun {
   const draft = { runId: id, revision: "v1", orders: 0, outbox: 0, pending: 0, enqueued: 0 };
+  const start = Number(id) * 100;
   return {
-    ok: true, passed: 5, failed: 0, skipped: 0, errored: 0, startedAt: 1, durationMs: 10, revisionMatches: true,
-    attempt: { id, status: "passed", profile: "demo", serial: null, startedAt: Number(id), finishedAt: Number(id) + 1 },
+    ok: true, passed: 5, failed: 0, skipped: 0, errored: 0, startedAt: start + 10, durationMs: 60, revisionMatches: true,
+    attempt: { id, status: "passed", profile: "demo", serial: "emulator-5600", startedAt: start, finishedAt: start + 100 },
     baseline: { environment: "demo", fixture: "v1", versionName: "1", verifiedAfter: true, draft: { before: draft, after: draft } },
     runContext: { apk: "apk", activeBundle: null, fixture: "v1", appStart: "cold", layout: null, testRevision: "plan", driver: { name: "demo", version: "1" } },
     businessChecks: layers.map((layer) => ({ layer, label: layer, expected: "0", observed: "0", status: "passed" })),
@@ -102,11 +103,39 @@ const paired = { ...scope, profile: "demo", partner };
 function pair(first = "1", second = "2") {
   const other = report(second);
   other.attempt!.profile = partner.profile;
+  other.attempt!.serial = "emulator-5602";
   return { ...idle, catalog: [paired, partner].map((draft, i) => ({
     ...draft, parallelInstall: true, fresh_install: { avd: draft.profile }, regressions: [draft.scenario],
     scenarios: [{ id: draft.scenario, last: i ? other : report(first) }],
   })) };
 }
+
+function overlappingPair(a: string, b: string) {
+  const lab = pair(a, b);
+  const [left, right] = lab.catalog.map((m) => m.scenarios[0].last);
+  left.attempt!.finishedAt = right.attempt!.finishedAt;
+  left.startedAt = right.startedAt - 20;
+  return lab;
+}
+
+it("stops before the next round when only setup overlaps or the scenario evidence is invalid", async () => {
+  for (const change of [
+    (run: LabRun) => { run.durationMs = 20; },
+    (run: LabRun) => { run.durationMs = 0; },
+    (run: LabRun) => { run.durationMs = 150; },
+    (run: LabRun) => { run.startedAt = Number.NaN; },
+    (run: LabRun) => { run.attempt!.serial = "emulator-5602"; },
+    (run: LabRun) => { run.attempt!.serial = null; },
+  ]) {
+    calls.mockReset();
+    const lab = overlappingPair("1", "2");
+    change(lab.catalog[0].scenarios[0].last);
+    calls.mockResolvedValueOnce(pair()).mockResolvedValueOnce("1").mockResolvedValueOnce("2")
+      .mockResolvedValueOnce(idle).mockResolvedValueOnce(lab);
+    await expect(regress(paired, new AbortController().signal, progress, vi.fn())).rejects.toThrow(/overlap|devices/);
+    expect(starts()).toHaveLength(2);
+  }
+});
 
 it.each([
   ["a", "Startup bundle matched"],
@@ -115,8 +144,7 @@ it.each([
 ])("compares startup evidence across profiles with partner %s", async (partnerBundle, status) => {
   calls.mockResolvedValueOnce(pair());
   for (const [a, b] of [["1", "2"], ["3", "4"]]) {
-    const lab = pair(a, b);
-    lab.catalog[0].scenarios[0].last.attempt!.finishedAt = Number(b) + 1;
+    const lab = overlappingPair(a, b);
     lab.catalog.forEach((module, i) => {
       const digest = (i ? partnerBundle : "a")?.repeat(64) ?? null;
       Object.assign(module.scenarios[0].last.runContext!, { activeBundle: digest, bundleAfterLaunch: digest });
@@ -124,7 +152,7 @@ it.each([
     calls.mockResolvedValueOnce(a).mockResolvedValueOnce(b).mockResolvedValueOnce(idle).mockResolvedValueOnce(lab);
   }
   await regress(paired, new AbortController().signal, progress, vi.fn());
-  expect(progress).toHaveBeenLastCalledWith(`4 of 4 drafts passed · ${status}`);
+  expect(progress).toHaveBeenLastCalledWith(`4 of 4 drafts passed · ${status} · Scenario overlap 40 ms / 40 ms`);
 });
 
 it("schedules two parallel rounds and waits for both reports before starting the next pair", async () => {
@@ -132,8 +160,8 @@ it("schedules two parallel rounds and waits for both reports before starting the
   try {
     calls.mockResolvedValueOnce(pair());
     for (const [a, b] of [["1", "2"], ["3", "4"]]) {
-      const lab = pair(a, b);
-      lab.catalog[0].scenarios[0].last.attempt!.finishedAt = Number(b) + 1;
+      const lab = overlappingPair(a, b);
+      lab.catalog[0].scenarios[0].last.durationMs = a === "1" ? 60 : 50;
       calls.mockResolvedValueOnce(a).mockResolvedValueOnce(b)
         .mockResolvedValueOnce({ ...idle, runs: [{ catalog: partner.file, row: partner.scenario, regression: { id: b } }] })
         .mockResolvedValueOnce(idle).mockResolvedValueOnce(lab);
@@ -149,7 +177,7 @@ it("schedules two parallel rounds and waits for both reports before starting the
       expect.objectContaining({ file: scope.file, regressionPartner: partner.file }),
       expect.objectContaining({ file: partner.file, revision: "v2", scenarios: ["delivery"], regressionPeer: id }),
     ]));
-    expect(progress).toHaveBeenLastCalledWith("4 of 4 drafts passed · Startup bundle unverified");
+    expect(progress).toHaveBeenLastCalledWith("4 of 4 drafts passed · Startup bundle unverified · Scenario overlap 40 ms / 30 ms");
   } finally {
     vi.useRealTimers();
   }

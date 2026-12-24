@@ -51,7 +51,7 @@ export function DraftRegression({ module, scenario, busy }: { module: CatalogMod
 
   return <details className="w-full border-t border-line pt-3 text-[12px]" open={pending || !!status || undefined}>
     <summary className="focus-ring cursor-pointer font-medium">Draft regression</summary>
-    <p className="my-2 text-muted">{partner ? "Two parallel rounds. Both profiles must pass all six layers before the next round." : "Two clean installs on this profile. The first must pass all six layers."} Leaving this scenario cancels future starts. Use Stop for an active run.</p>
+    <p className="my-2 text-muted">{partner ? "Two parallel rounds. Both scenarios must overlap on distinct devices and pass all six layers." : "Two clean installs on this profile. The first must pass all six layers."} Leaving this scenario cancels future starts. Use Stop for an active run.</p>
     <div className="flex flex-wrap items-center gap-2">
       {(partners.length > 0 || stale) && <Select label="Run alongside" disabled={pending} value={selection}
         onChange={(e) => { setSelection(e.target.value); setStatus(""); }}>

@@ -382,7 +382,9 @@ In a catalog scenario, open **Draft regression**. Start now or in five minutes o
 
 **This profile only** is the default. To test two profiles together, choose another eligible draft under **Run alongside**, then select **Schedule two parallel rounds**. The second draft must use a separate catalog file and Android profile. Lab checks both selections again when the timer fires.
 
-Each round starts two clean installs. Lab links the second start to the first attempt and checks that the runs overlap. Both profiles must finish cleanup and pass all six layers before the next round. A duplicate response count, a changed revision or a stopped run prevents the next round. A partner already running can finish independently. Open each scenario to inspect its own report.
+Each round starts two clean installs. Lab links the second start to the first attempt and checks for distinct devices. Each scenario must fit inside its own install attempt. The two driver intervals must share at least one millisecond. Overlapping boot or cleanup alone stops the schedule. The final status lists the scenario overlap for each round in order. This measures driver execution. Use HTTP evidence to check simultaneous requests.
+
+Both profiles must finish cleanup and pass all six layers before the next round. A duplicate response count, a changed revision or a stopped run prevents the next round. A partner already running can finish independently. Open each scenario to inspect its own report.
 
 Lab offers this for guarded clean navigation with a scoped local draft, pinned service revisions, SQLite, request and screen checks. Simulated submissions and repairs requiring individual approval are excluded. Each attempt has its own profile instance, counters and report. Lab checks the original folder and catalog revision, waits for cleanup and requires all six business layers to pass before starting again. A missing startup bundle stays unverified, even when both drafts pass. The schedule stops waiting after 30 minutes per attempt.
 

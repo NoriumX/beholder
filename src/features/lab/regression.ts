@@ -61,10 +61,24 @@ function verify(run: LabRun | null | undefined, id: string, previous?: LabRun) {
   return run;
 }
 
+function scenarioOverlap([a, b]: LabRun[]) {
+  if (!a.attempt?.serial || !b.attempt?.serial || a.attempt.serial === b.attempt.serial) {
+    throw new Error("Regression stopped. Two distinct devices are required.");
+  }
+  const overlap = Math.min(a.startedAt + a.durationMs, b.startedAt + b.durationMs) - Math.max(a.startedAt, b.startedAt);
+  if (overlap <= 0 || [a, b].some(({ attempt, startedAt, durationMs }) =>
+    !attempt || ![attempt.startedAt, attempt.finishedAt, startedAt, durationMs].every(Number.isSafeInteger) ||
+    attempt.startedAt <= 0 || startedAt < attempt.startedAt || startedAt + durationMs > attempt.finishedAt)) {
+    throw new Error("Scenario overlap unverified. Check the driver times within both clean installs.");
+  }
+  return overlap;
+}
+
 export async function regress(schedule: Schedule, signal: AbortSignal, progress: (text: string) => void, refresh: () => void) {
   const { regressionDir, partner, delayMs } = schedule;
   const drafts = partner ? [schedule, partner] : [schedule];
   let previous: LabRun[] = [];
+  const overlaps: number[] = [];
   const seen = new Set<string>();
   if (delayMs) {
     const start = Date.now() + delayMs;
@@ -110,16 +124,12 @@ export async function regress(schedule: Schedule, signal: AbortSignal, progress:
       if (profile && run.attempt!.profile !== profile) throw new Error("The scheduled profile changed.");
       return run;
     });
-    if (partner) {
-      const [a, b] = previous.map((r) => r.attempt!);
-      if (!(Math.max(a.startedAt, b.startedAt) < Math.min(a.finishedAt, b.finishedAt))) {
-        throw new Error("The scheduled installs did not overlap.");
-      }
-    }
+    if (partner) overlaps.push(scenarioOverlap(previous));
     refresh();
   }
   const count = drafts.length * 2;
   const bundles = new Set(previous.map((r) => startupBundle(r.runContext)));
   const status = bundles.has(null) ? "Startup bundle unverified" : bundles.size === 1 ? "Startup bundle matched" : "Startup bundles differ";
-  if (!signal.aborted) progress(`${count} of ${count} drafts passed · ${status}`);
+  const timing = partner ? ` · Scenario overlap ${overlaps.join(" ms / ")} ms` : "";
+  if (!signal.aborted) progress(`${count} of ${count} drafts passed · ${status}${timing}`);
 }
