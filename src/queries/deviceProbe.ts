@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { invoke } from "../lib/tauri";
-import type { Device, DeviceReport } from "../store/types";
+import type { DeviceReport } from "../store/types";
+import { readDevices } from "./devices";
 
 export function useDeviceProbeQuery(serial: string, online: boolean) {
   return useQuery({
@@ -23,7 +24,7 @@ export function useDeviceAppsQuery(serial: string, enabled: boolean) {
 export function useWatchedDevicesQuery() {
   return useQuery({
     queryKey: ["adb-devices"],
-    queryFn: () => invoke<Device[]>("list_devices"),
+    queryFn: ({ client }) => readDevices(client.getQueryData(["adb-devices"])),
     refetchInterval: 3000,
   });
 }
