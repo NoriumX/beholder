@@ -1,7 +1,7 @@
 import { textMismatch } from "../canvas/canvas";
 import { environmentTitle, protects } from "./environment";
 import { activeRuns, directTests, failedStep, lastVerdict, matrixName, requestFailed, suiteName, testName, visibleSteps, type Verdict } from "./summary";
-import type { Lab, LabColumn, LabColumnResult, LabEnvironment, LabMatrix, LabProfile, LabRun, LabRunning, LabStep } from "./types";
+import type { Lab, LabColumn, LabColumnResult, LabEnvironment, LabMatrix, LabPlan, LabProfile, LabRun, LabRunning, LabStep } from "./types";
 
 export const OTHER = "other";
 
@@ -110,6 +110,13 @@ export function validPick(lab: Lab, pick: Picked): Picked {
     environments: pick.environments.filter(known(lab.environments)),
     profiles: pick.profiles.filter(known(lab.profiles)),
   };
+}
+
+export function savedPick(lab: Lab, plan: LabPlan): { pick: Picked; gone: string[] } {
+  const all = { tests: plan.tests, environments: plan.environments ?? [], profiles: plan.profiles ?? [] };
+  const pick = validPick(lab, all);
+  const lost = (key: keyof Picked) => all[key].filter((file) => !pick[key].includes(file));
+  return { pick, gone: [...lost("tests").map(suiteTitle), ...[...lost("environments"), ...lost("profiles")].map(environmentTitle)] };
 }
 
 const sameFiles = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));

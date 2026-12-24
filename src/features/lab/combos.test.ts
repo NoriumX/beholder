@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { columnsOf, columnTitle, expected, explain, fileName, happened, joined, OTHER, progress, rowsOf, runTests, samePick, stepLine, suiteChoices, suiteItems, validPick, withTests } from "./combos";
+import { columnsOf, columnTitle, expected, explain, fileName, happened, joined, OTHER, progress, rowsOf, runTests, samePick, savedPick, stepLine, suiteChoices, suiteItems, validPick, withTests } from "./combos";
 import type { Lab, LabRun, LabStep } from "./types";
 
 const qa = "environments/shop-qa.toml";
@@ -87,6 +87,11 @@ describe("results per environment and profile", () => {
     const stopped = run({ ok: false, passed: 0, skipped: 1, revisionMatches: false, steps: [step(0, { kind: "interrupted", status: "skip", reason: "Stopped by user" })] });
     const [row] = rows({ tests: [{ path: cart, last: stopped, results: [on(qa, seller, stopped)] }, ...lab.tests.slice(1)] }, [both[0]]);
     expect([row.state, happened(row)]).toEqual(["blocked", "Stopped before it finished"]);
+  });
+
+  it("says what a saved combination lost", () => {
+    const plan = { file: "plans/release.toml", tests: ["suites/checkout.toml"], environments: [qa], profiles: ["profiles/gone.toml"] };
+    expect(savedPick(lab, plan)).toEqual({ pick: { tests: plan.tests, environments: [qa], profiles: [] }, gone: ["Gone"] });
   });
 
   it("names the variant that failed", () => {

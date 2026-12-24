@@ -27,7 +27,7 @@ Open **as** and choose **New profile**. Give it a role, a country and the emulat
 
 ## Save a combination
 
-**Save** keeps the tests, environments and profiles you picked under a name, such as Before a release. Choose the name later to pick them all again.
+**Save** keeps the tests, environments and profiles you picked under a name, such as Before a release. Choose the name later to pick them all again. If something in it was deleted, the menu says **incomplete** and Lab tells you what is missing.
 
 ## See the results
 
