@@ -25,7 +25,7 @@ const SINGLE: View[] = ["apks", "database", "console", "uitree"];
 export const canMix = (view: View) => MIXED.includes(view);
 export const hasTabs = (view: View) => canMix(view) || SINGLE.includes(view);
 
-const spaced = (avd: string | null) => avd?.replace(/_/g, " ");
+export const spaced = (avd: string | null) => avd?.replace(/_/g, " ");
 
 export function isTarget(tab: DeviceTab, target: Target): boolean {
   return target.avd ? tab.avd === target.avd : target.serial != null && tab.serial === target.serial;
@@ -37,6 +37,15 @@ export function sameDevice(a: DeviceTab | null, b: DeviceTab | null): boolean {
 
 export function isConnected(tabs: DeviceTab[], device: DeviceTab): boolean {
   return tabs.some((tab) => tab.serial != null && sameDevice(tab, device));
+}
+
+export function deviceName(tab: DeviceTab): string | null {
+  return tab.kind === "emulator" ? tab.avd : tab.id;
+}
+
+export function isFrom(tab: DeviceTab, serial: string, device: string | null): boolean {
+  const name = deviceName(tab);
+  return tab.serial === serial && (device == null || name == null || device === name);
 }
 
 export function deviceTabs(

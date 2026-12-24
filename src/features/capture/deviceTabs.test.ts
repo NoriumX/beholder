@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DeviceSession } from "../../queries/deviceSessions";
 import type { AvdInfo, Device } from "../../store/types";
-import { deviceTabs, isConnected, nextTarget, sameDevice, type Target } from "./deviceTabs";
+import { deviceTabs, isConnected, isFrom, nextTarget, sameDevice, type Target } from "./deviceTabs";
 
 const emulator = (serial: string): Device => ({ serial, state: "Online", is_emulator: true, model: "sdk gphone64" });
 const phone: Device = { serial: "R5CT91", state: "Online", is_emulator: false, model: "SM S911B" };
@@ -75,6 +75,18 @@ it("reaches a remembered device only while it keeps its port", () => {
   expect(isConnected(on("Pixel_9", "emulator-5556"), remembered)).toBe(false);
   expect(isConnected(on("Pixel_10", "emulator-5554"), remembered)).toBe(false);
   expect(isConnected([], remembered)).toBe(false);
+});
+
+it("tells the logs of an emulator from those of the next one on its port", () => {
+  const [pixel9] = tabs({ devices: [emulator("emulator-5554")], avds: [avd("Pixel_9", "emulator-5554")] });
+  const [unnamed] = tabs({ devices: [emulator("emulator-5554")] });
+  const [r5] = tabs({ devices: [phone] });
+  expect(isFrom(pixel9!, "emulator-5554", "Pixel_9")).toBe(true);
+  expect(isFrom(pixel9!, "emulator-5554", null)).toBe(true);
+  expect(isFrom(pixel9!, "emulator-5554", "Pixel_10")).toBe(false);
+  expect(isFrom(pixel9!, "emulator-5556", "Pixel_9")).toBe(false);
+  expect(isFrom(unnamed!, "emulator-5554", "Pixel_9")).toBe(true);
+  expect(isFrom(r5!, phone.serial, phone.serial)).toBe(true);
 });
 
 describe("nextTarget", () => {

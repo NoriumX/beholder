@@ -2,7 +2,6 @@ use crate::console::ShellBatchSink;
 use crate::state::{AppState, ConsoleState, ShellSlot};
 use bh_console::{
     AdbLogcatFactory,
-    ConsoleSink,
     LogBuffer,
     LogFilter,
     LogSession,
@@ -38,12 +37,12 @@ pub(super) async fn start(
         parsed = vec![LogBuffer::Main, LogBuffer::System, LogBuffer::Crash];
     }
     let filter = console.filter.lock().await.clone();
-    let sink: std::sync::Arc<dyn ConsoleSink> = console.sink.clone();
     let mut session = console.session.lock().await;
     if !replace && session.as_ref().is_some_and(|handle| handle.is_running()) {
         return Err("Logcat is already running. Stop it on its current device first.".into());
     }
     if let Some(handle) = session.take() { handle.stop(); }
+    let sink = console.sink.session(&serial);
     let handle = LogSession::spawn(
         Box::new(AdbLogcatFactory::new(runner.adb_path().clone())),
         serial,

@@ -27,6 +27,7 @@ import {
 import { useConsole } from "../../store/console";
 import { useTraffic } from "../../store/traffic";
 import { chooseTab, useDeviceTabs } from "../capture/useDeviceTabs";
+import { deviceName, isFrom, spaced } from "../capture/deviceTabs";
 import { invoke, isTauri } from "../../lib/tauri";
 import { EmptyState } from "../../components/ui/primitives";
 import { Button } from "../../components/ui/Button";
@@ -92,6 +93,7 @@ export function ConsoleView() {
   const columns = useConsole((s) => s.columns);
   const observedTags = useConsole((s) => s.observedTags);
   const serial = useConsole((s) => s.serial);
+  const device = useConsole((s) => s.device);
   const running = useConsole((s) => s.running);
   const appFilter = useConsole((s) => s.appFilter);
   const paneMode = useConsole((s) => s.paneMode);
@@ -268,12 +270,12 @@ export function ConsoleView() {
 
   function onStart() {
     if (!chosenSerial) return;
-    start(chosenSerial, buffersFor(buffer));
+    start(chosenSerial, buffersFor(buffer), chosen && deviceName(chosen));
   }
 
   function onBufferChange(choice: string) {
     setBufferChoice(choice);
-    if (running && chosenSerial) start(chosenSerial, buffersFor(choice));
+    if (running && chosenSerial) start(chosenSerial, buffersFor(choice), chosen && deviceName(chosen));
   }
 
   async function onClearBuffer() {
@@ -305,13 +307,13 @@ export function ConsoleView() {
     );
   }
 
-  if (serial && serial !== chosenSerial && (running || lines.length > 0)) {
-    const other = tabs.find((tab) => tab.serial === serial);
-    const name = other?.name ?? serial;
+  if (serial && !isFrom(chosen, serial, device) && (running || lines.length > 0)) {
+    const other = tabs.find((tab) => isFrom(tab, serial, device));
+    const name = other?.name ?? spaced(device) ?? serial;
     return (
       <div className="panel flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
         <div className="max-w-sm">
-          <p className="text-sm font-medium text-txt">{running ? `Reading the logs of ${name}` : `These logs are from ${name}`}</p>
+          <p className="text-sm font-medium text-txt">{running && other ? `Reading the logs of ${name}` : `These logs are from ${name}`}</p>
           <p className="mt-1 text-xs text-muted">Console reads one device at a time. Starting here clears the logs of {name}.</p>
         </div>
         <div className="flex flex-wrap justify-center gap-2">

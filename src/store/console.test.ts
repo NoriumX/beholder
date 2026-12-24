@@ -135,6 +135,47 @@ describe("console store ingest", () => {
   });
 });
 
+describe("console store sessions", () => {
+  const batch = (session: number, serial: string, message: string) => ({
+    session, serial, events: [{ Status: "Streaming" as const }, { Line: line({ message }) }],
+  });
+  const messages = () => useConsole.getState().lines.map((l) => (l as LogLine).message);
+
+  it("drops what the previous device still had to say", () => {
+    const store = useConsole.getState();
+    store.start("emulator-5554", ["main"], "Pixel_9");
+    store.receive(batch(1, "emulator-5554", "a1"));
+    store.start("emulator-5556", ["main"], "Pixel_10");
+    store.receive(batch(1, "emulator-5554", "a2"));
+    expect(messages()).toEqual([]);
+    store.receive(batch(2, "emulator-5556", "b1"));
+    store.receive({ session: 1, serial: "emulator-5554", events: [{ Status: "Stopped" }] });
+    expect(messages()).toEqual(["b1"]);
+    expect(useConsole.getState()).toMatchObject({ serial: "emulator-5556", device: "Pixel_10", status: "Streaming", running: true });
+  });
+
+  it("follows a session that an agent started on another device", () => {
+    const store = useConsole.getState();
+    store.start("emulator-5554", ["main"], "Pixel_9");
+    store.receive(batch(1, "emulator-5554", "a1"));
+    store.receive(batch(2, "R5CT91", "b1"));
+    store.follow("R5CT91", true);
+    expect(messages()).toEqual(["b1"]);
+    expect(useConsole.getState()).toMatchObject({ serial: "R5CT91", device: null, running: true });
+  });
+
+  it("clears the logs when another emulator took the same port", () => {
+    const store = useConsole.getState();
+    store.start("emulator-5554", ["main"], "Pixel_9");
+    store.receive(batch(1, "emulator-5554", "a1"));
+    store.start("emulator-5554", ["main"], "Pixel_9");
+    expect(messages()).toEqual(["a1"]);
+    store.start("emulator-5554", ["main"], "Pixel_10");
+    expect(messages()).toEqual([]);
+    expect(useConsole.getState().device).toBe("Pixel_10");
+  });
+});
+
 describe("console store server filter sync", () => {
   it("level and tag changes stay client-side without invoking", () => {
     useConsole.getState().setMinLevel("Warn");

@@ -237,7 +237,7 @@ function Details({ node }: { node: TreeNode }) {
 
 export function UiTreeView() {
   const serial = useTraffic((s) => s.targetSerial);
-  const query = useUiTree(serial);
+  const query = useUiTree(serial, useTraffic((s) => s.targetAvd));
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);

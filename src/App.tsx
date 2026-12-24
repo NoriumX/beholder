@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useTraffic, type MetroStatus, type View } from "./store/traffic";
 import { useConsole } from "./store/console";
-import type { ConsoleEvent } from "./store/console-types";
+import type { ConsoleBatch } from "./store/console-types";
 import { invoke, isTauri, listenTraffic } from "./lib/tauri";
 import { applyUiConfig } from "./lib/theme/applyConfig";
 import type { UiConfig } from "./lib/theme/config-types";
@@ -249,8 +249,8 @@ export default function App() {
         }).then((un) => {
           disposeConfig = un;
         });
-        listen<ConsoleEvent[]>("console-batch", (e) => {
-          useConsole.getState().ingest(e.payload);
+        listen<ConsoleBatch>("console-batch", (e) => {
+          useConsole.getState().receive(e.payload);
         }).then((un) => {
           disposeConsole = un;
         });

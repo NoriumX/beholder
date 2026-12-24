@@ -18,6 +18,12 @@ export type LogStatus = "Streaming" | "Disconnected" | { Failed: string } | "Sto
 
 export type ConsoleEvent = { Line: LogLine } | { Status: LogStatus };
 
+export interface ConsoleBatch {
+  session: number;
+  serial: string;
+  events: ConsoleEvent[];
+}
+
 export interface LogFilter {
   pid: number | null;
   min_level: LogLevel | null;
