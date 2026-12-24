@@ -24,8 +24,11 @@ enum Device {
 }
 
 fn next_wave(waiting: &[Waiting], running: &[(String, String)]) -> Vec<(usize, Device)> {
-    let Some(first) = waiting.first() else { return Vec::new() };
-    let together = || waiting.iter().filter(|w| w.column.environment == first.column.environment);
+    waiting.iter().map(|w| wave_of(waiting, &w.column.environment, running)).find(|wave| !wave.is_empty()).unwrap_or_default()
+}
+
+fn wave_of(waiting: &[Waiting], environment: &str, running: &[(String, String)]) -> Vec<(usize, Device)> {
+    let together = || waiting.iter().filter(|w| w.column.environment == environment);
     let mut wave: Vec<(usize, Device)> = Vec::new();
     let mut used: Vec<&str> = Vec::new();
     let mut booting: Vec<&str> = Vec::new();
@@ -239,6 +242,7 @@ mod tests {
         let running = up(&[("emulator-5554", "Phone"), ("emulator-5556", "Tablet")]);
         assert_eq!(next_wave(&list, &running), [(0, on("emulator-5556")), (1, on("emulator-5554"))]);
         assert!(next_wave(&waiting(&[("qa", None)]), &[]).is_empty());
+        assert_eq!(next_wave(&waiting(&[("qa", None), ("clean", Some("Fold"))]), &[]), [(1, Device::Boot("Fold".into()))]);
     }
 
     #[test]
