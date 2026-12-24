@@ -19,7 +19,7 @@ Lab runs every test once for each environment and profile you picked. Two enviro
 Open **on** and choose **New environment**. The pencil next to a name edits it.
 
 - **Who answers your app?** The real server, a group of [mocks](./mocks) or a [local service](./routes). With mocks, a request without a mock goes to the real server
-- **Block real orders** starts turned on. Lab refuses the requests that change data on the server. It copies the rules of the environment you started from. Without any, it blocks `PUT`, `PATCH`, `DELETE` and every `POST` with `order` in its path. Check that this covers your app: an order sent to another path is not blocked. **More settings** shows the full list
+- **Block real orders** starts turned on. Lab refuses the requests that change data on the server and shows which ones under the switch. It copies the rules of the environment you started from. If none of them covers orders, it adds `PUT`, `PATCH`, `DELETE` and every `POST` with `order` in its path. Check that this covers your app: an order sent to another path is not blocked. **More settings** shows the full list. A mock answers an order before this protection, because it never leaves your computer
 
 ## Create a profile
 

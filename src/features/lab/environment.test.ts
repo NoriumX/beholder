@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountFields, accountState, answers, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, newEnvironment, protects, recordPrompt, scenarioName, stored, suiteEnvironment, toRecipe, withProtection } from "./environment";
+import { accountFields, accountState, answers, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, newEnvironment, protects, recordPrompt, refuses, scenarioName, stored, suiteEnvironment, toRecipe, withProtection } from "./environment";
 import type { LabEnvironment } from "./types";
 
 const env: LabEnvironment = {
@@ -27,6 +27,15 @@ describe("environments made from the new Lab", () => {
     const open = withProtection(withProtection(env, true), false);
     expect([protects(open), open.guard?.requests?.length]).toEqual([false, 4]);
     expect(protects(withProtection(open, true))).toBe(true);
+  });
+
+  it("never promise to block orders with rules about something else", () => {
+    const rule = { method: "*", path: "/telemetry/*" };
+    const base = { ...env, routes: ["orders"], secrets: ["SHOP_USER", "123"], guard: { allow_writes: false, requests: [rule] } };
+    expect([protects(base), protects({ ...base, guard: { requests: [{ method: "POST", path: "/orders", host: "old.example.com" }] } })]).toEqual([false, false]);
+    const next = newEnvironment("com.example.shop", base);
+    expect([protects(next), next.guard?.requests?.length, next.secrets]).toEqual([true, 5, ["SHOP_USER"]]);
+    expect(refuses(next)).toBe("POST /*order*, * /telemetry/*, PUT /* and 2 more");
   });
 
   it("say who answers the app", () => {

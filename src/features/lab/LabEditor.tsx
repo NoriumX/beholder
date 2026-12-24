@@ -16,7 +16,7 @@ import { useMocks } from "../../queries/mocks";
 import { useRouteFiles } from "../../queries/routes";
 import { useTraffic } from "../../store/traffic";
 import { fileName, readable } from "./combos";
-import { answers, environmentTitle, newEnvironment, protects, stored, withProtection, type Answers } from "./environment";
+import { answers, environmentTitle, newEnvironment, protects, refuses, stored, withProtection, type Answers } from "./environment";
 import { buildLabel, useRemoteBuilds, VersionPicker } from "./RunSettings";
 import { useLabSession } from "./setupStore";
 import { testName } from "./summary";
@@ -122,11 +122,10 @@ interface EditorProps<T> {
 
 export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: EditorProps<LabEnvironment> & { base?: LabEnvironment }) {
   const [name, setName] = useState("");
-  const [created, setCreated] = useState("");
   const [env, setEnv] = useState<LabEnvironment>(() => before ?? newEnvironment(base?.app ?? lab.tests.find((t) => t.app)?.app ?? "", base));
   const [server, setServer] = useState<Answers>(answers(env));
   const [picking, setPicking] = useState(false);
-  const create = useLabCommand<{ name: string; app: string }, string>("lab_create_environment");
+  const create = useLabCommand<{ name: string; app: string; environment: object }, string>("lab_create_environment");
   const save = useLabCommand<{ file: string; environment: object }, string>("lab_save_environment");
   const remove = useLabCommand<{ file: string }>("lab_delete_environment");
   const groups = [...new Set((useMocks().data ?? []).flatMap((m) => m.group ?? []))];
@@ -137,10 +136,8 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
   const ready = (before || slug) && env.app && (server !== "mocks" || env.mocks) && (server !== "local" || env.routes?.length);
   async function submit() {
     try {
-      const file = before?.file ?? (created || await create.mutateAsync({ name: slug, app: env.app }));
-      setCreated(file);
-      await save.mutateAsync({ file, environment: stored(env) });
-      onSaved(file);
+      const environment = stored(env);
+      onSaved(await (before ? save.mutateAsync({ file: before.file, environment }) : create.mutateAsync({ name: slug, app: env.app, environment })));
     } catch (e) {
       fail("Could not save the environment")(e);
     }
@@ -149,13 +146,12 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
     setServer(next);
     change({ mocks: next === "mocks" ? (env.mocks ?? groups[0]) : undefined, routes: next === "local" ? (env.routes ?? []) : undefined });
   }
-  const rules = env.guard?.requests?.length ?? 0;
   return (
     <Shell kind="environment" title={before ? environmentTitle(before.file) : name} file={before?.file} disabled={!ready || create.isPending || save.isPending}
       note={before && <Button onClick={() => { onClose(); useLabSession.getState().selectTest(before.file); }}>More settings</Button>}
       onClose={onClose} onSubmit={submit}
       onDelete={() => before && remove.mutate({ file: before.file }, { onSuccess: onClose, onError: fail("Could not delete the environment") })}>
-      {!before && <Input label="Name" autoFocus maxLength={60} placeholder="Shop QA with mocks" disabled={Boolean(created)} value={name} onChange={(e) => setName(e.target.value)} />}
+      {!before && <Input label="Name" autoFocus maxLength={60} placeholder="Shop QA with mocks" value={name} onChange={(e) => setName(e.target.value)} />}
       {!before && !base && <Input label="App package" mono placeholder="com.example.app" value={env.app} onChange={(e) => change({ app: e.target.value.trim() })} />}
       <div>
         <p className="mb-2 font-medium text-txt">App</p>
@@ -195,7 +191,7 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
       <div className="flex items-center gap-3 rounded-[10px] bg-surface-2 p-3">
         <span className="min-w-0 flex-1">
           <span className="block font-semibold text-txt">Block real orders</span>
-          <span className="mt-0.5 block text-muted">{protects(env) ? `${rules} ${rules === 1 ? "rule stops" : "rules stop"} them before they leave this Mac` : "A test can send real orders"}</span>
+          <span className="mt-0.5 block break-words text-muted">{protects(env) ? `Refuses ${refuses(env)}` : "A test can send real orders"}</span>
         </span>
         <Toggle checked={protects(env)} label="Block real orders" onChange={(on) => setEnv(withProtection(env, on))} />
       </div>

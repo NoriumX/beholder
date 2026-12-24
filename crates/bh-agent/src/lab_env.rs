@@ -105,12 +105,12 @@ pub fn save(dir: &Path, file: &str, env: &Value) -> Result<String, String> {
     Ok(rel)
 }
 
-pub fn create(dir: &Path, name: &str, app: &str) -> Result<String, String> {
+pub fn create(dir: &Path, name: &str, app: &str, settings: Option<&Value>) -> Result<String, String> {
     let (rel, path) = env_path(dir, name)?;
     if path.exists() {
         return Err(format!("{rel} already exists"));
     }
-    save(dir, &rel, &json!({ "app": app, "clear_data": true, "sync_clock": true }))
+    save(dir, &rel, settings.unwrap_or(&json!({ "app": app, "clear_data": true, "sync_clock": true })))
 }
 
 pub fn delete(dir: &Path, file: &str) -> Result<(), String> {
@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn an_environment_round_trips_and_drops_empty_values() {
         let dir = lab();
-        let file = create(&dir, "shop-qa-mx", "com.example.shop").unwrap();
+        let file = create(&dir, "shop-qa-mx", "com.example.shop", None).unwrap();
         assert_eq!(file, "environments/shop-qa-mx.toml");
         let env = json!({
             "app": "com.example.shop",
@@ -315,7 +315,11 @@ mod tests {
         assert_eq!(loaded["guard"]["requests"][0]["path"], "/orders/*");
         assert!(loaded.get("apk").is_none());
         assert_eq!(list(&dir).0.len(), 1);
-        assert!(create(&dir, "shop-qa-mx", "com.example.shop").is_err());
+        assert!(create(&dir, "shop-qa-mx", "com.example.shop", None).is_err());
+        let guarded = json!({ "app": "com.example.shop", "guard": { "allow_writes": false, "requests": [{ "method": "POST", "path": "/*order*" }] } });
+        assert_eq!(load(&dir, &create(&dir, "guarded", "com.example.shop", Some(&guarded)).unwrap()).unwrap()["guard"], guarded["guard"]);
+        assert!(create(&dir, "broken", "com.example.shop", Some(&json!({ "app": "com.example.shop", "secrets": ["123"] }))).is_err());
+        assert!(!dir.join("environments/broken.toml").exists());
         assert!(save(&dir, &file, &json!({ "app": "bad app" })).is_err());
         assert!(save(&dir, &file, &json!({ "app": "a.b", "guard": { "requests": [{ "method": "POST", "path": "orders" }] } })).is_err());
         assert!(env_path(&dir, "../x").is_err());

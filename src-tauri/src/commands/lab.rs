@@ -1664,8 +1664,8 @@ pub async fn lab_init(app: tauri::AppHandle, dir: String) -> Result<(), String> 
 }
 
 #[tauri::command]
-pub fn lab_create_environment(agent: State<'_, AgentState>, name: String, app: String) -> Result<String, String> {
-    bh_agent::lab_env::create(&lab_dir(&agent.store)?, &name, &app)
+pub fn lab_create_environment(agent: State<'_, AgentState>, name: String, app: String, environment: Option<Value>) -> Result<String, String> {
+    bh_agent::lab_env::create(&lab_dir(&agent.store)?, &name, &app, environment.as_ref())
 }
 
 #[tauri::command]

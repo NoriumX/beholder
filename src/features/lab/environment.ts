@@ -108,16 +108,24 @@ const WRITES: LabGuardRequest[] = [
   { method: "POST", path: "/*order*" },
 ];
 
+const stopsOrders = ({ method, path, host }: LabGuardRequest) => !host && /^(post|\*)$/i.test(method) && /^\/?\*$|order|pedido|checkout/i.test(path);
+
 export function protects(env: LabEnvironment): boolean {
-  return Boolean(env.guard?.requests?.length) && !env.guard?.allow_writes;
+  return !env.guard?.allow_writes && Boolean(env.guard?.requests?.some(stopsOrders));
+}
+
+export function refuses(env: LabEnvironment): string {
+  const rules = [...(env.guard?.requests ?? [])].sort((a, b) => Number(stopsOrders(b)) - Number(stopsOrders(a))).map((r) => `${r.method} ${r.path}`);
+  return rules.length > 3 ? `${rules.slice(0, 3).join(", ")} and ${rules.length - 3} more` : rules.join(", ");
 }
 
 export function withProtection(env: LabEnvironment, on: boolean): LabEnvironment {
-  const requests = env.guard?.requests?.length ? env.guard.requests : WRITES;
+  const rules = env.guard?.requests ?? [];
+  const requests = rules.some(stopsOrders) ? rules : [...rules, ...WRITES.filter((w) => !rules.some((r) => !r.host && r.method === w.method && r.path === w.path))];
   return { ...env, guard: on ? { ...env.guard, requests, allow_writes: false } : { ...env.guard, allow_writes: true } };
 }
 
 export function newEnvironment(app: string, base?: LabEnvironment): LabEnvironment {
-  const start = base ? { ...base, role: undefined, mocks: undefined, routes: undefined } : { sync_clock: true };
+  const start = base ? { ...base, role: undefined, mocks: undefined, routes: undefined, secrets: base.secrets?.filter(isSecretName) } : { sync_clock: true };
   return withProtection({ ...start, file: "", app, capture: true }, true);
 }
