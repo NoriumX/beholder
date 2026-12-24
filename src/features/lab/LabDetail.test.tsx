@@ -75,5 +75,9 @@ describe("the detail of a test", () => {
     const line = "POST /v1/payments 500";
     expect(findExchange([at(1, 1000), at(2, 2500), at(3, 2600, "/v1/pay"), at(4, 99_000)], line, failed)?.id).toBe(2);
     expect(findExchange([at(1, 1000)], line, failed)).toBeUndefined();
+    const from = (id: number, device: string) => ({ ...at(id, 2500), device });
+    const here = { ...failed, device: "emulator-5554" };
+    expect(findExchange([from(1, "Pixel_9"), from(2, "Pixel_8")], line, here, [{ name: "Pixel_9", serial: "emulator-5554" }])?.id).toBe(1);
+    expect(findExchange([from(2, "Pixel_8")], line, here)).toBeUndefined();
   });
 });

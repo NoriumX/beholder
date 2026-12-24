@@ -3,6 +3,7 @@ import clsx from "clsx";
 import { ArrowRight, Play, X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Select";
+import { useAvdsQuery } from "../../queries/emulators";
 import { useMocks } from "../../queries/mocks";
 import { useTraffic } from "../../store/traffic";
 import type { HttpExchange } from "../../store/types";
@@ -22,10 +23,12 @@ function wanted(step: LabStep): string {
   return /^hidden\s/.test(step.target ?? "") ? `No ${subject(step.target)}` : subject(step.target);
 }
 
-export function findExchange(exchanges: Iterable<HttpExchange>, line: string, run: Pick<LabRun, "startedAt" | "durationMs">): HttpExchange | undefined {
+export function findExchange(exchanges: Iterable<HttpExchange>, line: string, run: Pick<LabRun, "startedAt" | "durationMs" | "device">, avds: { name: string; serial?: string | null }[] = []): HttpExchange | undefined {
+  const names = [run.device, avds.find((a) => a.serial === run.device)?.name];
   let found: HttpExchange | undefined;
   for (const item of exchanges) {
     const { method, path, started_at } = item.request;
+    if (item.device && !names.includes(item.device)) continue;
     if (started_at >= run.startedAt && started_at <= run.startedAt + run.durationMs && line.startsWith(`${method} ${path} `)) found = item;
   }
   return found;
@@ -36,7 +39,8 @@ function Why({ run }: { run: LabRun }) {
   const { request } = problem;
   const mock = useMocks().data?.find((m) => m.id === request?.mock);
   const exchanges = useTraffic((s) => s.exchanges);
-  const exchange = request && !mock ? findExchange(exchanges.values(), request.line, run) : undefined;
+  const avds = useAvdsQuery().data;
+  const exchange = request && !mock ? findExchange(exchanges.values(), request.line, run, avds) : undefined;
   function openMock() {
     if (!mock) return;
     useTraffic.getState().setActiveView("mocks");
