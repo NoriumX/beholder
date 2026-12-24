@@ -14,12 +14,13 @@ const signIn = ".argent/e2e/auth/sign-in.yaml";
 const step = (index: number, more: Partial<LabStep> = {}): LabStep => ({ index, kind: "tap", target: `id=btn_${index}`, status: "pass", ...more });
 const run = (more: Partial<LabRun> = {}): LabRun => ({ ok: true, passed: 2, failed: 0, errored: 0, skipped: 0, startedAt: 100, durationMs: 1000, ...more });
 const bad = (more: Partial<LabRun> = {}) => run({ ok: false, failed: 1, ...more });
+const context = { environment: qa } as LabRun["runContext"];
 const on = (environment: string, profile: string, last: LabRun) => ({ environment, profile, last });
 
 const lab: Lab = {
   dir: "lab", problems: [], running: null, runs: [], queue: null,
-  tests: [{ path: cart, last: run() }, { path: pay, last: null }, { path: loose, last: null }, { path: signIn, last: null }],
-  matrices: [{ file: "matrices/sizes.toml", test: loose, rows: [{ name: "small", last: run() }, { name: "big-one", last: bad() }] }],
+  tests: [{ path: cart, last: run({ runContext: context }) }, { path: pay, last: null }, { path: loose, last: null }, { path: signIn, last: null }],
+  matrices: [{ file: "matrices/sizes.toml", test: loose, rows: [{ name: "small", last: run({ runContext: context }) }, { name: "big-one", last: bad({ runContexts: [{ test: loose, runContext: context! }] }) }] }],
   suites: [{ file: "suites/checkout.toml", scenarios: [".argent/e2e/checkout"] }],
   environments: [{ file: qa, app: "shop", sign_in: signIn }, { file: clean, app: "shop" }],
   profiles: [{ file: seller }, { file: manager }],
@@ -73,9 +74,13 @@ describe("results per environment and profile", () => {
     expect(rows({ tests }, alone)[0].state).toBe("untested");
   });
 
-  it("shows the results from before profiles when there is one column", () => {
-    expect(rows({}, alone).map((r) => r.state)).toEqual(["passed", "untested"]);
+  it("shows a run from the Library only in its own environment", () => {
+    const other = columnsOf({ tests: [], environments: [qa, clean], profiles: [] });
+    expect(rows({}, other)[0].cells.map((c) => c.state)).toEqual(["passed", "untested"]);
     expect(rows({})[0].cells.map((c) => c.state)).toEqual(["untested", "untested"]);
+    expect(rows({ tests: [{ path: cart, last: run() }, ...lab.tests.slice(1)] }, alone)[0].state).toBe("untested");
+    const runs = [{ environment: clean, matrix: null, test: cart, row: cart, queue: [], step: 1, startedAt: 60 }];
+    expect(rows({ runs }, other)[0].cells.map((c) => c.state)).toEqual(["passed", "running"]);
   });
 
   it("names the variant that failed", () => {

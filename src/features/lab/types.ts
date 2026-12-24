@@ -19,6 +19,9 @@ export interface LabStep {
 }
 
 export interface RunContext {
+  environment?: string;
+  profile?: string;
+  setupRevision?: string;
   sqlite?: {
     database: string;
     table: string;
@@ -232,6 +235,7 @@ export interface LabTest {
 export interface LabRunning {
   runId?: number;
   column?: LabColumn | null;
+  environment?: string | null;
   regression?: { id?: string };
   profile?: string;
   finishing?: boolean;

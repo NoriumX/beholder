@@ -18,6 +18,7 @@ pub(super) fn for_test(
         .as_ref()
         .map(|baseline| baseline.fixture.clone());
     context.driver["version"] = version.clone();
+    context.setup = options.setup_of.clone();
     context
 }
 

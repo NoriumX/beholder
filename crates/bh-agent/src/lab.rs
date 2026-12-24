@@ -82,12 +82,20 @@ fn columns(dir: &Path) -> Vec<(String, String)> {
     inside(&on).into_iter().flat_map(|env| inside(&on.join(&env)).into_iter().map(move |profile| (env.clone(), profile)).collect::<Vec<_>>()).collect()
 }
 
+fn reviewed(dir: &Path, out: &Path, revision: Option<&str>) -> Value {
+    let mut run = baseline::review(last_run(out), revision);
+    if setup_changed(dir, &run) {
+        run["revisionMatches"] = json!(false);
+    }
+    run
+}
+
 fn attach_results(dir: &Path, item: &mut Value, out: &Path, columns: &[(String, String)], revision: Option<&str>) {
     let file = |kind: &str, name: &str| if name == NO_NAME { String::new() } else { format!("{kind}/{name}.toml") };
-    let mut last = baseline::review(last_run(out), revision);
+    let mut last = reviewed(dir, out, revision);
     let mut results = Vec::new();
     for (env, profile) in columns {
-        let run = baseline::review(last_run(&column_out(dir, out, env, profile)), revision);
+        let run = reviewed(dir, &column_out(dir, out, env, profile), revision);
         if run.is_null() {
             continue;
         }
@@ -109,9 +117,43 @@ fn last_run(out: &Path) -> Value {
         .unwrap_or(Value::Null)
 }
 
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupOf {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup_revision: Option<String>,
+}
+
+impl SetupOf {
+    pub fn new(dir: &Path, environment: Option<&str>, profile: Option<&str>) -> Self {
+        let file = |kind: &str, name: Option<&str>| name.filter(|n| !n.is_empty()).map(|n| format!("{kind}/{}.toml", stem(n)));
+        let (environment, profile) = (file("environments", environment), file("profiles", profile));
+        let setup_revision = environment.as_deref().map(|env| setup_revision(dir, env, profile.as_deref().unwrap_or_default()));
+        Self { environment, profile, setup_revision }
+    }
+}
+
+fn setup_revision(dir: &Path, environment: &str, profile: &str) -> String {
+    let text = |file: &str| if file.is_empty() { String::new() } else { std::fs::read_to_string(dir.join(file)).unwrap_or_default() };
+    baseline::revision(&format!("{}\0{}", text(environment), text(profile)))
+}
+
+fn setup_changed(dir: &Path, run: &Value) -> bool {
+    let file = |context: &Value, key: &str| context[key].as_str().unwrap_or_default().to_string();
+    let before = |context: &Value| context["setupRevision"].as_str()
+        .is_some_and(|r| r != setup_revision(dir, &file(context, "environment"), &file(context, "profile")));
+    before(&run["runContext"]) || run["runContexts"].as_array().into_iter().flatten().any(|c| before(&c["runContext"]))
+}
+
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunContext {
+    #[serde(flatten)]
+    pub setup: SetupOf,
     #[serde(skip)]
     pub app: Option<String>,
     pub test_revision: Option<String>,
@@ -131,6 +173,7 @@ impl RunContext {
         let source = Path::new(test).components().all(|part| matches!(part, Component::Normal(_)))
             .then(|| std::fs::read_to_string(dir.join(test)).ok()).flatten();
         Self {
+            setup: SetupOf::default(),
             app: source.as_deref().and_then(|text| test_info(text)["app"].as_str().map(str::to_owned)),
             test_revision: source.as_deref().map(baseline::revision),
             apk: None,
@@ -1524,6 +1567,20 @@ mod tests {
         assert_eq!((&row["last"]["startedAt"], &row["results"][0]["environment"]), (&json!(5.0), &json!("")));
         summarize(&mut lab);
         assert_eq!(lab["tests"][0]["results"][1]["last"]["ok"], false);
+        std::fs::create_dir_all(dir.join("environments")).unwrap();
+        std::fs::write(dir.join("environments/qa.toml"), "app = 'a.b'\n").unwrap();
+        let context = SetupOf::new(&dir, Some("qa"), Some("profiles/seller.toml"));
+        assert_eq!((context.environment.as_deref(), context.profile.as_deref()), (Some("environments/qa.toml"), Some("profiles/seller.toml")));
+        std::fs::write(seller.join("run.json"), json!({ "ok": true, "startedAt": 6.0, "runContext": context }).to_string()).unwrap();
+        let changed = |dir: &Path| read(dir)["tests"][0]["results"][1]["last"]["revisionMatches"] == false;
+        assert!(!changed(&dir));
+        std::fs::write(dir.join("environments/qa.toml"), "app = 'a.b'\napk = '/new.apk'\n").unwrap();
+        assert!(changed(&dir));
+        let library = SetupOf::new(&dir, Some("qa"), None);
+        std::fs::write(alone.join("run.json"), json!({ "ok": true, "startedAt": 9.0, "runContext": library }).to_string()).unwrap();
+        assert!(read(&dir)["tests"][0]["last"]["revisionMatches"].is_null());
+        std::fs::write(dir.join("environments/qa.toml"), "app = 'a.b'\n").unwrap();
+        assert_eq!(read(&dir)["tests"][0]["last"]["revisionMatches"], false);
         assert!(lab["tests"][0]["results"][1]["last"]["steps"].is_null());
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -152,15 +152,18 @@ export function runsItem(run: LabRunning, item: Item): boolean {
   return item.matrix ? run.matrix === item.id : !run.matrix && run.test === item.id;
 }
 
-function cellOf(lab: Lab, item: Item, column: LabColumn, alone: boolean, waiting: Set<string>): Cell {
+const madeOn = (run: LabRun) => run.runContext ?? run.runContexts?.[0]?.runContext;
+
+function cellOf(lab: Lab, item: Item, column: LabColumn, waiting: Set<string>): Cell {
+  const fromLibrary = (run: LabRun | null | undefined) => (run && !column.profile && !madeOn(run)?.profile && madeOn(run)?.environment === column.environment ? run : null);
   const found: Result[] = item.holders.map(({ name, last, results }) => {
-    const run = results?.find((r) => sameColumn(r, column))?.last ?? (alone && !results?.length ? last : null);
+    const run = results?.find((r) => sameColumn(r, column))?.last ?? fromLibrary(last);
     return { variant: item.matrix && item.holders.length > 1 ? name : undefined, run, state: lastVerdict(run) };
   });
   const state = worst(found.map((f) => f.state));
   const shown = found.find((f) => f.state === state);
   const cell = { column, run: shown?.run ?? null, variant: shown?.variant, results: found };
-  if (activeRuns(lab).some((r) => (r.column ? sameColumn(r.column, column) : alone) && runsItem(r, item))) return { ...cell, state: "running" };
+  if (activeRuns(lab).some((r) => (r.column ? sameColumn(r.column, column) : !column.profile && r.environment === column.environment) && runsItem(r, item))) return { ...cell, state: "running" };
   const turn = lab.queue?.columns.find((c) => sameColumn(c, column));
   const since = lab.queue?.startedAt ?? 0;
   if (turn && turn.state !== "done" && waiting.has(item.id) && !found.every((f) => f.run && f.run.startedAt >= since)) return { ...cell, state: "waiting" };
@@ -170,7 +173,7 @@ function cellOf(lab: Lab, item: Item, column: LabColumn, alone: boolean, waiting
 export function rowsOf(lab: Lab, items: Item[], columns: LabColumn[]): Row[] {
   const waiting = queued(lab);
   return items.map((item) => {
-    const cells = columns.map((column) => cellOf(lab, item, column, columns.length === 1, waiting));
+    const cells = columns.map((column) => cellOf(lab, item, column, waiting));
     return { ...item, cells, state: worst(cells.map((c) => c.state)) };
   });
 }

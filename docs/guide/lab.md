@@ -38,6 +38,8 @@ Open **as** and choose **New profile**. Give it a role, a country and the emulat
 - The last request that failed before that. It may not be the cause
 - Every screen the test went through
 
+A result belongs to its environment and profile. When you change the test, the environment or the profile, the old result shows as changed until you run it again.
+
 ## Watch the devices {#canvas}
 
 **Canvas** shows the emulators live, up to four. Each one has the test it is running, the screens it already went through and the last request that failed. The devices of your profiles appear on their own. **Add device** shows another one.

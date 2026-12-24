@@ -64,6 +64,8 @@ pub struct RunOptions {
     #[serde(skip)]
     answers: Vec<bh_proxy::Mock>,
     #[serde(skip)]
+    setup_of: bh_agent::lab::SetupOf,
+    #[serde(skip)]
     sqlite: Option<bh_config::LabSqlite>,
     #[serde(skip)]
     baseline: Option<catalog::Baseline>,
@@ -297,6 +299,7 @@ fn plan_run(dir: &Path, request: RunRequest) -> Result<Plan, String> {
             .and_then(|m| bh_agent::lab::matrix_environment(dir, m))
             .or_else(|| suite.as_deref().and_then(|s| bh_agent::lab_suite::environment(dir, s))),
     };
+    let setup_of = bh_agent::lab::SetupOf::new(dir, env_file.as_deref(), profile.as_deref());
     let column = profile.as_ref().map(|profile| json!({ "environment": env_file.as_deref().unwrap_or_default(), "profile": profile }));
     let mut env = env_file.map(|f| bh_agent::lab_env::load(dir, &f)).transpose()?;
     if let Some(profile) = profile.as_deref().filter(|p| !p.is_empty()) {
@@ -308,7 +311,8 @@ fn plan_run(dir: &Path, request: RunRequest) -> Result<Plan, String> {
         let env_app = env.as_ref().is_some_and(|e| e["app"].is_string());
         let matrix_run = scenario.filter(|s| !env_app && s.starts_with("matrices/")).and_then(|m| bh_agent::lab::matrix_app(dir, m)).map_or(Value::Null, |app| json!({ "app": app }));
         let merged = bh_agent::lab_env::run_options(env.as_ref(), &[&matrix_run, &request], allow_writes.filter(|a| *a));
-        let options: RunOptions = serde_json::from_value(merged).map_err(|e| format!("invalid run options: {e}"))?;
+        let mut options: RunOptions = serde_json::from_value(merged).map_err(|e| format!("invalid run options: {e}"))?;
+        options.setup_of = setup_of.clone();
         if let Some(setup) = some(&options.setup) {
             bh_agent::lab::valid_test(dir, setup)?;
         }
@@ -369,6 +373,7 @@ fn plan_run(dir: &Path, request: RunRequest) -> Result<Plan, String> {
         "exclusive": is_exclusive(&base, &jobs),
         "claims": claims,
         "column": column,
+        "environment": setup_of.environment,
     });
     Ok(Plan { jobs, base, serial, running })
 }
