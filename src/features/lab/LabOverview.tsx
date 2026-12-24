@@ -14,7 +14,7 @@ import { invoke, isTauri } from "../../lib/tauri";
 import { DEFAULT_CONFIG, type LabPanel } from "../../lib/theme/config-types";
 import { useTraffic, type View } from "../../store/traffic";
 import { PreviewButton } from "./PreviewCanvas";
-import { useLabCanvas } from "./restoreState";
+import { useLabSession } from "./setupStore";
 import { ReplayTrace } from "./ReplayTrace";
 import { ServiceStatus } from "./CatalogPanel";
 import { LabResults, Verdict, type ResultFilters } from "./LabResults";
@@ -98,7 +98,6 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
   const [composing, setComposing] = useState(false);
   const [customize, setCustomize] = useState(false);
   const [reviewId, setReviewId] = useState("");
-  const { from, tool } = useLabCanvas();
   const pending = proposals.find((p) => p.id === reviewId) ?? proposals[0];
   const { page = "start" } = state;
   const hidden = useTraffic((s) => s.uiConfig?.lab?.hidden_panels) ?? [];
@@ -155,9 +154,7 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
       <SegmentedControl ariaLabel="Lab views" options={views} value={page} onChange={(value) => patch({ page: value })} />
       <div className="ml-auto flex flex-wrap items-center gap-2">
         <Button icon={FolderOpen} onClick={library}>Library</Button>
-        <Button icon={LayoutGrid} onClick={() => view("canvas")}>
-          {from ? tool === "preview" ? "Resume checkout" : "Resume restore" : "Live devices"}
-        </Button>
+        <Button icon={LayoutGrid} onClick={() => useLabSession.getState().show("canvas")}>Live devices</Button>
         <Button size="icon" icon={Settings2} aria-label="Set up Lab" title="Set up Lab" onClick={setup} />
       </div>
     </header>
@@ -259,7 +256,7 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
               {isTauri && <p className="mb-2 text-muted">Try a recording without a device.</p>}
               <ReplayTrace />
               <p className="mb-2 mt-4 text-muted">Test sign-in and a payment preview on two private emulators.</p>
-              <PreviewButton from="lab" sidebar />
+              <PreviewButton sidebar />
             </section>}
           </aside>
         </div>

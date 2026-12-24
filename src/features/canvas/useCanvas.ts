@@ -40,9 +40,9 @@ function useSampler(tile: Tile | undefined, visible: boolean, receive: (session:
 
 const noneHidden = new Set<string>();
 
-export function useCanvas(singleScreen: boolean, freeform: boolean) {
+export function useCanvas(focused: boolean, wanted: { serial: string; since?: number }[]) {
   const [hidden, setHidden] = useState(noneHidden);
-  const [tiles, setTiles] = useState<Tile[]>(() => isTauri ? [] : demoDevices.map((d) => attach(d, Date.now())));
+  const [tiles, setTiles] = useState<Tile[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
   const [mode, setMode] = useState<Mode>("snapshots");
@@ -66,7 +66,7 @@ export function useCanvas(singleScreen: boolean, freeform: boolean) {
     setTiles((current) => current.map((tile) => updateTile(tile, session, result)));
   }, []);
   const active = tiles.find((tile) => tile.serial === selected) ?? tiles[0];
-  const sources = screenSources(tiles, active, mode, singleScreen, freeform ? hidden : noneHidden);
+  const sources = screenSources(tiles, active, mode, focused, hidden);
   useSampler(tiles[0], sources[0] !== "paused", receive);
   useSampler(tiles[1], sources[1] !== "paused", receive);
   useSampler(tiles[2], sources[2] !== "paused", receive);
@@ -78,21 +78,22 @@ export function useCanvas(singleScreen: boolean, freeform: boolean) {
   }, []);
 
   const available = (devices.data ?? []).filter((d) => !tiles.some((t) => t.serial === d.serial));
-  const replacement = active?.offline && !devices.error ? devices.data?.find((d) => d.serial === active.serial) : undefined;
-  const reattach = replacement && (() => {
-    const now = Date.now();
-    setTiles((current) => current.map((tile) => reconnect(tile, replacement, now)));
-  });
-  function add(serial: string) {
-    const device = available.find((d) => d.serial === serial);
-    if (!device || tiles.length >= screenLimit) return;
-    setTiles([...tiles, attach(device, Date.now())]);
-    setSelected(serial);
+  const arriving = wanted.filter((w) => available.some((d) => d.serial === w.serial));
+  if (arriving.length && tiles.length < screenLimit) {
+    const devices = arriving.map((w) => attach(available.find((d) => d.serial === w.serial)!, w.since ?? now));
+    setTiles([...tiles, ...devices].slice(0, screenLimit));
+  }
+  function reattach(tile: Tile) {
+    const back = tile.offline && !devices.error ? devices.data?.find((d) => d.serial === tile.serial) : undefined;
+    return back && (() => {
+      const at = Date.now();
+      setTiles((current) => current.map((t) => reconnect(t, back, at)));
+    });
   }
   function stop(serial: string) {
     setTiles((current) => current.filter((t) => t.serial !== serial));
     if (selected === serial) setSelected(null);
   }
-  return { tiles, active, now, available, devices, add, stop, select: setSelected, mode, changeMode, report, retryVideo, reattach,
+  return { tiles, now, available, devices, stop, select: setSelected, mode, changeMode, report, retryVideo, reattach,
     setHidden, source: (tile: Tile) => sources[tiles.indexOf(tile)] };
 }

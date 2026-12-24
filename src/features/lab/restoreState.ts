@@ -45,8 +45,8 @@ export interface RestoreResult {
   result: SavedDraft;
 }
 
-export const useLabCanvas = create<{ from: "lab" | "canvas" | null; tool: "restore" | "preview" }>(() => ({
-  from: null, tool: "restore",
+export const useLabCanvas = create<{ open: boolean; tool: "restore" | "preview" }>(() => ({
+  open: false, tool: "restore",
 }));
 
 export function checkResult(draft: SavedDraft, target: RestoreTarget, report: RestoreResult) {

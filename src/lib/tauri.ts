@@ -107,7 +107,7 @@ const catalog: CatalogModule[] = [{
 const mockAvds: AvdInfo[] = [
   { name: "Pixel_10_Pro_XL", device: "pixel_10_pro_xl", image_tag: "google_apis_playstore_ps16k", abi: "arm64-v8a", api_level: 36, beholder_ready: false, running: false, serial: null },
   { name: "Beholder_Dev", device: "pixel_7", image_tag: "google_apis", abi: "arm64-v8a", api_level: 32, beholder_ready: true, running: true, serial: "emulator-5554" },
-  { name: "Pixel_9_QA", device: "pixel_9_pro", image_tag: "google_apis", abi: "arm64-v8a", api_level: 36, beholder_ready: true, running: false, serial: null },
+  { name: "Pixel_9_QA", device: "pixel_9_pro", image_tag: "google_apis", abi: "arm64-v8a", api_level: 36, beholder_ready: true, running: true, serial: "emulator-5556" },
 ];
 
 const mockImages = [

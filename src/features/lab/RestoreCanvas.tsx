@@ -6,15 +6,11 @@ import { Modal } from "../../components/ui/Modal";
 import { Select } from "../../components/ui/Select";
 import { qError } from "../../lib/query";
 import { invoke, pickFolder } from "../../lib/tauri";
-import { useTraffic } from "../../store/traffic";
 import { RestoreMap } from "./RestoreMap";
 import { caseLabels, checkResult, useLabCanvas, type DraftFolder, type RestoreResult, type SavedDraft } from "./restoreState";
 
-export function RestoreButton({ from }: { from: "lab" | "canvas" }) {
-  return <Button size="sm" icon={RotateCcw} className={from === "lab" ? "w-full !justify-start" : ""} onClick={() => {
-    useLabCanvas.setState({ from, tool: "restore" });
-    useTraffic.getState().setActiveView("canvas");
-  }}>Restore state</Button>;
+export function RestoreButton() {
+  return <Button size="sm" icon={RotateCcw} className="w-full !justify-start" onClick={() => useLabCanvas.setState({ open: true, tool: "restore" })}>Restore state</Button>;
 }
 
 function Evidence({ draft, report }: { draft: SavedDraft; report?: RestoreResult }) {
@@ -34,7 +30,7 @@ function Evidence({ draft, report }: { draft: SavedDraft; report?: RestoreResult
   </section>;
 }
 
-export function RestoreCanvas({ from }: { from: "lab" | "canvas" }) {
+export function RestoreCanvas() {
   const [folder, setFolder] = useState<DraftFolder & { dir: string }>();
   const [index, setIndex] = useState(0);
   const [variant, setVariant] = useState("");
@@ -111,10 +107,7 @@ export function RestoreCanvas({ from }: { from: "lab" | "canvas" }) {
 
   return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-line bg-bg text-[12px] text-txt">
     <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-3">
-      <Button icon={ArrowLeft} size="sm" disabled={busy} onClick={() => {
-        useLabCanvas.setState({ from: null });
-        useTraffic.getState().setActiveView(from);
-      }}>{from === "lab" ? "Lab" : "Live devices"}</Button>
+      <Button icon={ArrowLeft} size="sm" disabled={busy} onClick={() => useLabCanvas.setState({ open: false })}>Lab</Button>
       <h1 className="flex items-center gap-2 text-sm font-semibold"><RotateCcw size={16} />Restore state</h1>
       <span className="h-4 w-px bg-line" />
       <span className="text-muted">Draft checkout</span>

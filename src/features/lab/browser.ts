@@ -2,7 +2,7 @@ import type { Lab, LabColumn, LabEnvironment, LabPlan, LabProfile, LabQueue, Lab
 
 export const LAB_DEMO_COMMANDS = ["lab_run_columns", "lab_save_file", "lab_delete_file", "lab_create_environment", "lab_save_environment", "lab_delete_environment", "lab_artifact"];
 
-const TEST_MS = 6000;
+const TEST_MS = 9000;
 const qa = "environments/shop-qa-mx.toml";
 const files = {
   profiles: [
@@ -53,8 +53,8 @@ function expand(lab: Lab, tests: string[]): string[] {
   return [...new Set(tests.flatMap((t) => lab.suites?.find((s) => s.file === t)?.scenarios ?? [t]))];
 }
 
-function serialOf(index: number): string {
-  return `emulator-${5554 + index * 2}`;
+function serialOf({ profile }: LabColumn): string {
+  return profile === files.profiles[0]?.file ? "emulator-5556" : "emulator-5554";
 }
 
 export function demoQueue(now = Date.now()): Pick<Lab, "queue"> & { runs: LabRunning[] } {
@@ -62,13 +62,15 @@ export function demoQueue(now = Date.now()): Pick<Lab, "queue"> & { runs: LabRun
   const { scenarios, ...shown } = queue;
   const at = Math.min(scenarios.length, Math.floor((now - queue.startedAt) / TEST_MS));
   const done = at >= scenarios.length;
-  const columns = queue.columns.map((c, i) => ({ ...c, serial: serialOf(i), total: scenarios.length, state: done ? ("done" as const) : ("running" as const) }));
+  const columns = queue.columns.map((c) => ({ ...c, serial: serialOf(c), total: scenarios.length, state: done ? ("done" as const) : ("running" as const) }));
   const runs = queue.columns.map((c, i) => {
     const row = scenarios[Math.min(at, scenarios.length - 1)];
     const matrix = row.startsWith("matrices/") ? row : null;
+    const step = Math.min(6, 1 + Math.floor(((now - queue!.startedAt) % TEST_MS) / 1400));
     return {
-      runId: i + 1, column: { environment: c.environment, profile: c.profile }, serial: serialOf(i), device: serialOf(i), matrix, test: matrix ? null : row, row,
-      queue: scenarios.slice(at + 1), total: scenarios.length, startedAt: queue!.startedAt, done, step: 1 + Math.floor(((now - queue!.startedAt) % TEST_MS) / 1000), target: "id=btn_checkout",
+      runId: i + 1, column: { environment: c.environment, profile: c.profile }, serial: serialOf(c), device: serialOf(c), matrix, test: matrix ? null : row, row,
+      queue: scenarios.slice(at + 1), total: scenarios.length, startedAt: queue!.startedAt, done, step, target: `id=${step < 4 ? "btn_checkout" : "btn_pay"}`,
+      trail: ["demo:cart", "demo:checkout"].slice(0, Math.floor(step / 2)),
       results: scenarios.slice(0, at).map((scenario) => ({ scenario, row: scenario, ok: !breaks(scenario, c.profile), error: null })),
     };
   });
@@ -83,8 +85,8 @@ export function demoLab(base: Lab, now = Date.now()): Lab {
     const fresh = place >= 0 && queue!.startedAt + (place + 1) * TEST_MS <= now ? queue!.columns : [];
     const old = past.filter((p) => !fresh.some((c) => c.environment === p.environment && c.profile === p.profile));
     return [
-      ...old.map((column, i) => ({ ...column, last: demoRun(test, column, now - 3_600_000, serialOf(i)) })),
-      ...fresh.map((c, i) => ({ environment: c.environment, profile: c.profile, last: demoRun(test, c, queue!.startedAt + place * TEST_MS, serialOf(i)) })),
+      ...old.map((column) => ({ ...column, last: demoRun(test, column, now - 3_600_000, serialOf(column)) })),
+      ...fresh.map((c) => ({ environment: c.environment, profile: c.profile, last: demoRun(test, c, queue!.startedAt + place * TEST_MS, serialOf(c)) })),
     ];
   };
   const { queue: shown, runs } = demoQueue(now);

@@ -10,11 +10,9 @@ import { Button } from "../../components/ui/Button";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 import { qError } from "../../lib/query";
 import { invoke, isTauri } from "../../lib/tauri";
-import { useTraffic } from "../../store/traffic";
 import { CanvasBoard, type BoardItem, type BoardLink } from "../canvas/CanvasBoard";
 import { useLabCanvas } from "./restoreState";
 
-type From = "lab" | "canvas";
 type Fleet = { serials: [string, string]; pin: string };
 type Row = { serial: string; step: number; status?: "passed" | "failed" | "stopped"; elapsedMs?: number; error?: string };
 type Report = { results: Row[]; verified: boolean; shared: { received: number; queued: number }; overlapMs: number; out: string };
@@ -30,11 +28,8 @@ const stages = [
     checks: ["Anonymous preview denied", "Preview returned HTTP 200", "Both receipts matched"] },
 ];
 
-export function PreviewButton({ from, sidebar }: { from: From; sidebar?: boolean }) {
-  return <Button size="sm" icon={CreditCard} className={sidebar ? "w-full !justify-start" : ""} onClick={() => {
-    useLabCanvas.setState({ from, tool: "preview" });
-    useTraffic.getState().setActiveView("canvas");
-  }}>Synthetic checkout</Button>;
+export function PreviewButton({ sidebar }: { sidebar?: boolean }) {
+  return <Button size="sm" icon={CreditCard} className={sidebar ? "w-full !justify-start" : ""} onClick={() => useLabCanvas.setState({ open: true, tool: "preview" })}>Synthetic checkout</Button>;
 }
 
 function state(row: Row | undefined, index: number, busy: boolean) {
@@ -114,7 +109,7 @@ export function PreviewMap({ fleet, rows, busy, stopping, stop }: {
   </>;
 }
 
-export function PreviewCanvas({ from }: { from: From }) {
+export function PreviewCanvas() {
   const devices = useQuery({
     queryKey: ["preview-fleet"], queryFn: () => invoke<Fleet>("lab_checkout_fleet", { preview: true }),
     retry: false, refetchOnWindowFocus: false, gcTime: 0, enabled: isTauri,
@@ -167,10 +162,7 @@ export function PreviewCanvas({ from }: { from: From }) {
   const issue = devices.error ? qError(devices.error) : error;
   return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-line bg-bg text-[12px] text-txt tabular-nums">
     <header className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-3">
-      <Button icon={ArrowLeft} disabled={busy} onClick={() => {
-        useLabCanvas.setState({ from: null });
-        useTraffic.getState().setActiveView(from);
-      }}>{from === "lab" ? "Lab" : "Live devices"}</Button>
+      <Button icon={ArrowLeft} disabled={busy} onClick={() => useLabCanvas.setState({ open: false })}>Lab</Button>
       <h1 className="mr-auto ml-2 flex items-center gap-2 text-[15px] font-semibold"><Workflow size={17} />Synthetic checkout</h1>
       <Button icon={RefreshCw} disabled={busy || devices.isFetching || !isTauri}
         onClick={() => { clear(); void devices.refetch(); }}>Refresh devices</Button>

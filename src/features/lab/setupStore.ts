@@ -12,7 +12,11 @@ export const useLabSetup = create<LabSetupState>((set) => ({
   hide: () => set({ open: false }),
 }));
 
+export type LabMode = "list" | "canvas";
+
 interface LabSessionState {
+  mode: LabMode;
+  show: (mode: LabMode) => void;
   library: boolean;
   showLibrary: (library: boolean) => void;
   pendingTest: string | null;
@@ -34,6 +38,8 @@ function storedEnvironment(): string | null {
 }
 
 export const useLabSession = create<LabSessionState>((set) => ({
+  mode: "list",
+  show: (mode) => set({ mode, library: false }),
   library: false,
   showLibrary: (library) => set({ library }),
   pendingTest: null,

@@ -51,7 +51,7 @@ const tab = (html: string, name: string) => html.match(new RegExp(`<button[^>]*r
 
 const MIXED_VIEWS: View[] = ["requests", "websockets", "metrics"];
 const DEVICE_VIEWS: View[] = ["apks", "database", "console", "uitree"];
-const OTHER_VIEWS: View[] = ["emulators", "mocks", "routes", "hosts", "lab", "canvas", "screenmap"];
+const OTHER_VIEWS: View[] = ["emulators", "mocks", "routes", "hosts", "lab", "screenmap"];
 
 beforeEach(() => {
   setStore({

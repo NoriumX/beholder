@@ -730,8 +730,8 @@ export function LabView() {
         <details className="w-[320px] space-y-2 text-[13px]">
           <summary className="focus-ring cursor-pointer rounded text-center">More testing tools</summary>
           <ParallelCheckout />
-          <PreviewButton from="lab" />
-          <RestoreButton from="lab" />
+          <PreviewButton />
+          <RestoreButton />
           <CaseEditor />
           <RepositoryAudit />
         </details>
@@ -801,8 +801,8 @@ export function LabView() {
 
         <ReplayTrace />
         <ParallelCheckout />
-        <PreviewButton from="lab" sidebar />
-        <RestoreButton from="lab" />
+        <PreviewButton sidebar />
+        <RestoreButton />
         <CaseEditor />
         <RepositoryAudit />
 

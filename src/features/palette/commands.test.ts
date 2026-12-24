@@ -17,7 +17,6 @@ const VIEWS: View[] = [
   "database",
   "console",
   "screenmap",
-  "canvas",
 ];
 
 const handlers = (): PaletteHandlers => ({

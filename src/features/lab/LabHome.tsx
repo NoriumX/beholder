@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Check, ChevronDown, CircleStop, Ellipsis, FlaskConical, FolderOpen, Layers, Play, Save, Trash2, Wand2, X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
@@ -17,12 +17,16 @@ import {
 } from "./combos";
 import { environmentTitle } from "./environment";
 import { LabDetail } from "./LabDetail";
+import { LabCanvas, LabLive } from "./LabDevices";
 import { EnvironmentEditor, ProfileEditor } from "./LabEditor";
 import { LabList } from "./LabList";
 import { LabPicker } from "./LabPicker";
 import { LabSetup } from "./LabSetup";
 import { LabView } from "./LabView";
+import { PreviewCanvas } from "./PreviewCanvas";
 import type { Proposal } from "./proposals";
+import { useLabCanvas } from "./restoreState";
+import { RestoreCanvas } from "./RestoreCanvas";
 import { resolveApk, useRemoteBuilds } from "./RunSettings";
 import { useLabSession, useLabSetup } from "./setupStore";
 import { when } from "./summary";
@@ -55,6 +59,8 @@ export function LabHome() {
   const lab = useLab(true);
   const library = useLabSession((s) => s.library);
   const showLibrary = useLabSession((s) => s.showLibrary);
+  const { open, tool } = useLabCanvas();
+  if (open) return tool === "preview" ? <PreviewCanvas /> : <RestoreCanvas />;
   if (!lab.data) return <LabView />;
   if (!library) return <LabScreen key={lab.data.dir} lab={lab.data} />;
   return (
@@ -162,13 +168,13 @@ function MoreMenu({ lab }: { lab: Lab }) {
   );
 }
 
-function summary(rows: Row[], live: ReturnType<typeof progress>): string {
-  if (live) return `${live.done} of ${live.total} done`;
+function lastRun(rows: Row[]): string {
   const runs = rows.flatMap((r) => r.cells.flatMap((c) => (c.run ? [c.run.startedAt] : [])));
   return runs.length ? `Last run ${when(Math.max(...runs))}` : "Not run yet";
 }
 
 type Show = "all" | "failed" | "passed";
+const modes = [{ value: "list", label: "List" }, { value: "canvas", label: "Canvas" }] as const;
 
 function LabScreen({ lab }: { lab: Lab }) {
   const [stored, setStored] = useState<Picked>(() => firstPick(lab));
@@ -177,6 +183,7 @@ function LabScreen({ lab }: { lab: Lab }) {
   const [search, setSearch] = useState("");
   const [naming, setNaming] = useState(false);
   const [editing, setEditing] = useState<{ kind: "environment" | "profile"; file?: string } | null>(null);
+  const { mode, show: changeMode } = useLabSession();
   const pick = useMemo(() => validPick(lab, stored), [lab, stored]);
   const columns = useMemo(() => columnsOf(pick), [pick]);
   const groups = useMemo(() => pick.tests.map((file) => ({ file, title: suiteTitle(file), rows: rowsOf(lab, suiteItems(lab, file), columns) })), [lab, pick, columns]);
@@ -195,9 +202,9 @@ function LabScreen({ lab }: { lab: Lab }) {
     }
   }, [lab.dir, stored]);
   useEffect(() => {
-    if (wasBusy.current && !busy) setOpen((current) => current ?? (rows.filter((r) => isProblem(r.state)).map((r) => ({ id: r.id }))[0] ?? null));
+    if (wasBusy.current && !busy && mode === "list") setOpen((current) => current ?? (rows.filter((r) => isProblem(r.state)).map((r) => ({ id: r.id }))[0] ?? null));
     wasBusy.current = busy;
-  }, [busy, rows]);
+  }, [busy, rows, mode]);
 
   const count = (test: (row: Row) => boolean) => rows.filter(test).length;
   const term = search.trim().toLowerCase();
@@ -212,6 +219,18 @@ function LabScreen({ lab }: { lab: Lab }) {
     setStored((current) => (editing?.file ? current : { ...current, [kind]: [...current[kind], file] }));
     setEditing(null);
   };
+  const bar = (text: string, controls: ReactNode, filters?: ReactNode) => (
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2">
+      {live ? (
+        <span role="progressbar" aria-label="Tests done" aria-valuemin={0} aria-valuemax={live.total} aria-valuenow={live.done} className="h-1.5 w-56 overflow-hidden rounded-full bg-surface-2">
+          <span className="block h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${Math.max(3, (live.done / Math.max(1, live.total)) * 100)}%` }} />
+        </span>
+      ) : filters}
+      <p aria-live="polite" className="min-w-0 flex-1 truncate tabular-nums text-muted">{live ? `${live.done} of ${live.total} done` : text}</p>
+      {controls}
+      <SegmentedControl ariaLabel="View" options={modes} value={mode} onChange={changeMode} />
+    </div>
+  );
   const word = (text: string) => <span className="shrink-0 text-[13px] text-muted">{text}</span>;
   const empty = !pick.tests.length ? "Choose what to test" : !pick.environments.length ? "Choose an environment" : !rows.length ? "These tests are empty" : null;
 
@@ -253,29 +272,26 @@ function LabScreen({ lab }: { lab: Lab }) {
           </div>
         </header>
         <QueueProblems lab={lab} />
-        {empty ? (
+        {empty && mode === "list" ? (
           <EmptyState icon={<FlaskConical size={18} />} title={empty} hint="Complete the line above, then press Run" />
+        ) : mode === "canvas" ? (
+          <LabCanvas lab={lab} rows={rows} columns={columns} open={open} bar={bar} onOpen={(id, column) => setOpen(id ? { id, column } : null)} />
         ) : (
           <>
-            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2">
-              {live ? (
-                <span role="progressbar" aria-label="Tests done" aria-valuemin={0} aria-valuemax={live.total} aria-valuenow={live.done} className="h-1.5 w-56 overflow-hidden rounded-full bg-surface-2">
-                  <span className="block h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${Math.max(3, (live.done / Math.max(1, live.total)) * 100)}%` }} />
-                </span>
-              ) : (
-                <SegmentedControl ariaLabel="Show" value={show} onChange={setShow} options={[
-                  { value: "all", label: `All ${rows.length}` }, { value: "failed", label: `Failed ${count((r) => isProblem(r.state))}` }, { value: "passed", label: `Passed ${count((r) => r.state === "passed")}` },
-                ]} />
-              )}
-              <p aria-live="polite" className="min-w-0 flex-1 truncate tabular-nums text-muted">{summary(rows, live)}</p>
-              <div className="w-40 shrink"><Input type="search" aria-label="Search tests" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
-            </div>
+            {bar(
+              lastRun(rows),
+              <div className="w-40 shrink"><Input type="search" aria-label="Search tests" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} /></div>,
+              <SegmentedControl ariaLabel="Show" value={show} onChange={setShow} options={[
+                { value: "all", label: `All ${rows.length}` }, { value: "failed", label: `Failed ${count((r) => isProblem(r.state))}` }, { value: "passed", label: `Passed ${count((r) => r.state === "passed")}` },
+              ]} />,
+            )}
             <LabList groups={groups.map((g) => ({ ...g, shown: g.rows.filter(visible) }))} columns={columns} open={detail ? detail.id : null} onOpen={(id, column) => setOpen({ id, column })} />
           </>
         )}
         {naming && <SaveForm pick={pick} onClose={() => setNaming(false)} />}
       </section>
       {detail && <LabDetail key={`${detail.id}|${open?.column ? columnTitle(open.column) : ""}|${mainCell(detail)?.run?.startedAt}`} row={detail} column={open?.column} busy={busy || pending} onClose={() => setOpen(null)} onRun={() => run([detail.id])} />}
+      {!detail && busy && mode === "list" && <LabLive lab={lab} rows={rows} columns={columns} />}
       {editing?.kind === "environment" && (
         <EnvironmentEditor lab={lab} before={lab.environments?.find((e) => e.file === editing.file)} base={lab.environments?.find((e) => e.file === pick.environments[0]) ?? lab.environments?.[0]}
           onClose={() => setEditing(null)} onSaved={(file) => saved("environments", file)} />
