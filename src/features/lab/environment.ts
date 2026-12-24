@@ -127,8 +127,13 @@ export function whoAnswers(env: LabEnvironment): string {
   return `${first} Everything else goes to the real server.`;
 }
 
-export function missingFrom(env: LabEnvironment, title: string): string | undefined {
-  if (!title) return "Give it a name";
+export function nameProblem(title: string, file: string | undefined, all: { file: string; name?: string }[] = []): string | undefined {
+  const name = title.trim().toLowerCase();
+  if (!name) return "Give it a name";
+  if (all.some((x) => x.file !== file && environmentTitle(x).toLowerCase() === name)) return "That name is already used";
+}
+
+export function missingFrom(env: LabEnvironment): string | undefined {
   if (!env.app) return "Add the app package";
   if (env.mocks === "") return "Choose a group of mocks";
   if (env.routes?.length === 0) return "Choose a service";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountFields, accountState, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingFrom, missingSecrets, named, newEnvironment, ordersRule, protects, recordPrompt, refuses, scenarioName, stored, suiteEnvironment, toRecipe, whoAnswers, withMocks, withProtection, withServices } from "./environment";
+import { accountFields, accountState, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingFrom, missingSecrets, named, nameProblem, newEnvironment, ordersRule, protects, recordPrompt, refuses, scenarioName, stored, suiteEnvironment, toRecipe, whoAnswers, withMocks, withProtection, withServices } from "./environment";
 import type { LabEnvironment } from "./types";
 
 const env: LabEnvironment = {
@@ -46,12 +46,19 @@ describe("environments made from the new Lab", () => {
     expect([withServices(env, true, ["orders"]).routes, withServices(env, true, ["orders", "cart"]).routes]).toEqual([["orders"], []]);
   });
 
+  it("need a name that no other one shows", () => {
+    const all = [env, { file: "environments/b.toml", name: "Without stock" }];
+    expect(nameProblem("  ", undefined, all)).toBe("Give it a name");
+    expect(nameProblem("shop qa mx", undefined, all)).toBe("That name is already used");
+    expect(nameProblem("Without stock ", env.file, all)).toBe("That name is already used");
+    expect(nameProblem("Shop QA MX", env.file, all)).toBeUndefined();
+  });
+
   it("say what they still need before they can be saved", () => {
-    expect(missingFrom(env, "")).toBe("Give it a name");
-    expect(missingFrom({ ...env, app: "" }, "QA")).toBe("Add the app package");
-    expect(missingFrom({ ...env, mocks: "" }, "QA")).toBe("Choose a group of mocks");
-    expect(missingFrom({ ...env, routes: [] }, "QA")).toBe("Choose a service");
-    expect(missingFrom({ ...env, mocks: "Errors", routes: ["orders"] }, "QA")).toBeUndefined();
+    expect(missingFrom({ ...env, app: "" })).toBe("Add the app package");
+    expect(missingFrom({ ...env, mocks: "" })).toBe("Choose a group of mocks");
+    expect(missingFrom({ ...env, routes: [] })).toBe("Choose a service");
+    expect(missingFrom({ ...env, mocks: "Errors", routes: ["orders"] })).toBeUndefined();
   });
 
   it("say that mocks and the local service answer orders even when they are blocked", () => {

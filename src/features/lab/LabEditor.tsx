@@ -16,7 +16,7 @@ import { useMocks } from "../../queries/mocks";
 import { useRouteFiles } from "../../queries/routes";
 import { useTraffic } from "../../store/traffic";
 import { fileName, readable } from "./combos";
-import { environmentTitle, missingFrom, named, newEnvironment, ordersRule, protects, stored, whoAnswers, withMocks, withProtection, withServices } from "./environment";
+import { environmentTitle, missingFrom, named, nameProblem, newEnvironment, ordersRule, protects, stored, whoAnswers, withMocks, withProtection, withServices } from "./environment";
 import { buildLabel, useRemoteBuilds, VersionPicker } from "./RunSettings";
 import { useLabSession } from "./setupStore";
 import { testName } from "./summary";
@@ -154,7 +154,7 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
     }
   }
   return (
-    <Shell kind="environment" title={before ? environmentTitle(before) : name} file={before?.file} missing={missingFrom(env, before ? name.trim() : slug)} busy={create.isPending || save.isPending}
+    <Shell kind="environment" title={before ? environmentTitle(before) : name} file={before?.file} missing={nameProblem(before || slug ? name : "", before?.file, lab.environments) ?? missingFrom(env)} busy={create.isPending || save.isPending}
       note={before && <Button onClick={() => { onClose(); useLabSession.getState().selectTest(before.file); }}>More settings</Button>}
       onClose={onClose} onSubmit={submit}
       onDelete={() => before && remove.mutate({ file: before.file }, { onSuccess: onClose, onError: fail("Could not delete the environment") })}>
@@ -220,7 +220,7 @@ export function ProfileEditor({ lab, before, onClose, onSaved }: EditorProps<Lab
   const slug = fileName(name);
   const lists = useId();
   return (
-    <Shell kind="profile" title={before ? environmentTitle(before) : name} file={before?.file} missing={(before ? name.trim() : slug) ? undefined : "Give it a name"} busy={save.isPending}
+    <Shell kind="profile" title={before ? environmentTitle(before) : name} file={before?.file} missing={nameProblem(before || slug ? name : "", before?.file, lab.profiles)} busy={save.isPending}
       onClose={onClose}
       onSubmit={() => save.mutate({ kind: "profiles", file: before?.file ?? slug, value: named({ ...profile, file: before?.file ?? slug }, name), create: !before }, { onSuccess: onSaved, onError: fail("Could not save the profile") })}
       onDelete={() => before && remove.mutate({ kind: "profiles", file: before.file }, { onSuccess: onClose, onError: fail("Could not delete the profile") })}>
