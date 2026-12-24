@@ -31,11 +31,13 @@ it("guides an empty lab to its first module without inventing activity", () => {
   expect(html).not.toMatch(/NaN|Use as template|Business checks passed/);
 });
 
-it("starts with editable actions and a single path to each saved scenario", () => {
+it("starts with saved scenarios and keeps free-form requests with the MCP agent", () => {
   const html = overview([module]);
   expect(html).toContain("Live devices");
   expect(html).toContain("Synthetic checkout");
-  expect(html).toContain("Read total");
+  expect(html).toContain("Compose scenario");
+  expect(html).toContain("Beholder MCP");
+  expect(html).not.toMatch(/<textarea|Build plan|Use example|What should the app do/);
   expect(html).toContain("1 not run");
   expect(html).toContain("View Small cart on canvas");
   expect(html).toContain("Customize");
@@ -59,14 +61,12 @@ it("never draws a shortened plan when a referenced action is missing", () => {
   expect(html).not.toMatch(/Canvas workspace|Review run settings/);
 });
 
-it("prepares a description for review with the supplied value before any run", () => {
+it("requires a current catalog path before allowing review", () => {
   const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
-    <ScenarioAssistant module={module} serial={null} description={'Read total "25"'} busy={false} onClose={vi.fn()} onSaved={vi.fn()} />
+    <ScenarioAssistant serial={null} module={module} templateId="unavailable" busy={false} onClose={vi.fn()} onSaved={vi.fn()} />
   </QueryClientProvider>);
-  expect(html).toContain("Equals 25");
-  expect(html).toContain("Ready");
-  expect(html).toContain("Save scenario");
-  expect(html).not.toContain("Accept &amp; save");
+  expect(html).toContain('role="alert"');
+  expect(html).not.toMatch(/<textarea|Build plan|Save scenario|Accept &amp; save/);
 });
 
 it("filters review results by scenario without treating missing evidence as a pass", () => {
@@ -89,9 +89,10 @@ it("restores the search and verdict filter when returning from a result", () => 
 
 it("loads a template as an editable local copy, never an agent approval", () => {
   const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
-    <ScenarioAssistant module={module} serial={null} templateId="small" busy={false} onClose={vi.fn()} onSaved={vi.fn()} />
+    <ScenarioAssistant serial={null} module={module} templateId="small" busy={false} onClose={vi.fn()} onSaved={vi.fn()} />
   </QueryClientProvider>);
   expect(html).toContain("Small cart copy");
+  expect(html).not.toMatch(/<textarea|Build plan/);
   expect(html).toContain("50");
   expect(html).toContain("Save scenario");
   expect(html).not.toContain("Accept &amp; save");
@@ -101,7 +102,7 @@ it("keeps missing test values editable without accepting a discovery as a review
   const draft = { file: module.file, revision: module.revision, name: "Read total", feature: "Prices",
     requires: "Start on Cart", actions: ["total"], values: {} };
   const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
-    <ScenarioAssistant module={{ ...module, scenarios: [] }} serial={null} busy={false} onClose={vi.fn()} onSaved={vi.fn()}
+    <ScenarioAssistant serial={null} module={{ ...module, scenarios: [] }} busy={false} onClose={vi.fn()} onSaved={vi.fn()}
       suggestion={{ draft, reason: "unusedAction", status: "needsInput", parameters: ["price"], interactions: 0, checks: 1, freshInstall: false }} />
   </QueryClientProvider>);
   expect(html).toContain("Action missing from saved scenarios");
@@ -114,7 +115,7 @@ it("explains the gap and the absence of business expectations before an MCP appr
   const draft = { file: module.file, revision: module.revision, name: "Read total", feature: "Prices",
     requires: "Start on Cart", actions: ["total"], values: { price: "25" }, template: null };
   const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
-    <ScenarioAssistant module={{ ...module, scenarios: [] }} serial={null} busy={false} onClose={vi.fn()} onSaved={vi.fn()}
+    <ScenarioAssistant serial={null} module={{ ...module, scenarios: [] }} busy={false} onClose={vi.fn()} onSaved={vi.fn()}
       proposal={{ id: "pending", draft }} />
   </QueryClientProvider>);
   expect(html).toContain("New to saved scenarios · Read total");

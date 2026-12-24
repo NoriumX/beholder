@@ -47,7 +47,7 @@ Beholder checks permissions on every control call. Remove a module to block subs
 
 ## Discover missing scenarios
 
-Start with `beholder_capabilities` and `beholder_lab_context`. Pick a catalog file and its current revision. Use `beholder_lab_discover` for a read-only preview. Pass the same arguments to `beholder_lab_suggest` to queue up to five ready paths in **Lab → Agent review**. This second operation requires both Lab planning and Lab proposals. Neither operation saves a case or touches a device.
+Start with `beholder_capabilities` and `beholder_lab_context`. Pick a catalog file and its current revision. Use `beholder_lab_discover` for a read-only preview. Pass the same arguments to `beholder_lab_suggest` to queue up to five ready paths in **Lab → Start → Agent review**. This second operation requires both Lab planning and Lab proposals. Neither operation saves a case or touches a device.
 
 ```json
 {"file":"catalog/shop.toml","revision":"current-revision","action":"open"}
@@ -84,7 +84,7 @@ For a new path, supply `feature` and `requires`. Missing interactions require re
 
 ### Review a proposal
 
-Open **Lab → Agent proposals**. Choose a draft to inspect the ordered actions, interactions, parameters and inherited checks on the canvas. Edit the fields or change the description and rebuild the plan. **Accept & save** creates a separate scenario and removes the pending draft. Run it from the catalog after reviewing the environment. The dismiss button drops only the pending draft. Closing Beholder clears this in-memory inbox.
+Open **Lab → Start → Agent review**. Select a draft and choose **Review proposal** to inspect the ordered actions, interactions, parameters and inherited checks on the canvas. Edit individual fields as needed. If the order or actions are wrong, dismiss the draft under **Library → Agent proposals** and ask the MCP agent for a corrected proposal. **Accept & save** creates a separate scenario and removes the pending draft. Run it from the catalog after reviewing the environment. The dismiss button drops only the pending draft. Closing Beholder clears this in-memory inbox.
 
 After an edit to the catalog, choose **Revalidate changes** and review the updated plan. An invalid template or disconnected step requires a fresh proposal. A rejected save leaves the draft available.
 

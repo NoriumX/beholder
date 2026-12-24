@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionMode, catalogId, compatibleActions, inspectionGroups, makeScenario, parameters, proposeActions, type CatalogAction, type CatalogModule } from "./catalog";
+import { actionMode, catalogId, compatibleActions, inspectionGroups, makeScenario, parameters, catalogPath, type CatalogAction, type CatalogModule } from "./catalog";
 
 const next: CatalogAction = {
   id: "next", name: "Next", from: "Cart", to: "Review",
@@ -15,15 +15,13 @@ const module: CatalogModule = {
 };
 
 describe("action composition", () => {
-  it("proposes only a complete reachable sequence without changing the existing draft", () => {
-    const path = [next];
-    expect(proposeActions(module, "Next, then check total.", [])).toEqual([next, check]);
-    expect(proposeActions(module, "Check total → total", path)).toEqual([next, check, check]);
-    expect(() => proposeActions(module, "Check total then Next", path)).toThrow("No reachable action");
-    expect(() => proposeActions(module, "do not tap Next", [])).toThrow("No reachable action");
-    expect(() => proposeActions(module, "Next → ", [])).toThrow("each step");
-    expect(() => proposeActions({ ...module, actions: [next, { ...check, name: "Next" }] }, "Next", [])).toThrow("More than one");
-    expect(path).toEqual([next]);
+  it("accepts exact action IDs in order and rejects a whole path on any gap", () => {
+    const other = { ...check, id: "other" };
+    const catalog = { ...module, actions: [next, check, other] };
+    expect(catalogPath(catalog, ["next", "other", "total"])).toEqual([next, other, check]);
+    for (const ids of [["Check total"], ["next", "missing"], ["total", "next"], ["next then total"]]) {
+      expect(catalogPath(catalog, ids)).toBeUndefined();
+    }
   });
 
   it("offers only reachable actions including repeated checks", () => {

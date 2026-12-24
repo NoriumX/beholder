@@ -1,5 +1,5 @@
-import type { CatalogModule } from "./catalog";
-import type { ScenarioDraft } from "./scenarioDraft";
+import { catalogPath, type CatalogModule } from "./catalog";
+import { matchingScenarios, type ScenarioDraft } from "./scenarioDraft";
 import { isRunActive } from "./summary";
 import type { Lab } from "./types";
 
@@ -30,10 +30,11 @@ export interface Proposal {
 
 export function proposalPlan(module: CatalogModule, { draft }: Pick<Proposal, "draft">) {
   if (draft.file !== module.file || draft.revision !== module.revision) return;
-  const path = draft.actions.flatMap((id) => module.actions.find((a) => a.id === id) ?? []);
-  const template = module.scenarios.find((s) => s.id === draft.template);
-  if (!path.length || path.length !== draft.actions.length || (draft.template && !template)) return;
-  const plan: ScenarioDraft = { path, parts: draft.actions, values: draft.values };
+  const path = catalogPath(module, draft.actions);
+  if (!path?.length) return;
+  const template = matchingScenarios(module, path).find((s) => s.id === draft.template);
+  if (draft.template && !template) return;
+  const plan: ScenarioDraft = { path, values: draft.values };
   return {
     plan, template, name: draft.name,
     feature: draft.feature ?? template?.feature ?? "",

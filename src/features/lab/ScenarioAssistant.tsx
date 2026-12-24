@@ -1,24 +1,22 @@
 import { useState } from "react";
 import clsx from "clsx";
-import { ArrowLeft, ArrowRight, Check, Eye, MousePointerClick, Waypoints } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Eye, MousePointerClick } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Select } from "../../components/ui/Select";
 import { qError } from "../../lib/query";
 import { useLabCommand } from "../../queries/lab";
 import { CanvasBoard } from "../canvas/CanvasBoard";
-import { actionMode, parameters, type CatalogAction, type CatalogModule, type CatalogScenario } from "./catalog";
-import { describeScenario, matchingScenarios, reviewedScenario, type ScenarioDraft } from "./scenarioDraft";
+import { actionMode, parameters, type CatalogModule, type CatalogScenario } from "./catalog";
+import { matchingScenarios, reviewedScenario, type ScenarioDraft } from "./scenarioDraft";
 import { proposalPlan, type Proposal } from "./proposals";
 import { reasonFor, type Candidate } from "./ScenarioDiscovery";
-import { RecordedAction } from "./RecordedAction";
 
 interface Props {
   module: CatalogModule;
   proposal?: Proposal;
   templateId?: string;
   suggestion?: Candidate;
-  description?: string;
   backLabel?: string;
   serial: string | null;
   busy: boolean;
@@ -85,23 +83,10 @@ export function Expectations({ scenario }: { scenario: CatalogScenario }) {
   </details>;
 }
 
-function fromDescription(module: CatalogModule, text: string, choices: string[] = []) {
-  const plan = describeScenario(module, text, choices);
-  const matches = matchingScenarios(module, plan.path);
-  const template = matches.length === 1 ? matches[0] : undefined;
-  const first = !matches.length && plan.path[0];
-  return {
-    plan, template, name: plan.path.map((a) => a.name).join(" → "),
-    feature: template?.feature ?? (first ? first.to : ""),
-    requires: template?.requires ?? (first ? module.fresh_install ? "Start from clean install" : "Start on " + first.from : ""),
-  };
-}
-
-export function ScenarioAssistant({ module, serial, busy, onClose, onSaved, proposal, templateId, suggestion, description, backLabel }: Props) {
+export function ScenarioAssistant({ module, serial, busy, onClose, onSaved, proposal, templateId, suggestion, backLabel }: Props) {
   const [initial] = useState(() => {
     if (proposal) return proposalPlan(module, proposal);
     if (suggestion) return proposalPlan(module, { draft: { ...suggestion.draft, template: null } });
-    if (description) return fromDescription(module, description);
     const source = module.scenarios.find((s) => s.id === templateId);
     if (!source || source.draft_only) return;
     return proposalPlan(module, { draft: {
@@ -109,28 +94,24 @@ export function ScenarioAssistant({ module, serial, busy, onClose, onSaved, prop
       requires: source.requires, actions: source.actions, values: source.values, template: source.id,
     } });
   });
-  const [text, setText] = useState(description ?? initial?.plan.parts.join(" → ") ?? "");
-  const [plan, setPlan] = useState<{ draft: ScenarioDraft; revision: string; choices: string[] } | undefined>(
-    initial && { draft: initial.plan, revision: module.revision, choices: [] });
+  const [revision] = useState(module.revision);
   const [name, setName] = useState(initial?.name ?? "");
   const [feature, setFeature] = useState(initial?.feature ?? "");
   const [requires, setRequires] = useState(initial?.requires ?? "");
   const [inputs, setInputs] = useState<Record<string, string>>(initial?.plan.values ?? {});
   const [source, setSource] = useState(initial?.template?.id ?? "");
-  const save = useLabCommand<{ file: string; revision: string; proposalId?: string; addition: { scenario: CatalogScenario } | { action: CatalogAction } }>("lab_catalog_save");
+  const save = useLabCommand<{ file: string; revision: string; proposalId?: string; addition: { scenario: CatalogScenario } }>("lab_catalog_save");
   const apply = useLabCommand<{ file: string; revision: string; scenarios: string[]; proposalId: string; approveDraft: true; serial: string; address: string }>("lab_catalog_run");
   const isolation = proposal?.draft.serviceRepair;
-  const draft = plan?.draft;
-  const issue = draft?.issue;
+  const draft = initial?.plan;
   const path = draft?.path ?? [];
   const templates = matchingScenarios(module, path);
   const template = templates.find((s) => s.id === source);
   const repair = proposal?.draft.repairOf ? initial?.template : undefined;
   const services = module.local ?? module.cockpit;
-  const example = module.scenarios[0]?.actions.join(", then ") || module.actions[0]?.id;
-  const stale = (plan && plan.revision !== module.revision) || (suggestion && suggestion.draft.revision !== module.revision);
+  const stale = revision !== module.revision;
   const navigation = module.fresh_install || actionMode(path) === "navigate";
-  const unused = proposal && !template && initial?.plan === draft
+  const unused = proposal && !template
     ? path.filter((a) => !module.scenarios.some((s) => s.actions.includes(a.id))) : [];
   const inputCount = path.flatMap((a) => a.steps).filter((s) => s.tap || s.type_var).length;
   const locked = busy || save.isPending || apply.isPending;
@@ -142,45 +123,37 @@ export function ScenarioAssistant({ module, serial, busy, onClose, onSaved, prop
     setRequires(s?.requires ?? "");
   }
 
-  function build(choices: string[] = []) {
-    save.reset();
-    const next = fromDescription(module, text, choices);
-    setPlan({ draft: next.plan, revision: module.revision, choices });
-    setInputs(next.plan.values);
-    setSource(next.template?.id ?? "");
-    setName(next.name);
-    setFeature(next.feature);
-    setRequires(next.requires);
-  }
+  if (!draft || stale) return <section className="m-auto max-w-sm space-y-4 p-5 text-center">
+    <p role="alert">This path is unavailable in the current catalog. Refresh the module and review the steps again.</p>
+    <Button icon={ArrowLeft} onClick={onClose}>{backLabel ?? module.name}</Button>
+  </section>;
 
   let scenario: CatalogScenario | undefined;
   let problem = "";
-  if (draft && !issue && !stale) {
-    try {
-      scenario = reviewedScenario(module, draft, name, feature, requires, inputs, template);
-      if (repair && !isolation && repair.requires === scenario.requires && Object.keys(inputs).every((k) => inputs[k] === repair.values[k])) {
-        scenario = undefined;
-        problem = "Change the starting condition or an input to save a repair.";
-      }
+  try {
+    scenario = reviewedScenario(module, draft, name, feature, requires, inputs, template);
+    if (repair && !isolation && repair.requires === scenario.requires && Object.keys(inputs).every((k) => inputs[k] === repair.values[k])) {
+      scenario = undefined;
+      problem = "Change the starting condition or an input to save a repair.";
     }
-    catch (e) { problem = qError(e) ?? "Review the scenario."; }
   }
+  catch (e) { problem = qError(e) ?? "Review the scenario."; }
 
   return <section className="flex min-w-0 flex-1 flex-col gap-3 overflow-auto p-5 text-[12px]">
     <header className="flex flex-wrap items-center gap-3">
       <Button icon={ArrowLeft} disabled={save.isPending || apply.isPending} onClick={onClose}>{backLabel ?? module.name}</Button>
-      <h2 className="mr-auto text-[17px] font-semibold">{proposal ? "Review agent proposal" : backLabel ? "Scenario canvas · " + module.name : "Describe scenario"}</h2>
+      <h2 className="mr-auto text-[17px] font-semibold">{proposal ? "Review agent proposal" : "Scenario canvas · " + module.name}</h2>
       <span className="text-muted">{isolation ? "One clean install" : proposal ? "Pending review · No device input" : "Local draft · No device input"}</span>
       <Button variant="primary" icon={Check} disabled={locked || !scenario || expired} onClick={() => {
-        if (!scenario || !plan) return;
+        if (!scenario) return;
         const next = { onSuccess: () => onSaved(scenario.id) };
         if (proposal && isolation) {
-          apply.mutate({ file: module.file, revision: plan.revision, proposalId: proposal.id, approveDraft: true,
+          apply.mutate({ file: module.file, revision, proposalId: proposal.id, approveDraft: true,
             scenarios: [scenario.id], serial: "", address: "" }, next);
-        } else save.mutate({ file: module.file, revision: plan.revision, proposalId: proposal?.id, addition: { scenario } }, next);
+        } else save.mutate({ file: module.file, revision, proposalId: proposal?.id, addition: { scenario } }, next);
       }}>{isolation ? apply.isPending ? "Verifying…" : "Approve repair & run" : proposal ? "Accept & save" : "Save scenario"}</Button>
     </header>
-    {repair ? <div className="rounded-xl border border-line bg-surface p-3">
+    {repair && <div className="rounded-xl border border-line bg-surface p-3">
       <p className="font-medium">Repair of {repair.name} · Original case and evidence retained</p>
       {isolation ? <div className="mt-2 flex flex-wrap items-center gap-2">
         <span className="text-danger">Queue · {isolation.enqueued} enqueued · 0 pending</span>
@@ -191,79 +164,41 @@ export function ScenarioAssistant({ module, serial, busy, onClose, onSaved, prop
         ...(requires.trim() !== repair.requires ? ["Starting state"] : []),
         ...Object.keys(inputs).filter((k) => inputs[k] !== repair.values[k]),
       ].join(", ") || "None"}. Verify each expected value independently.</p>}
-    </div> : <div className="flex items-center gap-3 rounded-xl border border-line bg-surface p-3">
-      <textarea aria-label="Scenario description" rows={2} maxLength={2048} disabled={save.isPending}
-        className="focus-ring min-w-0 flex-1 resize-y rounded-md bg-surface-2 p-2.5 text-[13px]"
-        placeholder={example} value={text} onChange={(e) => { setText(e.target.value); setPlan(undefined); save.reset(); }} />
-      {(!plan || stale || issue) && <Button icon={Waypoints} variant="subtle" disabled={!text.trim() || locked || (!!proposal && !!plan)} onClick={() => build()}>Build plan</Button>}
     </div>}
     {save.error != null && <p role="alert" className="text-danger">{qError(save.error)}</p>}
     {apply.error != null && <p role="alert" className="text-danger">{qError(apply.error)}</p>}
     {expired && <p role="alert" className="text-warn">The evidence changed. Diagnose the latest run before approval.</p>}
-    {stale && <p role="alert" className="text-warn">The catalog changed. {suggestion ? "Return to Lab overview and discover again." : "Build the plan again before saving."}</p>}
     <div className="flex min-h-[432px] flex-1 overflow-hidden rounded-xl border border-line">
       <div className="flex min-w-0 flex-1 flex-col">
-        {draft ? <PlanCanvas key={JSON.stringify(path.map((a) => a.id))} draft={draft} values={inputs} /> :
-          <div className="m-auto max-w-sm space-y-3 p-5 text-center">
-            <Waypoints size={28} className="mx-auto text-accent" />
-            <h3 className="text-[16px] font-semibold">What should the app do?</h3>
-            <p className="text-muted">Describe the steps in English or Spanish. Use a number or quoted text for a test value. Leave out credentials.</p>
-            <Button icon={ArrowRight} variant="subtle" disabled={!example} onClick={() => setText(example ?? "")}>Use catalog example</Button>
-          </div>}
+        <PlanCanvas draft={draft} values={inputs} />
       </div>
       <aside className="w-[32%] min-w-[246px] max-w-[352px] overflow-y-auto border-l border-line bg-surface p-4">
-        <fieldset disabled={locked || stale} className="min-w-0 space-y-3">
-          {!draft && <>
-            <h3 className="text-sm font-medium">Available actions</h3>
-            {module.actions.map((a) => <button key={a.id} type="button" className="focus-ring block w-full rounded-lg bg-surface-2 p-2.5 text-left hover:text-accent"
-              onClick={() => setText((s) => s.trim() ? s.trim() + "\n" + a.id : a.id)}>
-              <span className="block font-medium">{a.name} · {a.id}</span>
-              <span className="text-muted">{a.from} → {a.to}</span>
-            </button>)}
+        <fieldset disabled={locked} className="min-w-0 space-y-3">
+          <h3 className="text-sm font-semibold">Review scenario</h3>
+          <p className="text-muted">{navigation ? "Navigation" : "Read only"} · {path.length} {path.length === 1 ? "action" : "actions"} · {inputCount} {inputCount === 1 ? "input" : "inputs"}</p>
+          {services && <p className="break-words text-muted">{services.environment} · {services.fixture?.id ?? "No fixture"}</p>}
+          {suggestion && <p className="text-accent">{reasonFor(suggestion)}</p>}
+          {unused.length > 0 && <p className="break-words text-accent">New to saved scenarios · {unused.map((a) => a.name).join(", ")}</p>}
+          {!template?.expect && <p className="text-muted">UI checks only. Review business expectations before running.</p>}
+          {navigation && <p className="break-words text-muted">{module.fresh_install ? "Clean install · " + module.fresh_install.avd : serial ? "Selected device" : "Choose a device before running"} · {module.block.length} protected {module.block.length === 1 ? "path" : "paths"}</p>}
+          {!repair && templates.length > 1 && <Select label="Reuse starting state and checks" value={source} onChange={(e) => selectTemplate(templates.find((s) => s.id === e.target.value))}>
+            <option value="">Choose a scenario</option>
+            {templates.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.id}</option>)}
+          </Select>}
+          {isolation ? <div className="space-y-2 rounded-lg border border-line p-3">
+            <p className="font-medium">{name}</p>
+            <p className="text-muted">Isolate draft events on {module.local?.fixture?.service} for a new run. Verify routing and empty counters before starting {module.fresh_install?.avd}.</p>
+            <p>Save a separate case and run it once. The service default stays unchanged.</p>
+          </div> : <>
+          <Input label="Scenario name" value={name} onChange={(e) => setName(e.target.value)} />
+          <Input label="Feature" value={feature} onChange={(e) => setFeature(e.target.value)} />
+          <Input label="Required starting state" value={requires} onChange={(e) => setRequires(e.target.value)} />
+          {parameters(path).map((key) => <Input key={key} label={key} mono value={inputs[key] ?? ""}
+            onChange={(e) => setInputs({ ...inputs, [key]: e.target.value })} />)}
           </>}
-          {issue && <>
-            <h3 className="text-sm font-medium text-warn">Review step {path.length + 1}</h3>
-            <p className="break-words">{issue.phrase}</p>
-            <p role="alert" className="text-muted">{issue.message}</p>
-            {issue.options?.map((a) => <Button key={a.id} className="w-full" variant="subtle"
-              onClick={() => { const choices = [...(plan?.choices ?? [])]; choices[path.length] = a.id; build(choices); }}>
-              <span className="truncate">{a.name} · {a.id} · {a.from} → {a.to}</span>
-            </Button>)}
-            {issue.record && plan && <RecordedAction module={module} serial={serial} from={path[path.length - 1]?.to}
-              save={(action) => save.mutate({ file: module.file, revision: plan.revision, addition: { action } }, {
-                onSuccess: () => {
-                  setText(draft.parts.map((s, i) => i === path.length ? action.id : s).join("\n"));
-                  setPlan(undefined);
-                },
-              })} />}
-          </>}
-          {draft && !issue && <>
-            <h3 className="text-sm font-semibold">Review scenario</h3>
-            <p className="text-muted">{navigation ? "Navigation" : "Read only"} · {path.length} {path.length === 1 ? "action" : "actions"} · {inputCount} {inputCount === 1 ? "input" : "inputs"}</p>
-            {services && <p className="break-words text-muted">{services.environment} · {services.fixture?.id ?? "No fixture"}</p>}
-            {suggestion && initial?.plan === draft && <p className="text-accent">{reasonFor(suggestion)}</p>}
-            {unused.length > 0 && <p className="break-words text-accent">New to saved scenarios · {unused.map((a) => a.name).join(", ")}</p>}
-            {!template?.expect && <p className="text-muted">UI checks only. Review business expectations before running.</p>}
-            {navigation && <p className="break-words text-muted">{module.fresh_install ? "Clean install · " + module.fresh_install.avd : serial ? "Selected device" : "Choose a device before running"} · {module.block.length} protected {module.block.length === 1 ? "path" : "paths"}</p>}
-            {!repair && templates.length > 1 && <Select label="Reuse starting state and checks" value={source} onChange={(e) => selectTemplate(templates.find((s) => s.id === e.target.value))}>
-              <option value="">Choose a scenario</option>
-              {templates.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.id}</option>)}
-            </Select>}
-            {isolation ? <div className="space-y-2 rounded-lg border border-line p-3">
-              <p className="font-medium">{name}</p>
-              <p className="text-muted">Isolate draft events on {module.local?.fixture?.service} for a new run. Verify routing and empty counters before starting {module.fresh_install?.avd}.</p>
-              <p>Save a separate case and run it once. The service default stays unchanged.</p>
-            </div> : <>
-            <Input label="Scenario name" value={name} onChange={(e) => setName(e.target.value)} />
-            <Input label="Feature" value={feature} onChange={(e) => setFeature(e.target.value)} />
-            <Input label="Required starting state" value={requires} onChange={(e) => setRequires(e.target.value)} />
-            {parameters(path).map((key) => <Input key={key} label={key} mono value={inputs[key] ?? ""}
-              onChange={(e) => setInputs({ ...inputs, [key]: e.target.value })} />)}
-            </>}
-            {template?.expect && <Expectations scenario={template} />}
-            {problem && <p role="alert" className="text-warn">{problem}</p>}
-            {!isolation && <p className="text-muted">Review each node before saving. Run the saved scenario from the catalog when ready.</p>}
-          </>}
+          {template?.expect && <Expectations scenario={template} />}
+          {problem && <p role="alert" className="text-warn">{problem}</p>}
+          {!isolation && <p className="text-muted">Review each node before saving. Run the saved scenario from the catalog when ready.</p>}
         </fieldset>
       </aside>
     </div>

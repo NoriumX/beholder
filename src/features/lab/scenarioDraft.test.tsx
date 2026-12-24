@@ -3,23 +3,18 @@ import { describe, expect, it } from "vitest";
 import { invoke } from "../../lib/tauri";
 import type { Lab } from "./types";
 import { PlanCanvas } from "./ScenarioAssistant";
-import { describeScenario, matchingScenarios, recordedAction, reviewedScenario } from "./scenarioDraft";
+import { catalogPath } from "./catalog";
+import { matchingScenarios, recordedAction, reviewedScenario } from "./scenarioDraft";
 
 async function shop() {
   const lab = await invoke<Lab>("lab_read");
   return lab.catalog!.find((m) => m.file === "catalog/shop.toml")!;
 }
 
-describe("assisted scenario authoring", () => {
-  it("turns natural descriptions into the same connected catalog plan in either language", async () => {
+describe("structured scenario review", () => {
+  it("shows and saves the exact ordered actions and explicit test values", async () => {
     const module = await shop();
-    const text = "Quiero abrir el carrito, verificar que el total sea $50.00 y que el botón de pedido esté visible.";
-    const draft = describeScenario(module, text);
-    expect(draft.issue).toBeUndefined();
-    expect(draft.path.map((a) => a.id)).toEqual(["open", "total", "review"]);
-    const english = describeScenario(module, 'Please open the cart and check the total equals "$50.00", then check the order button.');
-    expect(english.path).toEqual(draft.path);
-    expect(english.values).toEqual({ amount: "$50.00" });
+    const draft = { path: catalogPath(module, ["open", "total", "review"])!, values: { amount: "$50.00" } };
     const [source] = matchingScenarios(module, draft.path);
     const plan = reviewedScenario(module, draft, "New cart", source.feature, source.requires, draft.values, source);
     expect(plan).toEqual({ id: "new-cart", name: "New cart", mode: "navigate", actions: source.actions,
@@ -29,29 +24,20 @@ describe("assisted scenario authoring", () => {
     expect(html).toContain("Inspect step 3");
   });
 
-  it("keeps quoted values intact and never saves an unresolved prefix", async () => {
+  it("preserves explicit values and refuses to save an empty path", async () => {
     const module = await shop();
-    const draft = describeScenario(module, 'Check the total is "one, two and three"');
-    expect(draft.values).toEqual({ amount: "one, two and three" });
-    expect(reviewedScenario(module, draft, "Cart", "Cart", "Ready", draft.values).mode).toBe("inspect");
-    const missing = describeScenario(module, "Open cart and select shipping");
-    expect(missing.issue?.record).toBe(true);
-    expect(missing.path).toHaveLength(1);
-    expect(() => reviewedScenario(module, missing, "Example", "Cart", "Ready", {})).toThrow("Resolve");
-    expect(describeScenario(module, "Verify cart total then open cart").issue?.message).toContain("previous screen");
-    expect(describeScenario(module, "Open the cart then do not submit").issue?.record).toBeUndefined();
-    for (const input of ["no abras el carrito", "open cart → ", 'verify cart total "bad', "check total ".repeat(200),
-      "Open cart, then verify cart total 50 and check total 51", "Open cart and check the order button 20"]) {
-      expect(describeScenario(module, input).issue).toBeDefined();
-    }
+    const draft = { path: catalogPath(module, ["total"])!, values: { amount: "one, two and three" } };
+    expect(reviewedScenario(module, draft, "Cart", "Cart", "Ready", draft.values).values).toEqual(draft.values);
+    expect(() => reviewedScenario(module, { path: [], values: {} }, "Cart", "Cart", "Ready", {})).toThrow("Resolve");
   });
 
-  it("never expands a partial request into an extra interaction", async () => {
+  it("never infers a tap from an action name or part of it", async () => {
     const module = await shop();
     const action = { ...module.actions[0], id: "checkout", name: "Open cart and pay" };
     const catalog = { ...module, actions: [action] };
-    expect(describeScenario(catalog, "Open cart").issue).toBeDefined();
-    expect(describeScenario(catalog, "checkout").path).toEqual([action]);
+    expect(catalogPath(catalog, ["Open cart"])).toBeUndefined();
+    expect(catalogPath(catalog, [action.name])).toBeUndefined();
+    expect(catalogPath(catalog, [action.id])).toEqual([action]);
   });
 
   it("keeps the synthetic delivery checks and strips prior evidence when saving a new draft", async () => {
@@ -64,27 +50,23 @@ describe("assisted scenario authoring", () => {
       feature: "Checkout", requires: "Start from clean install", actions: ["choose", "verify"], values: {}, last: null,
       expect: { within_ms: 25000, screens: ["Order review", "Delivery", "Confirmation"],
         sqlite: { database: "probe.db", table: "stages", before: "missing" as const, after: 3 } } }] };
-    const draft = describeScenario(module, "Quiero que elijas la entrega y verifiques el borrador.");
-    expect(draft.issue).toBeUndefined();
+    const draft = { path: catalogPath(module, ["choose", "verify"])!, values: {} };
     const [template] = matchingScenarios(module, draft.path);
     const next = reviewedScenario(module, draft, "Check delivery", template.feature, template.requires, {}, template);
     expect(next).toMatchObject({ mode: "navigate", actions: ["choose", "verify"], expect: template.expect });
     expect(next).not.toHaveProperty("last");
-    expect(JSON.stringify(next)).not.toContain("elijas");
   });
 
   it("requires choices for ambiguous actions, expectations and starting conditions", async () => {
     const module = await shop();
     const other = { ...module.actions[1], id: "other" };
     const options = { ...module, actions: [...module.actions, other] };
-    const request = "Open cart then verify total 42";
-    expect(describeScenario(options, request).issue?.options).toHaveLength(2);
-    const chosen = describeScenario(options, request, ["", "other"]);
-    expect(chosen.path.map((a) => a.id)).toEqual(["open", "other"]);
-    expect(chosen.values).toEqual({ amount: "42" });
+    const chosen = catalogPath(options, ["open", "other"]);
+    expect(chosen?.map((a) => a.id)).toEqual(["open", "other"]);
     const several = { ...other, steps: [...other.steps, { visible: "tax", equals_var: "tax" }] };
-    expect(describeScenario({ ...module, actions: [several] }, "check total 25").issue?.message).toContain("Several");
-    const draft = describeScenario(module, "verify total and check the order button");
+    const draft = { path: catalogPath(module, ["total", "review"])!, values: {} };
+    expect(() => reviewedScenario({ ...module, actions: [several] }, { path: [several], values: {} },
+      "Cart", "Cart", "Ready", { amount: "25" })).toThrow("test values");
     const source = { ...module.scenarios[0], expect: { within_ms: 1234 } };
     const duplicate = { ...module, scenarios: [source, { ...source, id: "second" }] };
     expect(() => reviewedScenario(duplicate, draft, "Test", "Cart", "Ready", {}, source)).toThrow("test values");
@@ -120,6 +102,6 @@ describe("assisted scenario authoring", () => {
     expect(() => record(trace, "open_cart")).toThrow();
     expect(() => record({ ...trace, taps: module.inspect_only })).toThrow();
     expect(() => record({ taps: [null] })).toThrow();
-    expect(() => reviewedScenario({ ...module, block: [] }, describeScenario(module, "Open cart"), "Open", "Cart", "Start", {})).toThrow("blocked");
+    expect(() => reviewedScenario({ ...module, block: [] }, { path: catalogPath(module, ["open"])!, values: {} }, "Open", "Cart", "Start", {})).toThrow("blocked");
   });
 });

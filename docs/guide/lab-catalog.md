@@ -6,7 +6,7 @@ A catalog module groups reusable actions and scenarios for one Android app. A sc
 
 Open **Set up Lab** to check your device, Argent, folder, app build and service routes. A route listed in a file still needs a service check. Choose a module and select **Connect & check services** to verify its targets and fixture before navigation.
 
-**Start** is for creating or resuming a test. Choose a module and describe the steps using its actions, pick an action or choose **Use example**. **Build plan** opens the draft on the canvas for review. Check the values, starting state and expectations before selecting **Save scenario**. Saving does not run the test. **Customize** controls which panels appear on Start. Expand **Testing tools** for Screen Map, Network, SQLite, routes and APKs.
+**Start** shows saved scenarios for the selected module. Choose **View steps** to inspect a case or **Compose scenario** to select actions manually. For a request in your own words, ask a [connected agent](./agent-bridge#connect-a-lab-client) to propose a case. Check its steps under **Agent review**. **Customize** controls which panels appear on Start. Expand **Testing tools** for Screen Map, Network, SQLite, routes and APKs.
 
 **Results** shows the latest verdict per case. **Needs review** groups failed, blocked, mixed and outdated results. Filter by name or group and open a case to inspect its evidence. **Coverage & performance** compares runs under matching conditions.
 
@@ -16,7 +16,7 @@ Choose **View steps** on a saved scenario or select a module and scenario in **S
 
 ### Discover scenarios
 
-On **Start**, select a module and choose **Discover scenarios** in **Agent review**. Lab compares action entry and exit states with the paths in saved scenarios. Choose an action to focus the search. The preview distinguishes unused actions, new transitions and missing inputs or services. A path can exist without ever passing a test.
+On **Start**, select a module and choose **Discover scenarios** next to **Compose scenario**. Lab compares action entry and exit states with the paths in saved scenarios. Choose an action to focus the search. The preview distinguishes unused actions, new transitions and missing inputs or services. A path can exist without ever passing a test.
 
 Choose **Review on canvas** to inspect the UI steps, enter synthetic test values and confirm the starting state. Saving creates a separate case. Inspect the target and protected paths before running navigation. New paths do not inherit business expectations from different paths.
 
@@ -45,7 +45,7 @@ Save <a href="../lab/cart.toml" download>cart.toml</a> as a new file in the `cat
 | Verify a prepared cart | <a href="../lab/total-missing.json" download>total-missing.json</a> | Inconclusive. The control is visible but the recording lacks its text. |
 | Open and verify the cart | <a href="../lab/open-cart.json" download>open-cart.json</a> | Pass. A confirmed tap leads to the expected cart. |
 
-To reproduce the last case, choose **Describe scenario**, enter `Open cart, then check total equals "$50.00".` and select **Build plan**. Open **Business checks** to review the inherited request count and time limit. Replay checks the recorded UI steps only. The HTTP rule and scenario time budget need a live run against a matching test app and fixture.
+To copy the last case, open **Cart review → Open and verify the cart** in **Scenario canvas**. Choose **Use as template** and check that the expected amount is `$50.00`. Open **Business checks** to review the inherited request count and time limit. Replay checks the recorded UI steps only. The HTTP rule and scenario time budget need a live run against a matching test app and fixture.
 
 ## Replay a recorded test offline
 
@@ -217,24 +217,25 @@ To identify a cold start, publish the same line once at `files/beholder-startup-
 
 Lab must confirm the process is absent and the startup file is missing before launch. Both samples must then match the startup file and the live process. **Startup JS bundle** shows the resulting digest in `runContext.activeBundle`. A stale or missing startup file leaves only first-screen evidence. Scheduled regressions compare the two rounds per profile and show **Startup bundle matched** only when all profiles report the same verified digest. The base APK hash is checked separately.
 
-## Describe a scenario
+## Plan a scenario with an agent {#describe-a-scenario}
 
-Open a module in **Lab → Library → Action catalog** and choose **Describe scenario**. With the [example catalog](#example-definition), enter `Open the cart, then check the draft equals "$50.00".` Select **Build plan**. This works locally with catalog names, IDs and common English and Spanish phrases. No model or device connection is required to draft a plan.
+Write your request in the [MCP client](./agent-bridge#connect-a-lab-client). For the sample cart, ask the agent to open the cart, verify a total of $50.00 and propose the test without running it.
 
-1. Describe one step at a time. Separate steps with “then”, an arrow or a new line. Click an available action to insert its exact ID. Use a number or double-quoted text for a single test value. Keep credentials out of descriptions and values.
-2. Select each node on the canvas to inspect its entry and exit screens, visible controls, taps, typed values and checks. Choose among ambiguous actions. Rewrite negative instructions as positive catalog checks. Lab blocks disconnected steps and conflicting values.
-3. Review the feature, required starting state and parameters. If the same ordered actions already exist in a scenario, Lab offers its starting state and business checks. When several scenarios match, choose one explicitly. Check the expected results against the new inputs.
-4. Select **Save scenario** to add a separate case. The catalog stores the reviewed definition without the description or previous run evidence. Run the case separately from the catalog. Changing the description or catalog requires rebuilding the plan.
+1. The agent reads the current catalog and supplies an ordered list of action IDs, the revision and explicit synthetic values. Ask the agent to flag missing actions or ambiguous expectations.
+2. Open **Lab → Start → Agent review → Review proposal**. Select each node to inspect its entry and exit screens, checks and inputs. Verify the starting state, protected controls and business expectations. Request a new proposal if the sequence is wrong.
+3. Choose **Accept & save** to add a separate case. Run it from the catalog after reviewing the target and services.
+
+For manual composition, choose **Lab → Start → Compose scenario**. Pick **First action**, then choose each next action from the reachable transitions. Check the ID beside each option. Enter the required parameters and review the steps before saving.
+
+### Record an action
 
 On an emulator, set `app` under `[screenmap]` in `config.toml` to the test package and keep `taps = true`. Restart Beholder after changing the mapping settings. Lab keeps that app for the entire recording session. An app inferred from foreground activity alone cannot authorize a recording. On a phone, choose a single app for capture.
 
-For a missing tap, start **Screen map** with tap capture for the matching app and device. Choose **Record interaction**, perform the taps yourself and wait for the destination screen. Select **Finish recording** and choose a visible ID from the last observed screen. Read-only IDs can serve as final checks. If a tap is unidentified, explicitly select the control you tapped from the immediately preceding snapshot. Only clickable IDs outside the protected list are eligible. A missing snapshot, unlocated contact or protected tap requires a new recording. **Save reusable action** adds the reviewed action to the catalog immediately. Rebuild the scenario to review the new sequence before saving it.
+For a missing tap, start **Screen map** with tap capture for the matching app and device. Open the module in **Lab → Library → Action catalog** and select **Actions → Record from Screen map → Record interaction**, perform the taps yourself and wait for the destination screen. Select **Finish recording** and choose a visible ID from the last observed screen. Read-only IDs can serve as final checks. If a tap is unidentified, explicitly select the control you tapped from the immediately preceding snapshot. Only clickable IDs outside the protected list are eligible. A missing snapshot, unlocated contact or protected tap requires a new recording. **Save reusable action** adds the reviewed action to the catalog immediately. Use the new action in a manual scenario or ask the agent to refresh the catalog and propose a new sequence.
 
 A new action changes the path. Lab only offers inherited checks for an exact path match. Before scheduling a repaired case, review its `[scenarios.expect]` in the catalog and add the matching request counts, screen sequence, database checks and time budget explicitly.
 
 ## Run checks together
-
-In **Compose scenario**, use **Draft from action names** to append a sequence such as `Open cart, then check total`. Use existing names or IDs separated by “then” or an arrow. Each action must be reachable from the previous screen. Ambiguous or incomplete requests leave the draft unchanged. Review the selectors, expected values, inputs and fixture before saving. Drafting only uses the current catalog and sends no device input.
 
 When another read-only scenario stays on the same screen, **Run scope** offers the compatible scenarios for that feature or across features in the module. The selected scenario runs first. Expand the other scenarios to inspect their steps and review all data prerequisites before starting. Lab uses the same open screen and records each result separately. The scenario chooser shows each last result, including cases that have never run.
 

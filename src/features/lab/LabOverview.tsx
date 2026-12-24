@@ -1,8 +1,8 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
-  ArrowRight, ArrowUpRight, Bot, Boxes, ChevronRight, CircleCheck, CopyPlus,
-  Database, Eye, FlaskConical, FolderOpen, Globe, LayoutDashboard, LayoutGrid, MousePointerClick, Network,
+  ArrowUpRight, Bot, Boxes, ChevronRight, CircleCheck, CopyPlus,
+  Database, FlaskConical, FolderOpen, Globe, LayoutDashboard, LayoutGrid, Network,
   Plus, Settings2, Smartphone, Waypoints, Wrench,
 } from "lucide-react";
 import { Button } from "../../components/ui/Button";
@@ -19,17 +19,17 @@ import { ReplayTrace } from "./ReplayTrace";
 import { ServiceStatus } from "./CatalogPanel";
 import { LabResults, Verdict, type ResultFilters } from "./LabResults";
 import { useLabHistory } from "./CoveragePanel";
-import { actionMode, compatibleActions, type CatalogAction, type CatalogModule } from "./catalog";
+import { catalogPath, type CatalogModule } from "./catalog";
 import { coverage, type Destination } from "./coverage";
 import { Expectations, PlanCanvas } from "./ScenarioAssistant";
-import { describeScenario } from "./scenarioDraft";
+import { NewScenario } from "./CatalogEditors";
 import { ScenarioDiscovery, type Candidate } from "./ScenarioDiscovery";
 import { proposalBusy, type Proposal } from "./proposals";
 import type { Lab } from "./types";
 import "./overview.css";
 
 export type OverviewTarget = Destination | { kind: "coverage" } | { kind: "proposal"; id: string }
-  | { kind: "compose"; id: string; template?: string; suggestion?: Candidate; description?: string };
+  | { kind: "compose"; id: string; template?: string; suggestion?: Candidate };
 
 const views = [
   { value: "start", label: "Start" },
@@ -44,7 +44,6 @@ export interface OverviewState {
   page?: typeof views[number]["value"];
   file?: string;
   scenario?: string;
-  text?: string;
   results?: ResultFilters;
 }
 
@@ -69,59 +68,6 @@ const tools = [
   ["routes", "Service routes", "Route traffic to local services", Network],
   ["apks", "APK library", "Choose and manage builds", Boxes],
 ] as const;
-
-function actionLabel(module: CatalogModule, action: CatalogAction) {
-  const parsed = describeScenario(module, action.name);
-  return !parsed.issue && parsed.path.length === 1 && parsed.path[0] === action ? action.name : action.id;
-}
-
-function Composer({ module, text, change, build }: {
-  module: CatalogModule; text: string; change: (text: string) => void; build: () => void;
-}) {
-  const input = useRef<HTMLTextAreaElement>(null);
-  const draft = text.trim() ? describeScenario(module, text) : null;
-  const choices = compatibleActions(module, draft?.path ?? []);
-  const sample = module.scenarios.find((s) => !s.draft_only && s.actions.length > 1);
-  const example = sample?.actions.slice(0, 3).map((id) => {
-    const action = module.actions.find((a) => a.id === id);
-    return action ? actionLabel(module, action) : id;
-  }).join(", then ")
-    || actionLabel(module, module.actions[0]);
-  const show = (value: string) => {
-    change(value);
-    input.current?.focus();
-  };
-  return <section className="lab-compose">
-    <label htmlFor="lab-description">What should the app do?</label>
-    <p>Describe a test in English or Spanish, or pick actions below. Leave out credentials.</p>
-    <div className="lab-writing">
-      <textarea id="lab-description" rows={2} ref={input} value={text} maxLength={2048}
-        placeholder={"Try “" + example + "”"} onChange={(e) => change(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && text.trim()) {
-            e.preventDefault();
-            build();
-          }
-        }} />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {text ? <span role="status" className="min-w-0 flex-1 text-[12px] text-muted">
-          {draft?.issue ? "Review unmatched steps in the plan" : draft?.path.length === 1 ? "1 action" : (draft?.path.length ?? 0) + " actions"}
-        </span> : <button type="button" className="focus-ring rounded text-[12px] font-medium text-accent hover:underline"
-          onClick={() => show(example)}>Use example</button>}
-        <Button variant="primary" disabled={!text.trim()} onClick={build}>Build plan <ArrowRight size={14} /></Button>
-      </div>
-    </div>
-    <div className="mt-3 flex flex-wrap items-center gap-1.5">
-      <span className="mr-1 text-[12px] text-muted">{draft?.path.length ? "Next action" : "Add an action"}</span>
-      {choices.slice(0, 4).map((action) => <Button key={action.id} icon={actionMode([action]) === "navigate" ? MousePointerClick : Eye}
-        title={action.from + " → " + action.to} disabled={!!draft?.issue || (draft?.path.length ?? 0) >= 64}
-        onClick={() => show([text.trim(), actionLabel(module, action)].filter(Boolean).join(" → "))}>
-        <span className="max-w-40 truncate">{action.name}</span>
-      </Button>)}
-      {!choices.length && <span className="text-muted">End of this path. Build the plan to review it.</span>}
-    </div>
-  </section>;
-}
 
 function RunSetup({ module, serial, setup, busy }: {
   module?: CatalogModule; serial: string | null; setup: () => void; busy: boolean;
@@ -149,6 +95,7 @@ function RunSetup({ module, serial, setup, busy }: {
 
 export function LabOverview({ lab, serial, proposals, proposalError, state, update, open, library, setup, createModule, view }: Props) {
   const [discover, setDiscover] = useState(false);
+  const [composing, setComposing] = useState(false);
   const [customize, setCustomize] = useState(false);
   const [reviewId, setReviewId] = useState("");
   const { from, tool } = useLabCanvas();
@@ -167,15 +114,14 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
   const history = useLabHistory(lab);
   const modules = lab.catalog ?? [];
   const module = modules.find((m) => m.file === state.file) ?? modules[0];
-  const text = module?.file === state.file ? state.text ?? "" : "";
   const scenario = module?.scenarios.find((s) => s.id === state.scenario) ?? module?.scenarios[0];
   const cases = useMemo(() => coverage(lab, history.data ?? [])
     .sort((a, b) => (b.last?.startedAt ?? 0) - (a.last?.startedAt ?? 0)), [lab, history.data]);
   const saved = cases.filter((item) => item.target.kind === "catalog" && item.target.id === module?.file);
-  const actions = scenario?.actions.flatMap((id) => module.actions.find((a) => a.id === id) ?? []) ?? [];
+  const actions = scenario && catalogPath(module, scenario.actions);
   const busy = proposalBusy(lab);
   const picker = module && <div className="lab-picker"><span>Module</span>
-    <Select aria-label="Module" value={module.file} onChange={(e) => patch({ file: e.target.value, scenario: "", text: "" })}>
+    <Select aria-label="Module" value={module.file} onChange={(e) => patch({ file: e.target.value, scenario: "" })}>
       {modules.map((m) => <option key={m.file} value={m.file}>{m.name}</option>)}
     </Select>
   </div>;
@@ -187,23 +133,20 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
         {proposals.map(({ id, draft }) => <option key={id} value={id}>{draft.name}</option>)}
       </Select>
       <p className="mt-2 truncate text-muted">{modules.find((m) => m.file === pending.draft.file)?.name ?? "Catalog missing"}</p>
-    </> : <p className="text-muted">Find paths your scenarios miss. Review suggestions here before saving.</p>}
-    <div className="mt-3 flex flex-wrap gap-2">
-      {pending && <Button variant="primary" icon={ArrowUpRight} onClick={() => open({ kind: "proposal", id: pending.id })}>Review proposal</Button>}
-      {module?.actions.length ? <Button icon={Waypoints} onClick={() => setDiscover(true)}>Discover scenarios</Button> :
-        <Button onClick={library}>Open library</Button>}
-    </div>
+    </> : <p className="text-muted">Ask your agent to propose tests through Beholder MCP. Review each proposal here before saving.</p>}
+    {pending && <Button className="mt-3" variant="primary" icon={ArrowUpRight} onClick={() => open({ kind: "proposal", id: pending.id })}>Review proposal</Button>}
   </section>;
   const empty = <section className="lab-compose">
-    <h2>{!module ? "Build your first scenario" : module.actions.length ? "Connect your actions" : "Record your first action"}</h2>
+    <h2>{!module ? "Build your first scenario" : module.actions.length ? "Connect your actions" : "Add your first action"}</h2>
     <p>{!module ? "Create a module for your app. Add an action to check a screen, then combine actions into a test."
-      : module.actions.length ? "Describe a test using the actions in this module." : "Open this module and choose New action to check a visible control or its text."}</p>
+      : module.actions.length ? "Choose actions from this module in the order you want to test them." : "Open this module and choose New action to check a visible control or its text."}</p>
     <div className="mt-5 flex flex-wrap gap-2">
-      <Button variant="primary" icon={Plus} onClick={!module ? createModule : module.actions.length
-        ? () => patch({ page: "start" }) : () => open({ kind: "catalog", id: module.file })}>
-        {!module ? "Create module" : module.actions.length ? "Describe scenario" : "Open module"}
+      <Button variant="primary" icon={Plus} disabled={busy} onClick={!module ? createModule : module.actions.length
+        ? () => setComposing(true) : () => open({ kind: "catalog", id: module.file })}>
+        {!module ? "Create module" : module.actions.length ? "Compose scenario" : "Open module"}
       </Button>
-      <Button icon={Waypoints} onClick={() => view("screenmap")}>Open Screen Map</Button>
+      {module?.actions.length ? <Button icon={Waypoints} onClick={() => setDiscover(true)}>Discover scenarios</Button>
+        : <Button icon={Waypoints} onClick={() => view("screenmap")}>Open Screen Map</Button>}
     </div>
   </section>;
   return <div className="lab-overview min-h-0 flex-1 overflow-auto bg-bg text-[13px] tabular-nums">
@@ -233,12 +176,12 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
             </div>}
           </div>
         </div>
-        {scenario && actions.length !== scenario.actions.length ? <p role="alert" className="text-warn">
-          An action is missing. Check the module in Library before reviewing this scenario.
-        </p> : scenario && actions.length ? <div className="lab-split">
+        {scenario && !actions ? <p role="alert" className="text-warn">
+          An action is missing or disconnected. Check the module in Library before reviewing this scenario.
+        </p> : scenario && actions?.length ? <div className="lab-split">
           <div className="lab-sheet lab-plan flex min-w-0 flex-col">
             <PlanCanvas key={JSON.stringify([module.file, module.revision, scenario.id])}
-              draft={{ path: actions, parts: scenario.actions, values: scenario.values }} values={scenario.values} />
+              draft={{ path: actions, values: scenario.values }} values={scenario.values} />
           </div>
           <aside className="lab-side">
             <section>
@@ -273,13 +216,17 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
         </fieldset>}
         <div className="lab-split">
           <div className="min-w-0 space-y-6">
-            {module?.actions.length ? <Composer module={module} text={text} change={(value) => patch({ file: module.file, text: value })}
-              build={() => open({ kind: "compose", id: module.file, description: text.trim() })} /> : empty}
-            {show("scenarios") && saved.length > 0 && <section>
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <h3 className="text-[16px] font-semibold tracking-tight">Saved scenarios</h3>
-                <span className="text-[12px] text-muted">{saved.filter((s) => s.state === "untested").length} not run</span>
+            {module?.actions.length && saved.length ? <div className="lab-heading">
+              <div>
+                <h2>{show("scenarios") ? "Saved scenarios" : "Scenarios"}</h2>
+                <p>{saved.length} {saved.length === 1 ? "scenario" : "scenarios"} · {saved.filter((s) => s.state === "untested").length} not run</p>
               </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button icon={Waypoints} onClick={() => setDiscover(true)}>Discover scenarios</Button>
+                <Button icon={Plus} variant="primary" disabled={busy} onClick={() => setComposing(true)}>Compose scenario</Button>
+              </div>
+            </div> : empty}
+            {show("scenarios") && saved.length > 0 && (
               <div className="lab-sheet">
                 {saved.map((item) => <button type="button" key={item.id} className="lab-saved focus-ring py-3 text-left hover:bg-surface-2"
                   aria-label={"View " + item.name + " on canvas"} onClick={() => patch({ page: "canvas", file: module.file, scenario: item.row })}>
@@ -291,7 +238,7 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
                   <span className="flex items-center gap-1 text-[12px] font-medium text-accent">View steps <ChevronRight size={14} /></span>
                 </button>)}
               </div>
-            </section>}
+            )}
             {show("tools") && <details>
               <summary className="focus-ring cursor-pointer rounded text-[14px] font-medium">Testing tools</summary>
               <div className="lab-tools mt-3">
@@ -318,6 +265,11 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
         </div>
       </>}
     </div>
+    {composing && module && <NewScenario key={module.file + module.revision} module={module}
+      onClose={() => setComposing(false)} onSaved={(id) => {
+        setComposing(false);
+        patch({ page: "canvas", file: module.file, scenario: id });
+      }} />}
     {discover && module && <ScenarioDiscovery key={module.file + module.revision} dir={lab.dir} module={module}
       onClose={() => setDiscover(false)} onReview={(suggestion) => open({ kind: "compose", id: module.file, suggestion })} />}
   </div>;

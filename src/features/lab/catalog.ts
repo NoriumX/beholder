@@ -81,22 +81,14 @@ export function compatibleActions(module: CatalogModule, path: CatalogAction[]) 
   return module.actions.filter((action) => !state || action.from === state);
 }
 
-export function proposeActions(module: CatalogModule, request: string, path: CatalogAction[]) {
-  if (request.length > 2048) throw new Error("Use a shorter sequence of action names.");
-  const normalize = (value: string) => value.normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
-  const parts = request.trim().replace(/[.!]$/, "").split(/,?\s+then\s+|→|\n|;/i);
-  if (path.length + parts.length > 64) throw new Error("Review at most 64 actions together.");
-  const next = [...path];
-  for (const part of parts) {
-    const phrase = normalize(part);
-    if (!phrase) throw new Error("Enter an action name for each step.");
-    const options = compatibleActions(module, next).filter((action) =>
-      normalize(action.name) === phrase || normalize(action.id) === phrase);
-    if (options.length > 1) throw new Error(`More than one action matches “${part}”. Choose an action below.`);
-    if (options.length === 0) throw new Error(`No reachable action matches “${part}”. Check the name and starting screen.`);
-    next.push(options[0]);
+export function catalogPath(module: CatalogModule, ids: string[]) {
+  const path: CatalogAction[] = [];
+  for (const id of ids) {
+    const action = module.actions.find((a) => a.id === id);
+    if (!action || (path.length && path[path.length - 1].to !== action.from)) return;
+    path.push(action);
   }
-  return next;
+  return path;
 }
 
 export function checkedIds(actions: CatalogAction[], run?: LabRun | null) {

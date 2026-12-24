@@ -16,7 +16,7 @@ import { useScreenMap } from "../../queries/screenmap";
 import { useTraffic } from "../../store/traffic";
 import { useConnect } from "../routes/connectStore";
 import { NewAction, NewScenario } from "./CatalogEditors";
-import { ScenarioAssistant } from "./ScenarioAssistant";
+import { RecordedAction } from "./RecordedAction";
 import { BusinessChecks } from "./BusinessCanvas";
 import { isRunActive, seconds } from "./summary";
 import { checkedIds, compareMap, inspectionGroups, isNamedVisit, type CatalogAction, type CatalogModule, type CatalogScenario } from "./catalog";
@@ -456,15 +456,13 @@ function CheckServices({ module, busy }: { module: CatalogModule; busy: boolean 
 export function CatalogPanel({ initialScenario, module, serial, runs, runBar, renderResult }: Props) {
   const [tab, setTab] = useState<"scenarios" | "actions">(module.scenarios.length ? "scenarios" : "actions");
   const [current, setCurrent] = useState(initialScenario ?? module.scenarios[0]?.id);
-  const [editor, setEditor] = useState<"scenario" | "action" | "assistant" | null>(null);
+  const [editor, setEditor] = useState<"scenario" | "action" | null>(null);
   const query = useQueryClient();
   const open = useLabCommand<{ path: string }>("lab_open");
   const selected = module.scenarios.find((s) => s.id === current) ?? module.scenarios[0];
   const features = [...new Set(module.scenarios.map((s) => s.feature))];
   const active = runs.filter(isRunActive);
   const running = runs.find((r) => r.catalog === module.file);
-  if (editor === "assistant") return <ScenarioAssistant module={module} serial={serial} busy={active.length > 0}
-    onClose={() => setEditor(null)} onSaved={(id) => { setCurrent(id); setTab("scenarios"); setEditor(null); }} />;
   return (
     <div className="anim-view-enter min-w-0 flex-1 overflow-auto px-6 py-5">
       {runBar}
@@ -482,13 +480,13 @@ export function CatalogPanel({ initialScenario, module, serial, runs, runBar, re
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl ariaLabel="Catalog view" value={tab} onChange={setTab}
           options={[{ value: "scenarios", label: "Scenarios · " + module.scenarios.length }, { value: "actions", label: "Actions · " + module.actions.length }]} />
-        <Button icon={Keyboard} variant="subtle" className="ml-auto" disabled={active.length > 0} onClick={() => setEditor("assistant")}>Describe scenario</Button>
         <Button icon={Plus} disabled={active.length > 0 || (tab === "scenarios" && !module.actions.length)} onClick={() => setEditor(tab === "scenarios" ? "scenario" : "action")}>
           {tab === "scenarios" ? "Compose scenario" : "New action"}
         </Button>
       </div>
       {tab === "actions" ? (
         <section className="anim-view-enter rounded-xl bg-surface ring-1 ring-line">
+          <RecordedAction key={module.revision} module={module} serial={serial} busy={active.length > 0} />
           {module.actions.length ? <ActionPath actions={module.actions} module={module} /> : <p className="p-4 text-[13px] text-muted">Create an action with a testID from Screen map to start your catalog.</p>}
         </section>
       ) : selected ? (

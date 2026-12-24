@@ -256,9 +256,9 @@ Retries beyond the observation window and other business schemas remain unverifi
 
 ### Assisted authoring on the canvas
 
-The [scenario assistant](./lab-catalog#describe-a-scenario) maps short English and Spanish descriptions to reachable catalog actions. The canvas shows the proposed inputs, checks and starting conditions. Saving a scenario requires a separate decision. A missing interaction requires a live Screen Map recording.
+A [connected MCP agent](./lab-catalog#describe-a-scenario) interprets the request and proposes exact action IDs for the current catalog revision. Lab shows the ordered path for review. Manual composition uses a list of reachable actions.
 
-In an isolated macOS package, two synthetic descriptions produced separate cart and delivery cases. Both compiled to the same steps as their source cases and retained their expected values and business checks. The offline cart replay passed at $50.00, failed at $15.00 and stayed inconclusive without evidence of the initial goal state. Missing actions and ambiguous starting conditions blocked saving. These checks covered authoring and replay. The packaged runs below cover clean starts separately.
+An earlier macOS pilot used a local text interpreter, now retired, to produce separate cart and delivery cases. Both compiled to the same steps as their source cases and retained their expected values and business checks. The offline cart replay passed at $50.00, failed at $15.00 and stayed inconclusive without evidence of the initial goal state. Missing actions and ambiguous starting conditions blocked saving. These checks covered authoring and replay. The packaged runs below cover clean starts separately.
 
 ### Local delivery checkpoint
 
@@ -326,7 +326,7 @@ The [repository audit](./lab-catalog#review-a-repository-retry-model) can replay
 3. **Repeatable baseline.** Reserve dedicated test slots with synthetic customers. Record the app version, service revisions and fixture ID. Verify the initial state of SQL, queues, caches and the device. Restore only owned fixtures. Treat missing fixtures as a setup problem. Prove the local posting boundary before considering any test that creates an order. The initial pilot stops at payment and never submits.
 4. **Assertions.** Bind business expectations to UI state, captured requests, fresh device database snapshots, local SQL and event outcomes. Show expected and actual values with redaction. Fail an unexpected write attempt even when blocked. Add explicit timeout and recovery cases.
 5. **Coverage and performance.** Track requirements, cases, layers and last verified revisions. Separate untested, blocked, flaky and failing cases. Run independent cases by feature, module or change impact. Compare matching device, build, fixture and service profiles. Distinguish warm and cold runs, repeat observations and retain distributions, request counts and failure evidence.
-6. **Assisted authoring.** Convert natural language to a reviewable plan using the catalog. Surface missing actions and ambiguous expectations. Require a live recording for new interactions. Save deterministic cases that can run without a model. Add scheduled regression only after deterministic resets.
+6. **Assisted authoring.** Have an external MCP agent convert the request to a reviewable catalog plan. Surface missing actions and ambiguous expectations. Require a live recording for new interactions. Save deterministic cases that can run without a model. Add scheduled regression only after deterministic resets.
 
 ## Pilot acceptance
 

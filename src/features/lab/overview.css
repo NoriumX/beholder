@@ -26,7 +26,7 @@
 .lab-heading { justify-content: space-between; }
 .lab-pickers { width: min(532px, 100%); }
 .lab-plan { min-height: clamp(480px, 70vh, 840px); }
-.lab-heading h2, .lab-compose h2, .lab-compose > label {
+.lab-heading h2, .lab-compose h2 {
   display: block;
   font-weight: 600;
   font-size: clamp(22px, 2.2cqi, 28px);
@@ -79,30 +79,6 @@
 .lab-facts dt { color: var(--muted); }
 .lab-facts dd { text-align: right; }
 .lab-compose { padding: 2px 0 4px; }
-.lab-writing {
-  margin-top: 18px;
-  border-radius: 16px;
-  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--line));
-  background: var(--surface);
-  box-shadow: 0 4px 10px #00000006, 0 1px 3px #00000008;
-  padding: 14px 14px 12px 18px;
-}
-.lab-writing:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent);
-}
-.lab-writing textarea {
-  width: 100%;
-  min-height: 64px;
-  font: inherit;
-  font-size: 15px;
-  line-height: 1.55;
-  background: transparent;
-  outline: none;
-  resize: vertical;
-}
-.lab-writing textarea::placeholder { color: var(--muted); }
-.lab-writing .press { height: 34px; padding-inline: 15px; font-size: 13px; }
 .lab-sheet {
   background: var(--surface);
   border: 1px solid var(--line);

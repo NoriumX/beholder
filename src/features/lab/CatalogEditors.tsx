@@ -8,7 +8,7 @@ import { Modal } from "../../components/ui/Modal";
 import { qError } from "../../lib/query";
 import { useLabCommand } from "../../queries/lab";
 import { useScreenMap } from "../../queries/screenmap";
-import { actionMode, catalogId, compatibleActions, makeScenario, parameters, proposeActions, type CatalogAction, type CatalogModule, type CatalogScenario, type CatalogStep } from "./catalog";
+import { actionMode, catalogId, compatibleActions, makeScenario, parameters, type CatalogAction, type CatalogModule, type CatalogScenario, type CatalogStep } from "./catalog";
 
 function Editor({ title, onClose, children, onSave, disabled, pending, error }: {
   title: string; onClose: () => void; children: React.ReactNode; onSave: () => void; disabled: boolean; pending: boolean; error: unknown;
@@ -74,8 +74,6 @@ export function NewScenario(props: Props) {
   const [feature, setFeature] = useState("");
   const [requires, setRequires] = useState("");
   const [path, setPath] = useState<CatalogAction[]>([]);
-  const [request, setRequest] = useState("");
-  const [problem, setProblem] = useState("");
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const params = parameters(path);
   const eligible = compatibleActions(module, path);
@@ -84,7 +82,7 @@ export function NewScenario(props: Props) {
   const missing = navigate && (!services || !module.block.length);
   return (
     <Editor title="Compose scenario" onClose={onClose} error={error} pending={pending}
-      disabled={missing || !!request.trim() || !path.length || !name.trim() || !feature.trim() || !requires.trim() || params.some((p) => !inputs[p]?.trim())}
+      disabled={missing || !path.length || !name.trim() || !feature.trim() || !requires.trim() || params.some((p) => !inputs[p]?.trim())}
       onSave={() => add({ scenario: makeScenario(module, path, name, feature, requires, inputs) })}>
       <div className="grid grid-cols-2 gap-3">
         <Input label="Scenario name" data-autofocus value={name} onChange={(e) => setName(e.target.value)} />
@@ -93,22 +91,6 @@ export function NewScenario(props: Props) {
       </div>
       <Input label="Required starting state" value={requires} placeholder="The screen and test data needed for this run" onChange={(e) => setRequires(e.target.value)} />
       <div className="space-y-2">
-        <div className="flex items-end gap-2">
-          <div className="min-w-0 flex-1">
-            <Input label="Draft from action names" value={request} placeholder="Open cart, then check total"
-              onChange={(e) => { setRequest(e.target.value); setProblem(""); }} />
-          </div>
-          <Button type="button" disabled={!request.trim() || pending} onClick={() => {
-            try {
-              setPath(proposeActions(module, request, path));
-              setProblem("");
-              setRequest("");
-            } catch (reason) {
-              setProblem(qError(reason) ?? "Check the action names.");
-            }
-          }}>Add to draft</Button>
-        </div>
-        {problem && <p className="text-xs text-danger" role="alert">{problem}</p>}
         {path.length > 0 && <p className="break-words text-xs text-muted">
           {module.fresh_install?.avd ?? "Select device before running"} · {services?.fixture?.id ?? "No fixture selected"} · {path.flatMap((a) => a.steps).filter((s) => s.tap || s.type_var).length} inputs
         </p>}
@@ -134,7 +116,7 @@ export function NewScenario(props: Props) {
           <Select label={path.length ? "Next action from " + path[path.length - 1]?.to : "First action"} value="" disabled={!eligible.length}
             onChange={(e) => { const action = eligible.find((a) => a.id === e.target.value); if (action) setPath([...path, action]); }}>
             <option value="" disabled>{eligible.length ? "Choose an action" : "No matching actions"}</option>
-            {eligible.map((a) => <option value={a.id} key={a.id}>{a.name} · {a.from} → {a.to}</option>)}
+            {eligible.map((a) => <option value={a.id} key={a.id}>{a.name} · {a.from} → {a.to} · {a.id}</option>)}
           </Select>
           <Button size="icon" icon={Undo2} aria-label="Remove last action" disabled={!path.length} onClick={() => setPath(path.slice(0, -1))} />
         </div>

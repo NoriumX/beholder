@@ -34,11 +34,14 @@ it("previews exact actions, editable inputs and the current template without sav
   expect(proposalPlan({ ...module, scenarios: [] }, item)).toBeUndefined();
   const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
     <ProposalList items={[item]} modules={[stale]} open={() => {}} />
-    <ScenarioAssistant proposal={item} module={module} serial={null} busy={false} onSaved={() => {}} onClose={() => {}} />
+    <ScenarioAssistant serial={null} proposal={item} module={module} busy={false} onSaved={() => {}} onClose={() => {}} />
   </QueryClientProvider>);
   for (const label of ["Review agent proposal", "Revalidate changes", "Dismiss Threshold", "Accept &amp; save", "$49.00", "Inspect step 3"]) {
     expect(html).toContain(label);
   }
+  expect(html).not.toMatch(/<textarea|Build plan|Scenario description/);
+  expect(proposalPlan(module, { draft: { ...item.draft, actions: ["total", "open"], template: null } })).toBeUndefined();
+  expect(proposalPlan(module, { draft: { ...item.draft, actions: ["total"] } })).toBeUndefined();
   expect(JSON.stringify(module)).toBe(before);
 });
 
@@ -68,7 +71,7 @@ it("flags a repair, shows changed fields and keeps the original template locked"
   const proposal = { id: "repair", draft: { file: module.file, revision: module.revision, name: "Repaired",
     feature: null, requires: null, values: { amount: "42" }, actions: source.actions, template: source.id, repairOf: source.id } };
   const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
-    <ScenarioAssistant proposal={proposal} module={module} serial={null} busy={false} onClose={() => {}} onSaved={() => {}} />
+    <ScenarioAssistant serial={null} proposal={proposal} module={module} busy={false} onClose={() => {}} onSaved={() => {}} />
   </QueryClientProvider>);
   expect(html).toContain("Repair of " + source.name);
   expect(html).toContain("Changed fields · amount");
@@ -89,7 +92,7 @@ it("keeps actions, inputs and business checks when only the starting state needs
   const repaired = reviewedScenario(module, plan, name, feature, start, plan.values, template);
   expect(repaired).toEqual({ ...original, name, id: "draft-only", requires });
   const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
-    <ScenarioAssistant proposal={proposal} module={module} serial={null} busy={false} onClose={() => {}} onSaved={() => {}} />
+    <ScenarioAssistant serial={null} proposal={proposal} module={module} busy={false} onClose={() => {}} onSaved={() => {}} />
   </QueryClientProvider>);
   expect(html).toContain("Changed fields · Starting state.");
   expect(html).toContain("Within 25000 ms");
@@ -112,7 +115,7 @@ it("requires a current local approval to change routing and run a separate case"
   expect(proposalView(selection, []).showCoverage).toBe(true);
   expect(proposalView({ kind: "catalog", id: module.file }, []).showCoverage).toBe(false);
   const render = () => renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
-    <ScenarioAssistant proposal={proposal} module={module} serial={null} busy={false} onClose={() => {}} onSaved={() => {}} />
+    <ScenarioAssistant serial={null} proposal={proposal} module={module} busy={false} onClose={() => {}} onSaved={() => {}} />
   </QueryClientProvider>);
   const html = render();
   expect(html).toContain("Approve repair &amp; run");

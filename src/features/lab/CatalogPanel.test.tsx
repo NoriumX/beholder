@@ -29,6 +29,12 @@ function render(module: CatalogModule, serial: string | null, map?: ScreenMap, r
 }
 
 describe("Lab catalog", () => {
+  it("offers manual composition without a prompt or local text interpreter", async () => {
+    const html = render(await shop(), null);
+    expect(html).toContain("Compose scenario");
+    expect(html).not.toMatch(/Describe scenario|Build plan|Draft from action names/);
+  });
+
   it("offers only independently schedulable profiles alongside a draft", async () => {
     const module = await shop();
     module.regressions = [module.scenarios[0].id];

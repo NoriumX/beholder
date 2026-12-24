@@ -965,9 +965,9 @@ export function LabView() {
       {newModule && <NewModule modules={modules} onClose={() => setNewModule(false)} onCreated={(id) => { setNewModule(false); setSelection({ kind: "catalog", id }); }} />}
       {compose && selection?.kind === "compose" ? (
         <ScenarioAssistant key={compose.file} module={compose} serial={serial} busy={proposalBusy(data)}
-          templateId={selection.template} suggestion={selection.suggestion} description={selection.description} backLabel="Back to Lab" onClose={home}
+          templateId={selection.template} suggestion={selection.suggestion} backLabel="Back to Lab" onClose={home}
           onSaved={(scenario) => {
-            setOverview({ ...overview, dir: data.dir, file: compose.file, scenario, page: "canvas", text: "" });
+            setOverview({ ...overview, dir: data.dir, file: compose.file, scenario, page: "canvas" });
             setSelection({ kind: "catalog", id: compose.file, scenario });
           }} />
       ) : pending && owner && owner.revision === pending.draft.revision ? (
