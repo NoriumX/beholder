@@ -27,7 +27,7 @@ function CellMark({ state }: { state: CellState }) {
 
 function lasted(row: Row): string {
   const run = row.state === "running" || row.state === "waiting" ? null : mainCell(row)?.run;
-  return run ? seconds(run.durationMs) : "–";
+  return run?.durationMs ? seconds(run.durationMs) : "–";
 }
 
 export function LabList({ lab, groups, columns, open, onOpen }: {

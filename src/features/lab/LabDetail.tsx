@@ -151,7 +151,7 @@ export function LabDetail({ lab, row, column, busy, onClose, onRun }: { lab: Nam
         )}
         {run && <Steps run={run} />}
         <div className="flex items-center gap-2 text-muted">
-          <span className="min-w-0 flex-1 truncate">{run ? `Ran ${when(run.startedAt)}${run.device ? ` on ${run.device}` : ""}` : ""}</span>
+          <span className="min-w-0 flex-1 truncate">{run?.durationMs ? `Ran ${when(run.startedAt)}${run.device ? ` on ${run.device}` : ""}` : ""}</span>
           <Button onClick={() => openLibrary(row.matrix?.test ?? row.id)}>Open in Library</Button>
         </div>
       </div>

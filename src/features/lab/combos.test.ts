@@ -100,6 +100,19 @@ describe("results per environment and profile", () => {
     expect(savedPick(lab, plan)).toEqual({ pick: { tests: plan.tests, environments: [qa], profiles: [] }, gone: ["Gone"] });
   });
 
+  it("does not keep an old pass when the device could not start this time", () => {
+    const error = "Pixel_8 closed while it was starting: no space";
+    const tests = [{ path: cart, last: null, results: [on(qa, seller, run({ startedAt: 10 })), on(qa, manager, run({ startedAt: 60 }))] }];
+    const queue = { startedAt: 50, tests: [cart], done: true, columns: both.map((c) => ({ ...c, state: "done" as const, total: 1, error })) };
+    const cells = (changed: Partial<NonNullable<Lab["queue"]>>) => rows({ tests, queue: { ...queue, ...changed } })[0].cells;
+    const [missed, ran] = cells({});
+    expect([missed.state, explain(missed.run!).line, ran.state]).toEqual(["blocked", `Could not start: ${error}`, "passed"]);
+    expect(cells({ tests: [pay] })[0].state).toBe("passed");
+    const columns = both.map((c) => ({ ...c, state: "waiting" as const, total: 1 }));
+    expect(cells({ columns, error: "No emulator is running" }).map((c) => c.state)).toEqual(["blocked", "passed"]);
+    expect(cells({ columns, stopped: true })[0].state).toBe("passed");
+  });
+
   it("shows the name you gave to an environment or a profile", () => {
     const renamed = { ...lab, environments: [{ file: qa, app: "shop", name: "Shop without stock" }, lab.environments![1]], profiles: [{ file: seller, name: "Ana" }] };
     expect([columnTitle(renamed, both[0]), columnTitle(renamed, both[1])]).toEqual(["Shop without stock, Ana", "Shop without stock, Manager MX"]);
