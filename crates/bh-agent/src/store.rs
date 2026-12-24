@@ -508,6 +508,7 @@ pub struct AgentStore {
     ui_tree_reader: Mutex<Option<UiTreeReader>>,
     lab_dir: Mutex<Option<LabDir>>,
     lab_runs: Mutex<Vec<(String, Value)>>,
+    lab_queue: Mutex<Value>,
     recent_lab_runs: Mutex<VecDeque<Value>>,
     screenmap_source: Mutex<Option<SourceRead>>,
     screenmap_dir: Mutex<Option<PathBuf>>,
@@ -537,6 +538,7 @@ impl AgentStore {
             ui_tree_reader: Mutex::new(None),
             lab_dir: Mutex::new(None),
             lab_runs: Mutex::new(Vec::new()),
+            lab_queue: Mutex::new(Value::Null),
             recent_lab_runs: Mutex::new(VecDeque::new()),
             screenmap_source: Mutex::new(None),
             screenmap_dir: Mutex::new(None),
@@ -615,6 +617,31 @@ impl AgentStore {
             .or(if runs.is_empty() { None } else { Some(0) })
             .map_or(Value::Null, |i| listed[i].clone());
         lab["runs"] = Value::Array(listed);
+        drop(runs);
+        let queue = self.lab_queue.lock().unwrap_or_else(|e| e.into_inner());
+        if queue.is_object() {
+            lab["queue"] = queue.clone();
+        }
+    }
+
+    pub fn start_lab_queue(&self, queue: Value) -> Result<(), String> {
+        let mut current = self.lab_queue.lock().unwrap_or_else(|e| e.into_inner());
+        if self.active_lab_runs() > 0 || current.is_object() && current["done"] != true {
+            return Err("Lab is already running tests. Stop it or wait for it to finish.".into());
+        }
+        *current = queue;
+        Ok(())
+    }
+
+    pub fn update_lab_queue(&self, update: impl FnOnce(&mut Value)) {
+        let mut queue = self.lab_queue.lock().unwrap_or_else(|e| e.into_inner());
+        if queue.is_object() {
+            update(&mut queue);
+        }
+    }
+
+    pub fn lab_queue_stopped(&self) -> bool {
+        self.lab_queue.lock().unwrap_or_else(|e| e.into_inner())["stopped"] == true
     }
 
     pub fn try_start_lab_run(&self, serial: Option<&str>, running: Value) -> Result<(), String> {
@@ -723,6 +750,9 @@ impl AgentStore {
     }
 
     pub fn stop_lab_runs(&self, serial: Option<&str>) -> Result<Vec<u32>, String> {
+        if serial.is_none() {
+            self.update_lab_queue(|queue| if queue["done"] != true { queue["stopped"] = Value::Bool(true) });
+        }
         let mut runs = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
         if serial.is_some_and(|s| s.trim().is_empty()) {
             return Err("pass a nonempty device serial".into());
@@ -1782,6 +1812,28 @@ mod tests {
         s.finish_lab_run("b");
         s.try_start_lab_run(Some("a"), run(json!({ "exclusive": true }))).unwrap();
         assert!(s.try_start_lab_run(Some("b"), run(json!({}))).is_err());
+    }
+
+    #[test]
+    fn a_lab_queue_waits_for_an_idle_lab_and_stops_with_every_run() {
+        let store = AgentStore::new(AgentLimits::default());
+        store.set_lab_dir(|| Some(std::path::PathBuf::from("/nowhere")));
+        assert!(store.lab_progress().unwrap()["queue"].is_null());
+        store.try_start_lab_run(Some("a"), json!({})).unwrap();
+        assert!(store.start_lab_queue(json!({ "columns": [{}] })).is_err());
+        store.finish_lab_run("a");
+        store.start_lab_queue(json!({ "columns": [{}] })).unwrap();
+        assert!(store.start_lab_queue(json!({})).is_err());
+        store.try_start_lab_run(Some("a"), json!({})).unwrap();
+        store.stop_lab_runs(Some("a")).unwrap();
+        assert!(!store.lab_queue_stopped());
+        store.stop_lab_runs(None).unwrap();
+        assert!(store.lab_queue_stopped());
+        store.update_lab_queue(|queue| queue["done"] = json!(true));
+        store.finish_lab_run("a");
+        assert_eq!(store.lab_progress().unwrap()["queue"]["stopped"], true);
+        store.start_lab_queue(json!({ "columns": [] })).unwrap();
+        assert!(!store.lab_queue_stopped());
     }
 
     #[test]

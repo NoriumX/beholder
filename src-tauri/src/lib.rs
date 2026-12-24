@@ -334,6 +334,7 @@ pub fn run() {
             commands::lab::catalog::lab_catalog_run,
             commands::lab::lab_run,
             commands::lab::lab_run_parallel,
+            commands::lab::queue::lab_run_columns,
             commands::canvas::canvas_devices,
             commands::canvas::canvas_frame,
             commands::canvas::canvas_observe,

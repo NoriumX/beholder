@@ -11,6 +11,7 @@ use tauri::{Emitter, Manager, State};
 pub mod catalog;
 mod context;
 mod fresh;
+pub mod queue;
 pub mod replay;
 mod resources;
 
@@ -414,7 +415,7 @@ impl Drop for RunMocks<'_> {
     }
 }
 
-async fn begin(app: tauri::AppHandle, state: &AppState, store: Arc<AgentStore>, dir: PathBuf, mut plans: Vec<Plan>) -> Result<(), String> {
+async fn begin(app: tauri::AppHandle, state: &AppState, store: Arc<AgentStore>, dir: PathBuf, mut plans: Vec<Plan>) -> Result<Vec<std::thread::JoinHandle<()>>, String> {
     let lab = configured_lab(&app)?;
     for job in plans.iter_mut().flat_map(|p| &mut p.jobs) {
         configure_job(&dir, job, &lab)?;
@@ -439,10 +440,9 @@ async fn begin(app: tauri::AppHandle, state: &AppState, store: Arc<AgentStore>, 
             .map(|plan| needs_capture(&plan.base, &plan.jobs) && leases.acquire(&state.routes, &plan.base.routes).is_ok())
             .collect::<Vec<bool>>()
     };
-    for (plan, held) in plans.into_iter().zip(held) {
-        launch_jobs(app.clone(), store.clone(), dir.clone(), runner.clone(), plan.jobs, plan.serial, plan.base, None, held);
-    }
-    Ok(())
+    Ok(plans.into_iter().zip(held)
+        .map(|(plan, held)| launch_jobs(app.clone(), store.clone(), dir.clone(), runner.clone(), plan.jobs, plan.serial, plan.base, None, held))
+        .collect())
 }
 
 fn plan_error(plan: &Plan, error: String) -> String {
@@ -473,7 +473,7 @@ pub async fn lab_run(
     let dir = lab_dir(&store)?;
     let serial = serial.filter(|s| !s.is_empty());
     let plan = plan_run(&dir, RunRequest { matrix, matrices, suite, test, rows, serial, options, environment, profile, allow_writes })?;
-    begin(app, &state, store, dir, vec![plan]).await
+    begin(app, &state, store, dir, vec![plan]).await.map(drop)
 }
 
 #[tauri::command]
@@ -520,7 +520,7 @@ pub async fn lab_run_parallel(
             return Err(format!("{serial}: clean emulator and catalog runs need the whole app to themselves; run them alone"));
         }
     }
-    begin(app, &state, store, dir, plans).await
+    begin(app, &state, store, dir, plans).await.map(drop)
 }
 
 #[derive(Debug, Deserialize)]
@@ -612,7 +612,7 @@ fn launch_jobs(
     base: RunOptions,
     previous: Option<std::collections::HashSet<String>>,
     routes_held: bool,
-) {
+) -> std::thread::JoinHandle<()> {
     let exclusive = is_exclusive(&base, &jobs);
     std::thread::spawn(move || {
         let store = LabSlot::new(store, serial.as_deref());
@@ -683,7 +683,7 @@ fn launch_jobs(
             });
         }
         store.finish();
-    });
+    })
 }
 
 fn setup_out(dir: &Path, setup: &str, serial: Option<&str>) -> PathBuf {
@@ -815,7 +815,7 @@ fn execute(
     let avd = some(&base.avd).filter(|avd| !chosen_avd.as_deref().is_some_and(|name| same_avd(name, avd)));
     if let (Some(avd), Some(runner)) = (avd, &runner) {
         phase(store, format!("Booting {avd}"));
-        let booted = boot_avd(app, store, runner, avd)?;
+        let booted = boot_avd(app, &|| stopped(store), runner, avd)?;
         if store.device_taken(&booted) {
             return Err(format!("{booted} is already used by another lab run"));
         }
@@ -1557,14 +1557,14 @@ fn emulator_serial(runner: &Arc<RealRunner>, avd: &str) -> Option<String> {
         .map(|d| d.serial)
 }
 
-fn boot_avd(app: &tauri::AppHandle, store: &LabSlot, runner: &Arc<RealRunner>, avd: &str) -> Result<String, String> {
+fn boot_avd(app: &tauri::AppHandle, stopped: &dyn Fn() -> bool, runner: &Arc<RealRunner>, avd: &str) -> Result<String, String> {
     if emulator_serial(runner, avd).is_none() {
         let sdk = RealSdkRunner::discover().map_err(|e| e.to_string())?;
         bh_device::launch_emulator_detached(&sdk, avd, super::devices::emulator_gpu(app)?).map_err(|e| e.to_string())?;
     }
     let start = std::time::Instant::now();
     loop {
-        if stopped(store) {
+        if stopped() {
             return Err("stopped".into());
         }
         if let Some(serial) = emulator_serial(runner, avd) {
