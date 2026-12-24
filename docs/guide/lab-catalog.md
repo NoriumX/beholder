@@ -4,13 +4,15 @@ A catalog module groups reusable actions and scenarios for one Android app. A sc
 
 ## Lab overview
 
+This page covers the **Library** of Lab. Open it from the three dots in [Lab](./lab). **Back to Lab** returns to your tests.
+
 Open **Set up Lab** to check your device, Argent, folder, app build and service routes. A route listed in a file still needs a service check. Choose a module and select **Connect & check services** to verify its targets and fixture before navigation.
 
 **Start** shows saved scenarios for the selected module. Choose **View steps** to inspect a case or **Compose scenario** to select actions manually. For a request in your own words, ask a [connected agent](./agent-bridge#connect-a-lab-client) to propose a case. Check its steps under **Agent review**. **Customize** controls which panels appear on Start. Expand **Testing tools** for Screen Map, Network, SQLite, routes and APKs.
 
 **Results** shows the latest verdict per case. **Needs review** groups failed, blocked, mixed and outdated results. Filter by name or group and open a case to inspect its evidence. **Coverage & performance** compares runs under matching conditions.
 
-**Library** contains suites, environments, tests and the action catalog. Use [Live devices](./emulators#compare-screens-in-canvas) to compare screens, then choose **Open Lab** to resume your draft or selected step in the same session.
+**Library** contains suites, environments, tests and the action catalog. **Live devices** opens the [canvas](./lab#canvas) to compare screens.
 
 Choose **View steps** on a saved scenario or select a module and scenario in **Scenario canvas**. Drag the background to pan, zoom to inspect a path and select a node to see its transition. **Review run settings** opens the scenario in the catalog. Check the target and services there before running. **Use as template** copies the path, inputs and matching expectations for review. Saving creates a separate scenario. Draft-only repairs stay in their original approval flow.
 
@@ -975,7 +977,7 @@ For command-line launches without this section, set `ADB_SERVER_SOCKET` to `tcp:
 
 Keep this file outside the repository. Use the dedicated server's `adb devices -l` output and verify each AVD with `adb -s SERIAL emu avd name` and `adb -s SERIAL emu avd id`. Update the file after every restart. The four-device checkout uses a separate manifest.
 
-Open **Lab → Start → Practice → Synthetic checkout** or choose **Synthetic checkout** in **Live devices**. Select **Refresh devices** after updating the fleet. Confirm the two serials before choosing **Run both devices**. Each row follows the emulator connection, sign-in, catalog and payment preview. Select any node to inspect its checks. Use the stop control on a device to cancel just its run.
+Open **Lab → Start → Practice → Synthetic checkout**. Select **Refresh devices** after updating the fleet. Confirm the two serials before choosing **Run both devices**. Each row follows the emulator connection, sign-in, catalog and payment preview. Select any node to inspect its checks. Use the stop control on a device to cancel just its run.
 
 **Both previews verified** requires overlapping sessions, four matched receipts and no outstanding work. A stopped device leaves the pair incomplete even when its peer passes. Expand **Run folder** to locate the independent results and shared counters in `summary.json`. This control exercises the service through Android shell clients. It never installs an APK or submits an order.
 
@@ -1073,7 +1075,7 @@ Lab checks the source and target again before starting. A different trace, manif
 
 ### Restore a state on the canvas
 
-1. Open **Lab → Library → Restore state** or **Live devices → Restore state**. Choose **Open run folder** and select the original checkout folder. Use the folder containing the trace and the matching `.draft.json` file.
+1. Open **Lab → Library → Restore state**. Choose **Open run folder** and select the original checkout folder. Use the folder containing the trace and the matching `.draft.json` file.
 2. Choose **Source run**. The canvas shows the saved draft and the original path to payment. Open any recorded node to see the full frame, SQLite count and request status. Without a private fleet, the inspector stays in review mode.
 3. Under **Continue with**, keep the same case or choose a compatible branch. For example, choose **Standard checkout** as the source and **Connection loss** as the continuation. A dashed line marks the plan. No input has been sent yet.
 4. Review the named emulator and transport. **Confirm restore** restarts the test app and sends live taps. **Stop restore** requests cancellation before the next action. Wait for the active driver call to finish.
