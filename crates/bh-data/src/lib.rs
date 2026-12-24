@@ -180,7 +180,7 @@ impl Entry {
 }
 
 impl Answer {
-    fn mock(&self, base: Option<&Answer>) -> Result<Mock, String> {
+    pub fn mock(&self, base: Option<&Answer>) -> Result<Mock, String> {
         let mut then = Vec::new();
         for reply in &self.then {
             if !reply.base {
@@ -207,6 +207,29 @@ impl Answer {
         };
         mock.validate()?;
         Ok(mock)
+    }
+}
+
+fn text(body: &Value) -> String {
+    serde_json::to_string_pretty(body).unwrap_or_default()
+}
+
+impl From<&Mock> for Answer {
+    fn from(mock: &Mock) -> Self {
+        let reply = |r: &bh_proxy::Reply| Reply { status: r.status, json: text(&r.body), lost: r.lost, base: false };
+        Answer {
+            id: mock.id.clone(),
+            method: mock.method.clone(),
+            path: mock.path.clone(),
+            query: mock.query.clone(),
+            host: mock.host.clone(),
+            body_contains: mock.body_contains.clone(),
+            status: mock.status,
+            json: text(&mock.body),
+            lost: mock.lost,
+            then: mock.then.iter().map(reply).collect(),
+            enabled: mock.enabled,
+        }
     }
 }
 

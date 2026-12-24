@@ -14,6 +14,7 @@ pub mod export;
 pub mod host_rules;
 pub mod lab;
 pub mod lab_history;
+pub mod mocks;
 pub mod restore;
 pub mod routes;
 pub mod share;

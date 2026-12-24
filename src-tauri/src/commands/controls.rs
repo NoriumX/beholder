@@ -20,7 +20,7 @@ impl ReportWindow {
 
 const MOCKS_FILE: &str = "mocks.json";
 
-fn change_mocks<T>(app: &tauri::AppHandle, state: &AppState, change: impl FnOnce(&mut Vec<bh_proxy::ActiveMock>) -> Result<T, String>) -> Result<T, String> {
+pub(super) fn change_mocks<T>(app: &tauri::AppHandle, state: &AppState, change: impl FnOnce(&mut Vec<bh_proxy::ActiveMock>) -> Result<T, String>) -> Result<T, String> {
     let path = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join(MOCKS_FILE);
     let mut table = state.routes.write().map_err(|e| e.to_string())?;
     let result = change(&mut table.mocks)?;
@@ -63,6 +63,7 @@ pub fn connect(app: &tauri::AppHandle) {
                 Action::CreateAvd | Action::CopyAvd | Action::LaunchAvd => Some("avds"),
                 Action::HostSet => Some("host-rules"),
                 Action::ApkInstall => Some("console-apps"),
+                Action::MockSet | Action::MockEnable | Action::MockRemove => Some("mocks"),
                 _ => None,
             };
             if let Some(key) = resource {

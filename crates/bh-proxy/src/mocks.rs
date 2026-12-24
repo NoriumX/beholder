@@ -189,6 +189,9 @@ pub fn remove(mocks: &mut Vec<ActiveMock>, id: Option<&str>) -> usize {
 pub fn set_enabled(mocks: &mut [ActiveMock], id: &str, enabled: bool) -> Result<(), String> {
     let entry = mocks.iter_mut().find(|m| m.mock.id == id).ok_or("Unknown mock id")?;
     entry.mock.enabled = enabled;
+    if enabled {
+        entry.hits.store(0, Ordering::Relaxed);
+    }
     Ok(())
 }
 
@@ -406,5 +409,17 @@ mod tests {
         let mock: Mock = serde_json::from_value(json!({"id":"a","method":"POST","path":"/a","body_contains":"x","body":{"ok":true}})).unwrap();
         assert_eq!((mock.status, mock.enabled, mock.body_contains.as_deref()), (200, true, Some("x")));
         assert!(serde_json::from_value::<Mock>(json!({"id":"a","method":"POST","path":"/a","extra":1})).is_err());
+    }
+
+    #[test]
+    fn turning_a_mock_on_starts_its_answers_again() {
+        let failing = Mock { status: 500, then: vec![Reply { status: 200, body: Value::Null, lost: false }], ..mock("a", "/a", None) };
+        let mut mocks = Vec::new();
+        put(&mut mocks, failing).unwrap();
+        let ask = |mocks: &[ActiveMock]| reply(mocks, "POST", "x", "/a", b"", NaiveDate::default()).unwrap().status;
+        assert_eq!((ask(&mocks), ask(&mocks), ask(&mocks)), (500, 200, 200));
+        set_enabled(&mut mocks, "a", false).unwrap();
+        set_enabled(&mut mocks, "a", true).unwrap();
+        assert_eq!((ask(&mocks), ask(&mocks)), (500, 200));
     }
 }

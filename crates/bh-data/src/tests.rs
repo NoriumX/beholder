@@ -183,3 +183,34 @@ fn refuses_edits_that_would_break_a_file() {
     save_answer(&folder.0, None, &answer("quoted", quoted)).unwrap();
     assert_eq!(load(&folder.0).base[0].json, quoted);
 }
+
+#[test]
+fn a_mock_survives_the_trip_to_text_and_back() {
+    let mock = Mock {
+        then: vec![bh_proxy::Reply { status: 200, body: json!({"id": 9007199254740993u64}), lost: false }, bh_proxy::Reply { status: 200, body: Value::Null, lost: true }],
+        query: [("page".to_string(), "2".to_string())].into(),
+        host: Some("api.example.test".into()),
+        body_contains: Some("Ana".into()),
+        enabled: false,
+        ..answer("orders", r#"{"total":420.5,"note":null}"#).mock(None).unwrap()
+    };
+    let shown = Answer::from(&mock);
+    assert!(shown.then[0].json.contains("9007199254740993"));
+    assert_eq!(shown.mock(None).unwrap(), mock);
+}
+
+#[test]
+fn takes_what_the_mock_form_sends() {
+    let sent = json!({
+        "id": "v1-orders", "method": "GET", "path": "/v1/orders", "query": {}, "host": null, "body_contains": null,
+        "status": 500, "json": "{}", "lost": false, "enabled": true,
+        "then": [{ "status": 200, "json": "{\"orders\": []}", "lost": false, "base": false }]
+    });
+    let mock = serde_json::from_value::<Answer>(sent.clone()).unwrap().mock(None).unwrap();
+    assert_eq!((mock.status, &mock.then[0].body), (500, &json!({"orders": []})));
+    let mut offline = sent;
+    offline["json"] = json!("");
+    offline["lost"] = json!(true);
+    offline["then"] = json!([]);
+    assert!(serde_json::from_value::<Answer>(offline).unwrap().mock(None).unwrap().lost);
+}
