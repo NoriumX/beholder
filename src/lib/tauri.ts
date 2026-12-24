@@ -1,8 +1,9 @@
 import { createRoutesMock, ROUTE_MOCK_COMMANDS } from "./mock";
 import { browserMocks, MOCK_COMMANDS } from "../features/mocks/browser";
+import { browserLab, demoLab, demoQueue, LAB_DEMO_COMMANDS, stopDemo } from "../features/lab/browser";
 import type { AvdInfo } from "../store/types";
 import type { DeviceSession } from "../queries/deviceSessions";
-import type { LabRunning, LabTest } from "../features/lab/types";
+import type { Lab, LabRunning, LabTest } from "../features/lab/types";
 import type { CatalogAction, CatalogModule, CatalogScenario } from "../features/lab/catalog";
 import type { MapTestStep } from "../features/screenmap/testPath";
 
@@ -147,7 +148,7 @@ function mockProgress() {
   return { dir: "/Users/me/e2e-lab", runs, running: runs[0] ?? null };
 }
 
-function mockLab() {
+function mockLab(): Lab {
   const step = (index: number, kind: string, target: string, durationMs: number, shutdown = false) => ({
     index,
     kind,
@@ -232,6 +233,7 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
   if (cmd === "screenmap_set_recording") mockMapped = args?.enabled ? String(args.serial) : null;
   if (ROUTE_MOCK_COMMANDS.includes(cmd)) return routesMock.invoke(cmd, args) as Promise<T>;
   if (MOCK_COMMANDS.includes(cmd)) return browserMocks(cmd, args) as Promise<T>;
+  if (LAB_DEMO_COMMANDS.includes(cmd)) return browserLab(cmd, args ?? {}, mockLab()) as T;
   switch (cmd) {
     case "device_sessions":
       return (await mockDeviceSessions()) as T;
@@ -274,9 +276,14 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
         ],
       } as T;
     case "lab_read":
-      return mockLab() as T;
+      return demoLab(mockLab()) as T;
     case "lab_progress":
-      return mockProgress() as T;
+    {
+      const { runs, running, dir } = mockProgress();
+      const demo = demoQueue();
+      const all = [...runs, ...demo.runs];
+      return { dir, runs: all, running: running ?? all[0] ?? null, queue: demo.queue } as T;
+    }
     case "lab_run":
     case "lab_run_parallel": {
       const plans = (args?.assignments ?? [args]) as { serial: string | null; suite?: string; matrices?: string[]; test?: string; matrix?: string }[];
@@ -290,6 +297,7 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       return undefined as T;
     }
     case "lab_stop":
+      stopDemo();
       mockRuns = mockRuns.filter((run) => args?.serial && run.serial !== args.serial);
       return undefined as T;
     case "lab_catalog_create": {
