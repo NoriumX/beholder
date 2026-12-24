@@ -31,6 +31,7 @@ export interface ConsoleState {
   setRegex: (r: string) => void;
   setColumns: (patch: Partial<ConsoleColumns>) => void;
   setAppFilter: (app: AppFilter | null) => void;
+  follow: (serial: string, running?: boolean) => void;
   start: (serial: string, buffers: string[]) => void;
   stop: () => void;
   ingest: (events: ConsoleEvent[]) => void;
@@ -52,7 +53,7 @@ function ringCap(): number {
   return useTraffic.getState().uiConfig?.console?.ring_lines ?? DEFAULT_RING_LINES;
 }
 
-export const useConsole = create<ConsoleState>((set) => ({
+export const useConsole = create<ConsoleState>((set, get) => ({
   lines: [],
   counts: { lines: 0, errors: 0, warns: 0, crashes: 0 },
   status: "Stopped",
@@ -107,8 +108,16 @@ export const useConsole = create<ConsoleState>((set) => ({
     set({ appFilter: app });
     pushFilter();
   },
+  follow: (serial, running) => {
+    const previous = get().serial;
+    set({ serial, running: running ?? get().running });
+    if (previous == null || previous === serial) return;
+    get().clear();
+    set({ observedTags: [] });
+    if (get().appFilter) get().setAppFilter(null);
+  },
   start: (serial, buffers) => {
-    set({ serial });
+    get().follow(serial);
     invoke("console_start", { serial, buffers }).catch(() => {});
   },
   stop: () => {

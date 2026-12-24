@@ -202,3 +202,25 @@ it("updates severity counts as the ring drops lines and gaps", () => {
   clear();
   expect(useConsole.getState().counts).toEqual({ lines: 0, crashes: 0, errors: 0, warns: 0 });
 });
+
+describe("moving to another device", () => {
+  function reading(serial: string) {
+    useConsole.getState().start(serial, ["main"]);
+    useConsole.getState().ingest([{ Status: "Streaming" }, { Line: line({ tag: "A" }) }]);
+    useConsole.getState().setAppFilter({ package: "com.demo.shop", pid: 100 });
+  }
+
+  it("drops the logs, tags and app filter of the previous device", () => {
+    reading("emulator-5554");
+    useConsole.getState().start("emulator-5556", ["main"]);
+    expect(useConsole.getState()).toMatchObject({ serial: "emulator-5556", lines: [], observedTags: [], appFilter: null, counts: { lines: 0 } });
+    expect(invoke).toHaveBeenCalledWith("console_set_filter", { filter: { pid: null, min_level: null, tags: [] } });
+  });
+
+  it("keeps them when the same device starts again", () => {
+    reading("emulator-5554");
+    useConsole.getState().start("emulator-5554", ["crash"]);
+    expect(useConsole.getState().lines).toHaveLength(1);
+    expect(useConsole.getState().appFilter?.pid).toBe(100);
+  });
+});
