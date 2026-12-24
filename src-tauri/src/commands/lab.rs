@@ -954,7 +954,9 @@ fn run_jobs(
         let (report, error) = match outcome {
             Ok(report) => (report, None),
             Err(JobError::Fatal(error)) => {
+                write_fatal(&job.out, &error, began, &context);
                 record(store, job, false, Some(&error));
+                merge_variant(&jobs[..=index], index);
                 let _ = bh_agent::lab::log_run(dir, &history_entry(job, &Value::Null, serial, began, now_ms(), &context, Some("unknown")));
                 return Err(error);
             }
@@ -1412,6 +1414,13 @@ fn write_unrun(out: &Path, error: &str, began: u64, context: &RunContext) {
     run["runContext"] = json!(context);
     if std::fs::create_dir_all(out).is_ok() {
         let _ = std::fs::write(out.join("run.json"), serde_json::to_string_pretty(&run).unwrap_or_default());
+    }
+}
+
+fn write_fatal(out: &Path, error: &str, began: u64, context: &RunContext) {
+    let saved = std::fs::read_to_string(out.join("run.json")).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    if saved.is_none_or(|run| run["startedAt"].as_f64().is_some_and(|at| at < began as f64)) {
+        write_unrun(out, error, began, context);
     }
 }
 
@@ -2255,5 +2264,22 @@ mod tests {
         assert_eq!(run["steps"][0]["reason"], "binary_range (CodePush): no captured response");
         assert_eq!(run["runContext"], json!(context));
         let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn a_fatal_error_replaces_the_old_result_but_not_the_report_of_the_same_run() {
+        let out = std::env::temp_dir().join(format!("bh-fatal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).unwrap();
+        let context = RunContext::new(&out, "test.yaml");
+        let file = out.join("run.json");
+        let saved = || serde_json::from_str::<Value>(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        std::fs::write(&file, json!({ "ok": true, "startedAt": 900 }).to_string()).unwrap();
+        write_fatal(&out, "install failed", 1000, &context);
+        assert_eq!((&saved()["ok"], &saved()["steps"][0]["reason"]), (&json!(false), &json!("install failed")));
+        std::fs::write(&file, json!({ "ok": false, "startedAt": 1200, "guard": ["POST /orders"] }).to_string()).unwrap();
+        write_fatal(&out, "a request was blocked", 1000, &context);
+        assert_eq!(saved()["guard"], json!(["POST /orders"]));
+        std::fs::remove_dir_all(&out).unwrap();
     }
 }

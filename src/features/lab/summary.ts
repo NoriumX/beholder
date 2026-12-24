@@ -23,8 +23,7 @@ export function verdict(run?: LabRun | null): Verdict {
 const ROW_STATES: Record<Verdict, RowState> = { passed: "pass", failed: "fail", blocked: "fail", stale: "never", untested: "never" };
 
 export function lastVerdict(run?: LabRun | null): Verdict {
-  const state = verdict(run);
-  return state === "stale" && !run?.ok ? "failed" : state;
+  return verdict(run && !run.ok ? { ...run, revisionMatches: undefined } : run);
 }
 
 function lastState(run?: LabRun | null): RowState {

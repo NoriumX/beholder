@@ -83,6 +83,12 @@ describe("results per environment and profile", () => {
     expect(rows({ runs }, other)[0].cells.map((c) => c.state)).toEqual(["passed", "running"]);
   });
 
+  it("does not call a stopped test failed after its file changes", () => {
+    const stopped = run({ ok: false, passed: 0, skipped: 1, revisionMatches: false, steps: [step(0, { kind: "interrupted", status: "skip", reason: "Stopped by user" })] });
+    const [row] = rows({ tests: [{ path: cart, last: stopped, results: [on(qa, seller, stopped)] }, ...lab.tests.slice(1)] }, [both[0]]);
+    expect([row.state, happened(row)]).toEqual(["blocked", "Stopped before it finished"]);
+  });
+
   it("names the variant that failed", () => {
     const [row] = rows({}, alone, OTHER);
     expect([row.state, row.cells[0].variant, happened(row)]).toEqual(["failed", "big-one", "Big one: Failed"]);

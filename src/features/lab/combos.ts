@@ -227,7 +227,7 @@ export function explain(run: LabRun): Problem {
   const request = bad ? { line: bad, mock: source?.mocks?.[bad] } : null;
   const line = run.guard?.length ? `Blocked ${run.guard[0]}`
     : run.evidence?.crashes?.length ? "The app crashed"
-    : run.attempt?.status === "stopped" ? "Stopped before it finished"
+    : run.attempt?.status === "stopped" || run.steps?.some((s) => s.kind === "interrupted") ? "Stopped before it finished"
     : step ? reasonLine(step)
     : run.attempt?.error ?? (run.skipped ? "Skipped because an earlier test failed" : "Failed");
   return { line, step, request };
