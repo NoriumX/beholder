@@ -645,7 +645,7 @@ impl AgentStore {
     }
 
     pub fn try_start_lab_run(&self, serial: Option<&str>, running: Value) -> Result<(), String> {
-        start_lab_run(&mut self.lab_runs.lock().unwrap_or_else(|e| e.into_inner()), serial, running)
+        self.try_start_lab_runs(vec![(serial.map(str::to_owned), running)])
     }
 
     pub fn require_exclusive_lab_run(&self, key: &str) -> Result<(), String> {
@@ -659,6 +659,10 @@ impl AgentStore {
     }
 
     pub fn try_start_lab_runs(&self, starts: Vec<(Option<String>, Value)>) -> Result<(), String> {
+        let queue = self.lab_queue.lock().unwrap_or_else(|e| e.into_inner());
+        if queue.is_object() && queue["done"] != true && starts.iter().any(|(_, running)| running["column"].is_null()) {
+            return Err("Lab is already running tests. Stop it or wait for it to finish.".into());
+        }
         let mut guard = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
         let mut staged = guard.clone();
         for (serial, running) in starts {
@@ -1824,7 +1828,8 @@ mod tests {
         store.finish_lab_run("a");
         store.start_lab_queue(json!({ "columns": [{}] })).unwrap();
         assert!(store.start_lab_queue(json!({})).is_err());
-        store.try_start_lab_run(Some("a"), json!({})).unwrap();
+        assert!(store.try_start_lab_run(Some("b"), json!({})).is_err());
+        store.try_start_lab_run(Some("a"), json!({ "column": {} })).unwrap();
         store.stop_lab_runs(Some("a")).unwrap();
         assert!(!store.lab_queue_stopped());
         store.stop_lab_runs(None).unwrap();
@@ -1832,6 +1837,8 @@ mod tests {
         store.update_lab_queue(|queue| queue["done"] = json!(true));
         store.finish_lab_run("a");
         assert_eq!(store.lab_progress().unwrap()["queue"]["stopped"], true);
+        store.try_start_lab_run(Some("b"), json!({})).unwrap();
+        store.finish_lab_run("b");
         store.start_lab_queue(json!({ "columns": [] })).unwrap();
         assert!(!store.lab_queue_stopped());
     }

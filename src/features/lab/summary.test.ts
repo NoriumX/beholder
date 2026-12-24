@@ -258,6 +258,11 @@ describe("concurrent runs", () => {
     expect(isBusyOn(lab, null)).toBe(true);
   });
 
+  it("is busy everywhere while a queue is getting its devices ready", () => {
+    const queue = { startedAt: 1, tests: [], columns: [], done: false };
+    expect([isBusyOn({ running: null, runs: [], queue }, "emulator-5560"), isBusyOn({ running: null, runs: [], queue: { ...queue, done: true } }, "emulator-5560")]).toEqual([true, false]);
+  });
+
   it("is busy everywhere while an exclusive run is active", () => {
     expect(isBusyOn({ running: null, runs: [{ ...base, serial: "emulator-5554", exclusive: true }] }, "emulator-5560")).toBe(true);
     expect(isBusyOn({ running: null, runs: [{ ...base, serial: "emulator-5554", profile: "Lab" }] }, "emulator-5560")).toBe(true);

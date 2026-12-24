@@ -148,8 +148,8 @@ export function pickRun(lab: Pick<Lab, "runs" | "running">, matrix?: string | nu
   return lab.runs.find((r) => isRunActive(r) && matches(r)) ?? lab.runs.find(matches) ?? null;
 }
 
-export function isBusyOn(lab: Pick<Lab, "runs" | "running">, serial: string | null): boolean {
-  return activeRuns(lab).some((r) => !serial || r.exclusive || r.profile || !r.serial || r.serial === serial);
+export function isBusyOn(lab: Pick<Lab, "runs" | "running" | "queue">, serial: string | null): boolean {
+  return Boolean(lab.queue && !lab.queue.done) || activeRuns(lab).some((r) => !serial || r.exclusive || r.profile || !r.serial || r.serial === serial);
 }
 
 export function variantValues(test: LabTest, rows: LabRow[]): LabTestValue[] {

@@ -65,9 +65,22 @@ export function LabHome() {
   if (!library) return <LabScreen key={lab.data.dir} lab={lab.data} />;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 pb-2"><Button icon={ArrowLeft} onClick={() => showLibrary(false)}>Back to Lab</Button></div>
+      <div className="flex shrink-0 items-center justify-between gap-2 pb-2">
+        <Button icon={ArrowLeft} onClick={() => showLibrary(false)}>Back to Lab</Button>
+        {lab.data.queue && !lab.data.queue.done && <StopButton lab={lab.data} label="Stop all" />}
+      </div>
       <div className="min-h-0 flex-1"><LabView /></div>
     </div>
+  );
+}
+
+function StopButton({ lab, label = "Stop" }: { lab: Lab; label?: string }) {
+  const stop = useStopLab();
+  const stopping = Boolean(lab.queue?.stopped && !lab.queue.done);
+  return (
+    <Button icon={CircleStop} disabled={stop.isPending || stopping} onClick={() => stop.mutate({}, { onError: fail("Could not stop the tests") })}>
+      {stopping ? "Stopping" : label}
+    </Button>
   );
 }
 
@@ -189,7 +202,6 @@ function LabScreen({ lab }: { lab: Lab }) {
   const groups = useMemo(() => pick.tests.map((file) => ({ file, title: suiteTitle(file), rows: rowsOf(lab, suiteItems(lab, file), columns) })), [lab, pick, columns]);
   const rows = useMemo(() => [...new Map(groups.flatMap((g) => g.rows).map((r) => [r.id, r])).values()], [groups]);
   const { start, downloading, pending } = useStart(lab, columns);
-  const stop = useStopLab();
   const busy = labBusy(lab);
   const live = progress(lab);
   const wasBusy = useRef(busy);
@@ -262,7 +274,7 @@ function LabScreen({ lab }: { lab: Lab }) {
             <MoreMenu lab={lab} />
             {!busy && <SavedMenu lab={lab} pick={pick} onPick={setStored} onSave={() => setNaming(true)} />}
             {busy ? (
-              <Button icon={CircleStop} disabled={stop.isPending || lab.queue?.stopped} onClick={() => stop.mutate({}, { onError: fail("Could not stop the tests") })}>{lab.queue?.stopped ? "Stopping" : "Stop"}</Button>
+              <StopButton lab={lab} />
             ) : (
               <Button variant="primary" icon={Play} className="whitespace-nowrap" disabled={Boolean(empty) || pending} title={columns.length > 1 ? "Each test runs once in every column" : undefined}
                 onClick={() => run(runTests(lab, pick.tests))}>

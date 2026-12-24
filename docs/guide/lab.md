@@ -51,4 +51,4 @@ The canvas only watches. Closing a device there does not stop its test. **Stop**
 
 ## Everything else
 
-The three dots open **Library**, with the suites, single tests, variants, coverage and the [action catalog](./lab-catalog).
+The three dots open **Library**, with the suites, single tests, variants, coverage and the [action catalog](./lab-catalog). While Lab runs a line of tests, Library cannot start another one. **Stop all** ends the whole line from there.
