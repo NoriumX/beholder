@@ -26,7 +26,7 @@ When `adb root` is not available, the database viewer reads through `su` on Magi
 
 ## Capture one app
 
-With the [Beholder companion app](https://github.com/JavierGaMa/BeholdersApk/releases) 0.3.0 or newer installed, pick an app under **Capture one app** in the device setup. The companion runs a local VPN scoped to that app and points it at the proxy on your Mac, so the rest of the phone is left alone and the global proxy is not touched. The phone may ask you to accept the VPN once. The app still has to trust the certificate and honor the system proxy.
+With the [Beholder companion app](https://github.com/JavierGaMa/homebrew-tap#android) 0.3.0 or newer installed, pick an app under **Capture one app** in the device setup. The companion runs a local VPN scoped to that app and points it at the proxy on your Mac, so the rest of the phone is left alone and the global proxy is not touched. The phone may ask you to accept the VPN once. The app still has to trust the certificate and honor the system proxy.
 
 ## Limits
 

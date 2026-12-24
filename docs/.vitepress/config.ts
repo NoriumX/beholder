@@ -42,6 +42,7 @@ export default defineConfig({
             { text: "Agent bridge", link: "/guide/agent-bridge" },
             { text: "Lab", link: "/guide/lab" },
             { text: "Action catalog", link: "/guide/lab-catalog" },
+            { text: "Lab validation", link: "/guide/lab-validation" },
             { text: "Lab roadmap", link: "/guide/lab-roadmap" },
             { text: "Emulator management", link: "/guide/emulators" },
             { text: "Doctor", link: "/guide/doctor" },
@@ -54,7 +55,7 @@ export default defineConfig({
     },
 
     outline: { level: [2, 3] },
-    socialLinks: [{ icon: "github", link: "https://github.com/JavierGaMa/beholder" }],
+    socialLinks: [{ icon: "github", link: "https://github.com/NoriumX/beholder" }],
 
     footer: {
       message: "Released under the MIT License.",

@@ -8,6 +8,7 @@ vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeIt
 
 const { RequestRow, RequestListHeader } = await import("./RequestRow");
 const { DetailPane } = await import("./DetailPane");
+const { copyItems } = await import("./CopyActions");
 
 function exchange(routed?: RoutedTo): HttpExchange {
   return {
@@ -61,6 +62,42 @@ describe("device column", () => {
     expect(row(exchange(), false, "Pixel 9 QA")).toContain(">Pixel 9 QA<");
     expect(renderToStaticMarkup(<RequestListHeader showDevice />)).toContain(">Device<");
     expect(renderToStaticMarkup(<RequestListHeader />)).not.toContain(">Device<");
+  });
+});
+
+describe("request inspection", () => {
+  it("shows the original URL and decoded query fields in order, including empty values", () => {
+    const ex = exchange();
+    ex.request.url = "https://api.example.com:8443/v1/orders/items?tag=red+fox&tag=a%2Bb%26c&empty=";
+    const html = detail(ex);
+    expect(html).toContain(ex.request.url.replace(/&/g, "&amp;"));
+    expect(html).toContain("Query parameters");
+    expect(html).toMatch(/>tag<.*>red fox<.*>tag<.*>a\+b&amp;c<.*>empty<.*>&quot;&quot;</);
+    expect(html).toContain('aria-label="Copy URL"');
+    expect(row(ex, true)).toContain(">?tag=red+fox&amp;tag=a%2Bb%26c&amp;empty=<");
+  });
+
+  it("opens a POST with both the query and the request body visible", () => {
+    const ex = exchange();
+    ex.request.method = "POST";
+    ex.request.url += "?view=full";
+    ex.request.body = { mime: "application/json", text: '{"qty":3}', size: 9, is_binary: false, truncated: false };
+    const html = detail(ex);
+    expect(html).toContain(">full<");
+    expect(html).toContain(">qty<");
+    expect(html).toContain('aria-label="Copy request body"');
+    expect(html).toContain(">Raw<");
+  });
+
+  it("omits query fields when the captured URL has none", () => {
+    expect(detail(exchange())).not.toContain("Query parameters");
+  });
+
+  it("does not offer to copy a binary placeholder as the request body", () => {
+    const ex = exchange();
+    ex.request.body = { mime: null, text: "8 bytes (binary)", size: 8, is_binary: true, truncated: false };
+    expect(copyItems(ex).find((item) => item.key === "request")?.disabled).toBe(true);
+    expect(detail(ex)).not.toContain('aria-label="Copy request body"');
   });
 });
 

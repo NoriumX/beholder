@@ -208,6 +208,7 @@ mod tests {
                 Action::RouteSet,
                 json!({"key":"a","enabled":false}),
             ),
+            ("routes", Action::RoutesReload, json!({})),
             (
                 "mocks",
                 Action::MockSet,

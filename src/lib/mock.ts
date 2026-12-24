@@ -569,7 +569,7 @@ export function generateBatch(): TrafficEvent[] {
       method,
       url: `https://${host}${path}`,
       host,
-      path,
+      path: path.split("?")[0],
       headers: [
         { name: "host", value: host },
         { name: "authorization", value: "Bearer mock-token" },

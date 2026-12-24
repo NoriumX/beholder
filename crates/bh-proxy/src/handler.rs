@@ -483,12 +483,7 @@ impl HttpHandler for RecordingHttpHandler {
             Ok(collected) => {
                 let bytes = collected.to_bytes();
                 sent = bytes.clone();
-                let cap_bytes = if bytes.len() > self.shared.cap {
-                    bytes.slice(0..self.shared.cap)
-                } else {
-                    bytes.clone()
-                };
-                let capture = BodyCapture::from_bytes(&cap_bytes, mime, self.shared.cap);
+                let capture = BodyCapture::from_bytes(&bytes, mime, self.shared.cap);
                 let rebuilt = rebuild_body(&mut parts.headers, bytes);
                 (Some(capture), rebuilt)
             }

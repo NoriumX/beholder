@@ -4,7 +4,7 @@ Beholder is a macOS desktop app that shows you exactly what your React Native ap
 
 ## Requirements
 
-- macOS on Apple Silicon
+- macOS on Apple Silicon or Intel
 - [Android Studio](https://developer.android.com/studio) with:
   - **platform-tools** (adb) — the emulator and cmdline-tools must be installed
   - An emulator AVD with a **Google APIs** image (not Google Play)
@@ -14,10 +14,18 @@ Beholder is a macOS desktop app that shows you exactly what your React Native ap
 Google Play emulator images refuse `adb root`, which Beholder needs to install its certificate. The emulator creation wizard only offers Google APIs images for this reason. Existing Play-based AVDs show a `no root` badge.
 :::
 
-## Install from source
+## Install Beholder
 
 ```bash
-git clone https://github.com/JavierGaMa/beholder.git
+brew install --cask JavierGaMa/tap/beholder
+```
+
+You can also [download a DMG](https://github.com/JavierGaMa/homebrew-tap#macos). Update from the app or run `brew update && brew upgrade --cask beholder`.
+
+## Install from source (repository access required)
+
+```bash
+git clone https://github.com/NoriumX/beholder.git
 cd beholder
 npm install
 npm run tauri dev

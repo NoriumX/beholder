@@ -4,6 +4,8 @@ The goal is to request a business behavior, inspect the plan that would exercise
 
 ## Current milestone
 
+See the [Lab validation record](./lab-validation) for screenshots, measurements and the remaining M3 checks.
+
 The [action catalog](./lab-catalog) supports authoring, compilation, grouped checks on a prepared Android screen and navigation with local service checks.
 
 **Phase 2 is complete for the local pilot.** Lab reads connected route files directly or uses external discovery. It verifies the environment, route file, service targets and health. A dedicated local stack publishes three business services and three local adapters for visits, customers and configuration. The proxy restricts fixture runs to local reads and checks protected paths even for routed requests. The pilot uses a prepared device draft to revisit planning, all three guided selling stages, product search, cart and payment. The final control is inspection-only.

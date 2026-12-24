@@ -49,8 +49,7 @@ impl Capture {
         let table = bh_proxy::ActiveRoutes {
             enabled: routes.iter().map(|r| r.key.clone()).collect(),
             routes,
-            share: None,
-            mocks: Vec::new(),
+            ..Default::default()
         };
         let sink = Arc::new(RecordingSink::default());
         let ca = bh_ca::generate_ca().map_err(|e| e.to_string())?;

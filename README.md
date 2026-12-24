@@ -31,7 +31,7 @@ brew install --cask JavierGaMa/tap/beholder
 
 Updates arrive via `brew upgrade --cask beholder` — or the in-app updater.
 
-**Direct download**: grab the latest DMG from [Releases](https://github.com/JavierGaMa/beholder/releases) — macOS blocks the first launch of the unsigned download (right-click > Open).
+**Direct download**: get the latest DMG from [the public tap](https://github.com/JavierGaMa/homebrew-tap#macos) — macOS blocks the first launch of the unsigned download (right-click > Open).
 
 **Build from source**: see [CONTRIBUTING.md](CONTRIBUTING.md).
 

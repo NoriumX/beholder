@@ -273,8 +273,7 @@ impl Selection {
         let routes = bh_proxy::ActiveRoutes {
             routes: self.routes.clone(),
             enabled: self.routes.iter().map(|r| r.key.clone()).collect(),
-            share: None,
-            mocks: Vec::new(),
+            ..Default::default()
         };
         Ok((Arc::new(std::sync::RwLock::new(routes)), stats))
     }
@@ -899,8 +898,12 @@ mod tests {
             }),
         };
         let mut active = bh_proxy::ActiveRoutes {
-            enabled: [routes[1].key.clone()].into(), routes, share: None, mocks: Vec::new(),
+            enabled: [routes[1].key.clone()].into(), routes, ..Default::default()
         };
+        let mock = serde_json::from_value(json!({
+            "id":"preview", "method":"GET", "path":"/cart", "body":{"source":"mock"}
+        })).unwrap();
+        bh_proxy::mocks::put(&mut active.mocks, mock).unwrap();
         let rule = bh_proxy::GuardRule { method: "*".into(), host: None, path: "/cart/write".into() };
         let (table, first) = selected.private_capture(&active, vec![rule.clone()]).unwrap();
         let (_, second) = selected.private_capture(&active, vec![rule]).unwrap();
@@ -908,6 +911,8 @@ mod tests {
         active.routes.clear();
         assert!(selected.private_capture(&active, vec![]).is_err());
         let table = table.read().unwrap();
+        assert_eq!(active.mocks.len(), 1);
+        assert!(table.mocks.is_empty());
         assert_eq!(table.routes, selected.routes);
         assert_eq!(table.enabled, [selected.routes[0].key.clone()].into());
         assert!(first.guard.local_only() && second.guard.local_only());
