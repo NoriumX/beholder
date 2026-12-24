@@ -3,7 +3,7 @@ pub use bh_capture::CaptureCheck;
 use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
 use super::emu_avd_name;
-use crate::sessions::Owner;
+use crate::sessions::{Owner, Registry};
 
 fn allow_capture_change(guard: &bh_proxy::RequestGuard) -> Result<(), String> {
     if guard.simulating() {
@@ -25,6 +25,18 @@ async fn allow_manual_change(state: &AppState, serial: &str) -> Result<(), Strin
 
 async fn is_main(state: &AppState, serial: &str) -> bool {
     state.active_serial.lock().await.as_deref() == Some(serial)
+}
+
+fn require_capture<T>(main: Option<&str>, others: &Registry<T>, serial: &str) -> Result<(), String> {
+    if main == Some(serial) || others.contains(serial) {
+        return Ok(());
+    }
+    Err(format!("Nothing is being captured on {serial}."))
+}
+
+async fn capturing_on(state: &AppState, serial: &str) -> Result<(), String> {
+    let main = state.active_serial.lock().await.clone();
+    require_capture(main.as_deref(), &*state.sessions.secondary.lock().await, serial)
 }
 
 async fn start_by_hand(
@@ -52,16 +64,14 @@ pub(super) async fn agent_capture(
     let state = app.state::<AppState>();
     let _capturing = state.capture_lock.lock().await;
     allow_manual_change(&state, serial).await?;
-    let active = is_main(&state, serial).await || state.sessions.secondary.lock().await.contains(serial);
+    let active = capturing_on(&state, serial).await;
     let port = if start {
-        if active {
+        if active.is_ok() {
             return Err(format!("Capture is already active on {serial}. Stop it first."));
         }
         Some(start_by_hand(&state, app, serial, None, package.clone()).await?)
     } else {
-        if !active {
-            return Err("The requested device is not capturing.".into());
-        }
+        active?;
         stop_by_hand(&state, app, serial).await?;
         None
     };
@@ -351,6 +361,7 @@ pub async fn capture_stop(
 ) -> Result<(), String> {
     let _capturing = state.capture_lock.lock().await;
     if let Some(serial) = serial {
+        capturing_on(&state, &serial).await?;
         return stop_by_hand(&state, &app, &serial).await;
     }
     let main = state.active_serial.lock().await.clone();
@@ -513,6 +524,16 @@ pub async fn capture_restart(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopping_a_device_that_is_not_captured_says_so() {
+        let mut others: Registry<u16> = Registry::default();
+        others.insert("emulator-5556", 9001, Owner::Person);
+        assert!(require_capture(Some("emulator-5554"), &others, "emulator-5554").is_ok());
+        assert!(require_capture(None, &others, "emulator-5556").is_ok());
+        let error = require_capture(Some("emulator-5554"), &others, "emulator-5558").unwrap_err();
+        assert!(error.contains("emulator-5558"), "{error}");
+    }
 
     #[test]
     fn capture_changes_wait_for_simulation_teardown() {
