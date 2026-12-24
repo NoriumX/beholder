@@ -414,6 +414,13 @@ pub async fn end(app: &tauri::AppHandle, state: &AppState, serial: &str) -> Opti
     package
 }
 
+pub async fn end_all(app: &tauri::AppHandle, state: &AppState) {
+    let serials: Vec<String> = state.sessions.secondary.lock().await.iter().map(|(serial, _)| serial.clone()).collect();
+    for serial in serials {
+        end(app, state, &serial).await;
+    }
+}
+
 pub async fn companions(state: &AppState) -> Vec<String> {
     let mut serials: Vec<String> = state.sessions.secondary.lock().await.iter()
         .filter(|(_, session)| session.companion).map(|(serial, _)| serial.clone()).collect();

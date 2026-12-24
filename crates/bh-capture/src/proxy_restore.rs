@@ -19,7 +19,12 @@ fn load(dir: &Path) -> Saved {
 
 fn store(dir: &Path, saved: &Saved) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    std::fs::write(file(dir), serde_json::to_string_pretty(saved)?)
+    let temporary = dir.join(format!("{FILE_NAME}.{}.tmp", std::process::id()));
+    std::fs::write(&temporary, serde_json::to_string_pretty(saved)?)
+        .and_then(|()| std::fs::rename(&temporary, file(dir)))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&temporary);
+        })
 }
 
 pub fn is_beholder_proxy(value: &str) -> bool {
@@ -127,6 +132,21 @@ mod tests {
         forget(&dir, "A").unwrap();
         assert_eq!(lookup(&dir, "A"), None);
         assert_eq!(lookup(&dir, "B"), Some(None));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saving_replaces_the_file_instead_of_writing_over_it() {
+        let dir = temp_dir("atomic");
+        remember(&dir, "A", Some("corp:3128".into())).unwrap();
+        let reading = dir.join("reading.json");
+        std::fs::hard_link(file(&dir), &reading).unwrap();
+        let before = std::fs::read_to_string(&reading).unwrap();
+        remember(&dir, "B", None).unwrap();
+        assert_eq!(std::fs::read_to_string(&reading).unwrap(), before);
+        assert_eq!(lookup(&dir, "A"), Some(Some("corp:3128".into())));
+        assert_eq!(lookup(&dir, "B"), Some(None));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

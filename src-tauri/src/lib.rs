@@ -421,6 +421,7 @@ pub fn run() {
             tauri::async_runtime::block_on(async {
                 let state = app_handle.state::<state::AppState>();
                 state.stop_guardian().await;
+                sessions::end_all(app_handle, &state).await;
                 if let Some(metro_task) = state.metro_task.lock().await.take() {
                     metro_task.stop().await;
                 }
