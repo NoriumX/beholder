@@ -2,7 +2,7 @@
 
 The screen map records how you moved through your app: which screens it showed, which element you tapped to get from one to the next, and which elements you have not tapped yet. It is stored per app and grows capture by capture, so you can map an app a little at a time. It needs no change in the app beyond the screen view analytics it already sends.
 
-Start a device capture, open **Screen map** (Cmd/Ctrl+9) and select **Start mapping**. Mapping starts off on every capture, including Lab runs. Browsing saved maps keeps it off.
+Start a device capture, open **Screen map** (Cmd/Ctrl+9) and select **Start mapping**. Mapping starts off on every capture, including Lab runs. Browsing saved maps keeps it off. Only one device is mapped at a time: the one selected in the top bar when it is capturing, whose name is shown next to the button.
 
 Mapping continues while you switch views. Use **Stop mapping** in the view or the top bar to finish without interrupting network capture. Stopping or restarting capture ends mapping. While mapping is off, the recorder skips signal parsing, screenshots, touch monitoring and hierarchy reads.
 

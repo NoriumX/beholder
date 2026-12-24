@@ -1,136 +1,110 @@
 import { useEffect, useRef, useState } from "react";
 import clsx from "clsx";
-import { ChevronDown, Play, RotateCcw } from "lucide-react";
+import { Activity, Play, Plus, Replace, RotateCcw, Route, Users } from "lucide-react";
 import { invoke, isTauri } from "../../lib/tauri";
 import { qError } from "../../lib/query";
 import { useAdbDevicesQuery, useInvalidateDevices } from "../../queries/devices";
 import { useAvdsQuery, useInvalidateEmulators } from "../../queries/emulators";
 import { buildTargetItems } from "./targetItems";
+import { canMix, hasTabs, nextTarget, type DeviceTab } from "./deviceTabs";
+import { DeviceStrip } from "./DeviceStrip";
+import { chooseTab, useDeviceTabs } from "./useDeviceTabs";
 import { MappingControl } from "../screenmap/MappingControl";
-import { startCapture, stopCapture } from "./startCapture";
+import { captureTab, restartTab, stopTab } from "./startCapture";
 import { useDeviceWizard } from "../devices/store";
 import { useCaptureHealthQuery, type CaptureCheckT } from "../../queries/captureHealth";
+import { useMocks } from "../../queries/mocks";
+import { useDeviceSessions, type DeviceSession } from "../../queries/deviceSessions";
 import { useRoutesStatus } from "../../queries/routes";
 import { useShareStatus } from "../../queries/share";
 import { peerName } from "../routes/share";
 import type { AvdInfo } from "../../store/types";
-import { useTraffic } from "../../store/traffic";
+import { useTraffic, type View } from "../../store/traffic";
 import { usePalette } from "../palette/store";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 import { Button } from "../../components/ui/Button";
 import { Menu } from "../../components/ui/Menu";
 import { formatElapsed, healthSummary, type HealthTone } from "./captureStatus";
 
-const MACOS_WINDOW_CONTROLS_INSET = 76;
-
-function macOSWindowControlsInset(): number {
-  if (!isTauri || typeof document === "undefined") return 0;
-  return document.documentElement.dataset.platform === "macos"
-    ? MACOS_WINDOW_CONTROLS_INSET
-    : 0;
-}
-
 const HEALTH_TONE_CLS: Record<HealthTone, string> = {
   muted: "text-muted hover:text-txt",
+  ok: "text-ok",
   warn: "text-warn",
   danger: "text-danger",
 };
 
 export function CommandBar() {
-  const captureOn = useTraffic((s) => s.captureOn);
-  const capturePort = useTraffic((s) => s.capturePort);
   const metro = useTraffic((s) => s.metro);
-  const targetSerial = useTraffic((s) => s.targetSerial);
-  const targetAvd = useTraffic((s) => s.targetAvd);
-  const targetName = useTraffic((s) => s.targetName);
-  const targetPackage = useTraffic((s) => s.targetPackage);
+  const view = useTraffic((s) => s.activeView);
   const setTarget = useTraffic((s) => s.setTarget);
   const setActiveView = useTraffic((s) => s.setActiveView);
-  const setCapture = useTraffic((s) => s.setCapture);
   const setOnboarding = useTraffic((s) => s.setOnboarding);
 
+  const adbQ = useAdbDevicesQuery(true);
   const avdsQ = useAvdsQuery();
-  const adbQ = useAdbDevicesQuery();
-  const healthQ = useCaptureHealthQuery(captureOn);
+  const sessions = useDeviceSessions();
+  const { target, tabs, chosen, several, all } = useDeviceTabs();
+  const showsAll = all && canMix(view);
+  const shown = hasTabs(view) && !showsAll ? chosen : null;
+  const session = shown?.session ?? null;
+  const capturing = session?.capturing ? session : null;
+  const healthQ = useCaptureHealthQuery(capturing?.serial ?? null);
   const checks = healthQ.data ?? [];
   const refreshAvds = useInvalidateEmulators();
   const refreshDevices = useInvalidateDevices();
-  const avds = avdsQ.data ?? [];
-  const adbError = qError(adbQ.error) ?? qError(avdsQ.error);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    void refreshAvds();
-  }, [refreshAvds]);
 
   const onlineSerials = (adbQ.data ?? [])
     .filter((d) => d.state === "Online")
     .map((d) => d.serial)
     .join(",");
   useEffect(() => {
+    void refreshAvds();
     if (isTauri) {
       invoke("clear_stale_proxies").catch(() => {});
     }
-  }, [onlineSerials]);
+  }, [onlineSerials, refreshAvds]);
 
-  async function selectAvd(avd: AvdInfo) {
-    setTarget(avd.running ? avd.serial : null, avd.name, "emulator");
-    if (!avd.running) {
-      try {
-        await invoke("launch_avd", { name: avd.name });
-        setOnboarding({ avdName: avd.name, createdNew: false });
-      } catch (e) {
-        setError(String(e));
-      }
+  useEffect(() => {
+    const next = nextTarget(tabs, target);
+    if (next) chooseTab(next);
+  }, [tabs, target]);
+
+  async function openAvd(avd: AvdInfo) {
+    setTarget(null, avd.name, "emulator");
+    useTraffic.getState().setAllDevices(false);
+    try {
+      await invoke("launch_avd", { name: avd.name });
+      setOnboarding({ avdName: avd.name, createdNew: false });
+    } catch (e) {
+      setError(String(e));
     }
   }
 
-  async function toggleCapture() {
-    setBusy(true);
+  async function change({ id }: DeviceTab, work: () => Promise<unknown>) {
+    setBusy((list) => [...list, id]);
     setError(null);
     try {
-      if (captureOn) {
-        await stopCapture();
-      } else if (targetSerial) {
-        await startCapture(targetSerial);
-      }
+      await work();
     } catch (e) {
-      if (!captureOn) setCapture(false);
       setError(String(e));
     } finally {
-      setBusy(false);
+      setBusy((list) => list.filter((s) => s !== id));
     }
   }
 
-  async function restartCapture() {
-    if (!targetSerial) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await startCapture(targetSerial, "capture_restart");
-      useTraffic.getState().clear();
-    } catch (e) {
-      setCapture(false);
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const restart = (tab: DeviceTab) => change(tab, async () => {
+    await restartTab(tab);
+    if (!sessions.some((s) => s.capturing && s !== tab.session)) useTraffic.getState().clear();
+  });
 
-  const label = targetName ?? targetAvd ?? targetSerial ?? "Select target";
-
-  const targetItems = buildTargetItems({
-    avds,
+  const addItems = buildTargetItems({
+    avds: avdsQ.data ?? [],
     devices: adbQ.data ?? [],
-    targetSerial,
-    targetAvd,
-    adbError,
-    onSelectAvd: (a) => void selectAvd(a),
-    onSelectDevice: (d) => {
-      setTarget(d.serial, d.model ?? d.serial, "device");
-      useDeviceWizard.getState().openFirstTime(d.serial);
-    },
+    targetSerial: target.serial,
+    adbError: qError(adbQ.error) ?? qError(avdsQ.error),
+    onOpenAvd: (avd) => void openAvd(avd),
     onSetup: (serial) => useDeviceWizard.getState().open(serial),
     onCreate: () => setActiveView("emulators"),
   });
@@ -138,100 +112,81 @@ export function CommandBar() {
   const summary = healthSummary({
     checks,
     unknown: healthQ.isPending || healthQ.isError,
-    capturePort,
-    metro,
+    capturePort: capturing?.port ?? null,
+    metro: capturing?.main ? metro : null,
   });
 
   return (
-    <header
-      data-tauri-drag-region
-      style={{ paddingLeft: macOSWindowControlsInset() }}
-      className="app-toolbar relative z-30 h-[46px] shrink-0"
-    >
-      <div data-tauri-drag-region className="flex h-full flex-nowrap items-center gap-2.5 overflow-hidden px-3">
-        <Menu
-          items={targetItems}
-          onClose={() => {}}
-          width={320}
-          trigger={(t) => (
-            <button
-              ref={t.ref}
-              type="button"
-              className="press focus-ring flex h-7 min-w-0 items-center gap-2 rounded-[8px] px-2.5 text-[13px] font-semibold text-txt hover:bg-surface-2"
-              onClick={() => {
-                void refreshAvds();
-                void refreshDevices();
-                t.onClick();
-              }}
-              aria-haspopup="menu"
-              aria-expanded={t["aria-expanded"]}
-              title="Select target"
-            >
-              <span
-                aria-hidden="true"
-                className={clsx(
-                  "h-1.5 w-1.5 shrink-0 rounded-full",
-                  targetSerial ? "bg-accent" : "bg-muted/50",
-                )}
-              />
-              <span className="min-w-0 max-w-48 truncate">{label}</span>
-              <ChevronDown size={13} className="shrink-0 text-muted" />
-            </button>
-          )}
-        />
-
-        {targetPackage && targetSerial && (
-          <button
-            type="button"
-            className="press focus-ring h-7 min-w-0 max-w-48 truncate rounded-[8px] px-2 font-mono text-[11px] text-muted hover:bg-surface-2 hover:text-txt"
-            onClick={() => useDeviceWizard.getState().open(targetSerial)}
-            title="Only this app is captured"
-          >
-            {targetPackage}
-          </button>
+    <header data-tauri-drag-region className="app-toolbar relative z-30 h-[46px] shrink-0">
+      <div data-tauri-drag-region className="flex h-full flex-nowrap items-center gap-3 pl-[76px] pr-3">
+        {hasTabs(view) && (
+          <div className="flex h-full min-w-0 items-center gap-1">
+            <DeviceStrip tabs={tabs} chosen={chosen} all={showsAll} withAll={several && canMix(view)} />
+            <Menu
+              items={addItems}
+              onClose={() => {}}
+              width={320}
+              trigger={(t) => (
+                <button
+                  ref={t.ref}
+                  type="button"
+                  className="press focus-ring relative z-10 flex h-[30px] min-w-[30px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-1.5 text-[13px] text-muted hover:bg-surface-2 hover:text-txt"
+                  onClick={() => {
+                    void refreshAvds();
+                    void refreshDevices();
+                    t.onClick();
+                  }}
+                  aria-haspopup="menu"
+                  aria-expanded={t["aria-expanded"]}
+                  aria-label="Open a device"
+                  title="Open a device"
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  {tabs.length === 0 && "Open a device"}
+                </button>
+              )}
+            />
+          </div>
         )}
-
-        {captureOn ? (
-          <CapturePill busy={busy} onStop={toggleCapture} />
-        ) : (
-          <Button
-            variant="primary"
-            size="sm"
-            icon={Play}
-            disabled={busy || !targetSerial}
-            onClick={toggleCapture}
-            className="shrink-0 whitespace-nowrap"
-            title={targetSerial ? "Start capture" : "Select a running target first"}
-          >
-            Capture
-          </Button>
-        )}
-
-        {captureOn && <MappingControl compact />}
-        {captureOn && (
-          <CaptureDoctor
-            summary={summary.text}
-            toneCls={HEALTH_TONE_CLS[summary.tone]}
-            checks={checks}
-            busy={busy}
-            hasTarget={targetSerial != null}
-            onRestart={restartCapture}
+        {shown ? (
+          <CaptureControl
+            session={session}
+            ready={shown.serial != null}
+            busy={busy.includes(shown.id)}
+            onStart={() => void change(shown, () => captureTab(shown))}
+            onStop={() => void change(shown, () => stopTab(shown))}
           />
+        ) : (
+          (!hasTabs(view) || showsAll) && <NowCapturing count={sessions.filter((s) => s.capturing).length} />
         )}
 
-        <SharedChip />
+        <div data-tauri-drag-region className="h-full min-w-2 flex-1" />
 
-        <LocalRoutesChip />
-
-        <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
+        <div className="flex min-w-0 shrink-0 items-center gap-0.5">
+          <MappingControl compact />
+          {shown && capturing && (
+            <CaptureDoctor
+              summary={summary.text}
+              tone={summary.tone}
+              checks={checks}
+              busy={busy.includes(shown.id)}
+              locked={capturing.testing ? "A Lab test is using this capture" : shown.serial ? null : "This device is not connected"}
+              onRestart={() => void restart(shown)}
+            />
+          )}
+          <SharedChip />
+          <MocksChip />
+          <LocalRoutesChip />
+        </div>
 
         <button
           type="button"
           onClick={() => usePalette.getState().toggle()}
+          aria-label="Search or run a command"
           aria-keyshortcuts="Meta+K Control+K"
-          className="press focus-ring flex h-7 w-60 min-w-0 shrink items-center justify-between gap-6 rounded-[8px] bg-surface pl-3 pr-1.5 text-[12px] text-muted shadow-[inset_0_0_0_1px_var(--line)] hover:text-txt"
+          className="press focus-ring flex h-7 w-55 min-w-0 shrink items-center justify-between gap-6 rounded-[8px] bg-surface pl-3 pr-1.5 text-[12px] text-muted shadow-[inset_0_0_0_1px_var(--line)] hover:text-txt max-[1000px]:w-auto max-[1000px]:shrink-0 max-[1000px]:pl-1.5"
         >
-          <span className="truncate">Search or run a command</span>
+          <span className="truncate max-[1000px]:hidden">Search or run a command</span>
           <kbd className="shrink-0 rounded-[4px] bg-surface-2 px-1.5 py-px font-mono text-[11px] leading-4 text-muted">
             ⌘K
           </kbd>
@@ -257,31 +212,42 @@ export function sharedChipLabel(status: { state: string | null; name: string; ho
   return `Shared \u00b7 ${status.name || peerName(status)}`;
 }
 
+const EXTRA = "press focus-ring flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] px-[7px] text-[12px] tabular-nums hover:bg-surface-2";
+
+function openView(view: View) {
+  useTraffic.getState().setActiveView(view);
+  useTraffic.getState().setSettingsOpen(false);
+}
+
 function SharedChip() {
   const { data } = useShareStatus(false);
   if (!data || !data.joined || !data.enabled || data.state === "ended" || data.state === null) {
     return null;
   }
-  const unreachable = data.state === "notReachable";
-  const denied = data.state === "denied";
+  const label = sharedChipLabel(data);
   return (
     <button
       type="button"
-      onClick={() => {
-        useTraffic.getState().setActiveView("routes");
-        useTraffic.getState().setSettingsOpen(false);
-      }}
-      title={`Requests to ${data.name || "the shared environment"} go to ${peerName(data)}`}
-      className={clsx(
-        "press focus-ring h-6 min-w-0 max-w-56 shrink truncate whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium",
-        unreachable
-          ? "border-warn/30 bg-warn/10 text-warn"
-          : denied
-            ? "border-line bg-surface-2 text-muted"
-            : "border-accent/30 bg-accent/10 text-accent",
-      )}
+      onClick={() => openView("routes")}
+      aria-label={label}
+      title={`${label}. Requests to ${data.name || "the shared environment"} go to ${peerName(data)}`}
+      className={clsx(EXTRA, data.state === "notReachable" ? "text-warn" : data.state === "denied" ? "text-muted" : "text-accent")}
     >
-      {sharedChipLabel(data)}
+      <Users size={15} aria-hidden="true" />
+      <span className="max-w-40 truncate max-[1200px]:hidden">{label}</span>
+    </button>
+  );
+}
+
+function MocksChip() {
+  const { data } = useMocks();
+  const on = data?.filter((m) => m.enabled).length ?? 0;
+  if (on === 0) return null;
+  const label = on === 1 ? "1 mock on" : `${on} mocks on`;
+  return (
+    <button type="button" onClick={() => openView("mocks")} aria-label={label} title={label} className={clsx(EXTRA, "text-muted hover:text-txt")}>
+      <Replace size={15} aria-hidden="true" />
+      {on}
     </button>
   );
 }
@@ -289,33 +255,60 @@ function SharedChip() {
 function LocalRoutesChip() {
   const { summary } = useRoutesStatus();
   if (summary.enabled === 0) return null;
+  const label = `${summary.enabled} of ${summary.total} local routes on${summary.unreachable > 0 ? `, ${summary.unreachable} unreachable` : ""}`;
   return (
     <button
       type="button"
-      onClick={() => {
-        useTraffic.getState().setActiveView("routes");
-        useTraffic.getState().setSettingsOpen(false);
-      }}
-      title={
-        summary.unreachable > 0
-          ? `Open routes (${summary.unreachable} unreachable)`
-          : "Open routes"
-      }
-      className={clsx(
-        "press focus-ring h-6 shrink-0 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium tabular-nums",
-        summary.unreachable > 0
-          ? "border-danger/30 bg-danger/10 text-danger"
-          : "border-line text-muted hover:text-txt",
-      )}
+      onClick={() => openView("routes")}
+      aria-label={label}
+      title={label}
+      className={clsx(EXTRA, summary.unreachable > 0 ? "text-danger" : "text-muted hover:text-txt")}
     >
-      {`Local ${summary.enabled}/${summary.total}`}
+      <Route size={15} aria-hidden="true" />
+      {summary.enabled}
     </button>
   );
 }
 
-function CapturePill({ busy, onStop }: { busy: boolean; onStop: () => void }) {
-  const [start] = useState(() => Date.now());
-  const [now, setNow] = useState(start);
+function NowCapturing({ count }: { count: number }) {
+  return (
+    <span role="status" className="flex h-7 shrink-0 items-center gap-2 whitespace-nowrap text-[12px] text-muted">
+      <span aria-hidden="true" className={clsx("h-[7px] w-[7px] rounded-full", count > 0 ? "bg-accent" : "bg-muted/50")} />
+      {count > 0 ? `${count} capturing` : "Not capturing"}
+    </span>
+  );
+}
+
+function CaptureControl({ session, ready, busy, onStart, onStop }: {
+  session: DeviceSession | null;
+  ready: boolean;
+  busy: boolean;
+  onStart: () => void;
+  onStop: () => void;
+}) {
+  return (
+    <>
+      {session?.testing && <RunningPill label="Testing" since={session.started_at} />}
+      {session?.capturing && !session.testing && <RunningPill label="Capturing" since={session.started_at} busy={busy} onStop={onStop} />}
+      {!session?.capturing && !session?.testing && (
+        <Button
+          variant="primary"
+          size="sm"
+          icon={Play}
+          disabled={busy || !ready}
+          onClick={onStart}
+          className="shrink-0 whitespace-nowrap rounded-full!"
+          title={ready ? "Start capture" : "Waiting for the device to start"}
+        >
+          Capture
+        </Button>
+      )}
+    </>
+  );
+}
+
+function RunningPill({ label, since, busy, onStop }: { label: string; since: number; busy?: boolean; onStop?: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 1000);
@@ -325,22 +318,26 @@ function CapturePill({ busy, onStop }: { busy: boolean; onStop: () => void }) {
   return (
     <div
       role="status"
-      aria-label="Capture running"
-      className="flex h-7 shrink-0 items-center gap-2 rounded-full bg-accent/13 pl-3 pr-1 text-[12px] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent)_22%,transparent)]"
+      aria-label={`${label} on this device`}
+      className={clsx(
+        "flex h-7 shrink-0 items-center gap-2 rounded-full bg-accent/13 pl-3 text-[12px] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent)_22%,transparent)]",
+        onStop ? "pr-1" : "pr-3",
+      )}
     >
-      <span aria-hidden="true" className="live-pulse h-[7px] w-[7px] rounded-full bg-accent" />
-      <span className="font-semibold text-accent">Capturing</span>
-      <span className="font-mono tabular-nums text-txt">{formatElapsed(now - start)}</span>
-      <button
-        type="button"
-        onClick={onStop}
-        disabled={busy}
-        aria-label="Stop capture"
-        title="Stop capture"
-        className="press focus-ring grid h-5 w-5 place-items-center rounded-full hover:bg-danger/25 disabled:pointer-events-none disabled:opacity-40"
-      >
-        <span className="h-2 w-2 rounded-[2px] bg-txt" />
-      </button>
+      <span className="font-semibold text-accent">{label}</span>
+      <span className="font-mono tabular-nums text-txt">{formatElapsed(now - since)}</span>
+      {onStop && (
+        <button
+          type="button"
+          onClick={onStop}
+          disabled={busy}
+          aria-label="Stop capture"
+          title="Stop capture"
+          className="press focus-ring grid h-5 w-5 place-items-center rounded-full hover:bg-danger/25 disabled:pointer-events-none disabled:opacity-40"
+        >
+          <span className="h-2 w-2 rounded-[2px] bg-txt" />
+        </button>
+      )}
     </div>
   );
 }
@@ -351,19 +348,12 @@ function checkTextCls(status: CaptureCheckT["status"]): string {
   return "text-ok";
 }
 
-function CaptureDoctor({
-  summary,
-  toneCls,
-  checks,
-  busy,
-  hasTarget,
-  onRestart,
-}: {
+function CaptureDoctor({ summary, tone, checks, busy, locked, onRestart }: {
   summary: string;
-  toneCls: string;
+  tone: HealthTone;
   checks: CaptureCheckT[];
   busy: boolean;
-  hasTarget: boolean;
+  locked: string | null;
   onRestart: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -379,25 +369,20 @@ function CaptureDoctor({
   }, [open]);
 
   return (
-    <div ref={ref} className="relative hidden min-w-0 items-center md:flex">
+    <div ref={ref} className="relative flex shrink-0">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        title="Capture doctor"
+        aria-label={`Capture health: ${summary}`}
+        title={summary}
         aria-expanded={open}
-        className={clsx(
-          "focus-ring min-w-0 truncate rounded-[6px] px-1.5 py-1 text-[12px] transition-colors",
-          toneCls,
-        )}
+        className={clsx(EXTRA, HEALTH_TONE_CLS[tone])}
       >
-        {summary}
+        <Activity size={16} aria-hidden="true" />
       </button>
       {open && (
-        <div className="anim-pop-in fixed top-[42px] z-40 w-80 rounded-[10px] popover p-1.5">
-          <p className="px-2 pb-1 pt-1.5 text-[12px] font-semibold text-txt">Capture doctor</p>
-          {checks.length === 0 && (
-            <p className="px-2 py-1.5 text-[11px] text-muted">checking capture health...</p>
-          )}
+        <div className="anim-pop-in absolute right-0 top-[34px] z-40 w-80 rounded-[10px] popover p-1.5">
+          <p className="px-2 pb-1 pt-1.5 text-[12px] font-semibold text-txt">{summary}</p>
           {checks.map((c) => (
             <p key={c.id} className={clsx("px-2 py-1 text-[11px] leading-relaxed", checkTextCls(c.status))}>
               {c.title} — {c.detail}
@@ -407,8 +392,8 @@ function CaptureDoctor({
             variant="danger"
             icon={RotateCcw}
             className="mt-1 w-full"
-            disabled={busy || !hasTarget}
-            title={hasTarget ? "Restart capture" : "Select a target first"}
+            disabled={busy || locked != null}
+            title={locked ?? "Restart capture"}
             onClick={() => {
               setOpen(false);
               onRestart();

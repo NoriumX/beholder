@@ -34,6 +34,18 @@ describe("Lab refresh", () => {
     expect(call.mock.calls).toEqual([["lab_progress"], ["lab_read"]]);
   });
 
+  it("keeps following a queue between two waves of emulators", async () => {
+    const column = { environment: "environments/qa.toml", profile: "", total: 2 };
+    const queue = { startedAt: 5, tests: ["a.yaml"], columns: [{ ...column, state: "starting" as const }] };
+    const waiting: Lab = { ...lab, running: null, runs: [], queue };
+    call.mockResolvedValueOnce({ dir: "lab", running: null, runs: [], queue });
+    expect((await readLab(waiting))?.tests).toBe(lab.tests);
+    const moved = { ...queue, columns: [{ ...column, state: "done" as const }] };
+    call.mockResolvedValueOnce({ dir: "lab", running: null, runs: [], queue: moved }).mockResolvedValueOnce(lab);
+    expect(await readLab(waiting)).toBe(lab);
+    expect(call.mock.calls).toEqual([["lab_progress"], ["lab_progress"], ["lab_read"]]);
+  });
+
   it("reads the folder directly on first load or with no active runs", async () => {
     await readLab();
     await readLab({ ...lab, running: null, runs: [] });

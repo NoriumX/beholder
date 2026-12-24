@@ -10,6 +10,7 @@ import {
   Package,
   Pin,
   Plug,
+  Replace,
   Route,
   Share2,
   ShieldOff,
@@ -30,7 +31,7 @@ import { useShortcuts } from "../shortcuts/store";
 import { useRoutes } from "../routes/store";
 import { useConnect } from "../routes/connectStore";
 import { useDeviceWizard } from "../devices/store";
-import { useLabSetup } from "../lab/setupStore";
+import { useLabSession, useLabSetup } from "../lab/setupStore";
 import { toast } from "../../components/ui/toast";
 import { fuzzyScore } from "./fuzzy";
 
@@ -56,6 +57,7 @@ const VIEW_COMMANDS: { view: View; label: string; icon: PaletteIcon; shortcut?: 
   { view: "requests", label: "Go to Requests", icon: ArrowLeftRight, shortcut: "1" },
   { view: "websockets", label: "Go to WebSockets", icon: Waves, shortcut: "2" },
   { view: "metrics", label: "Go to Metrics", icon: Gauge, shortcut: "3" },
+  { view: "mocks", label: "Go to Mocks", icon: Replace },
   { view: "routes", label: "Go to Routes", icon: Route, shortcut: "4" },
   { view: "hosts", label: "Go to Hosts", icon: ShieldOff },
   { view: "emulators", label: "Go to Emulators", icon: MonitorSmartphone, shortcut: "5" },
@@ -64,7 +66,6 @@ const VIEW_COMMANDS: { view: View; label: string; icon: PaletteIcon; shortcut?: 
   { view: "console", label: "Go to Console", icon: SquareTerminal, shortcut: "8" },
   { view: "screenmap", label: "Go to Screen map", icon: Waypoints, shortcut: "9" },
   { view: "lab", label: "Go to Lab", icon: FlaskConical },
-  { view: "canvas", label: "Go to Live devices", icon: LayoutGrid },
   { view: "uitree", label: "Go to UI tree", icon: ListTree },
 ];
 
@@ -153,6 +154,17 @@ export function buildPaletteCommands(handlers: PaletteHandlers): PaletteCommand[
         useTraffic.getState().setSettingsOpen(false);
         useTraffic.getState().setActiveView("routes");
         useConnect.getState().openTeammate();
+      },
+    },
+    {
+      id: "lab-canvas",
+      label: "Watch the devices in Lab",
+      section: "Actions",
+      icon: LayoutGrid,
+      run: () => {
+        useTraffic.getState().setSettingsOpen(false);
+        useTraffic.getState().setActiveView("lab");
+        useLabSession.getState().show("canvas");
       },
     },
     {

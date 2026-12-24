@@ -1,7 +1,10 @@
 import { useMemo, useState } from "react";
 import clsx from "clsx";
 import { Inbox, Save, Trash2 } from "lucide-react";
-import { useTraffic } from "../../store/traffic";
+import { useShallow } from "zustand/react/shallow";
+import { NO_TOTALS, useTraffic } from "../../store/traffic";
+import { useDeviceFilter } from "../capture/useDeviceTabs";
+import { applyDeviceFilter } from "../requests/filters";
 import { syncSnapshots } from "./syncSnapshots";
 import { Button } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Select";
@@ -46,38 +49,41 @@ function Stat({
 }
 
 export function MetricsView() {
-  const exchanges = useTraffic((s) => s.exchanges);
-  const requestCount = useTraffic((s) => s.requestCount);
-  const sessionBytesIn = useTraffic((s) => s.sessionBytesIn);
-  const sessionBytesOut = useTraffic((s) => s.sessionBytesOut);
-  const sessionFailed = useTraffic((s) => s.sessionFailed);
+  const every = useTraffic((s) => s.exchanges);
+  const session = useTraffic(
+    useShallow((s) => ({ requests: s.requestCount, bytesIn: s.sessionBytesIn, bytesOut: s.sessionBytesOut, failed: s.sessionFailed })),
+  );
+  const { device, deviceName } = useDeviceFilter();
+  const deviceTotals = useTraffic((s) => (device == null ? null : s.deviceTotals[device] ?? NO_TOTALS));
+  const { requests: requestCount, bytesIn: sessionBytesIn, bytesOut: sessionBytesOut, failed: sessionFailed } = deviceTotals ?? session;
+  const exchanges = useMemo(() => applyDeviceFilter([...every.values()], device), [every, device]);
   const requestSelect = useTraffic((s) => s.requestSelect);
-  const metrics = useMemo(() => computeMetrics([...exchanges.values()]), [exchanges]);
-  const media = useMemo(() => mediaStats([...exchanges.values()]), [exchanges]);
+  const metrics = useMemo(() => computeMetrics(exchanges), [exchanges]);
+  const media = useMemo(() => mediaStats(exchanges), [exchanges]);
   const { byDomain, buckets, slowest } = metrics;
-  const windowTruncated = requestCount > exchanges.size;
+  const windowTruncated = requestCount > exchanges.length;
   const [snapshots, setSnapshots] = useState<MetricSnapshot[]>(() => loadMetricSnapshots());
   const [compareA, setCompareA] = useState(CURRENT_OPTION);
   const [compareB, setCompareB] = useState("");
 
   const currentSnapshot = useMemo(
     () =>
-      buildSnapshot([...exchanges.values()], {
+      buildSnapshot(exchanges, {
         id: CURRENT_OPTION,
         label: "Current session",
         createdAt: Date.now(),
-        captured: exchanges.size,
+        captured: exchanges.length,
         total: requestCount,
       }),
     [exchanges, requestCount],
   );
 
   function saveSnapshot() {
-    const snap = buildSnapshot([...exchanges.values()], {
+    const snap = buildSnapshot(exchanges, {
       id: `snap-${Date.now()}`,
-      label: formatTime(Date.now()),
+      label: [device != null && deviceName(device), formatTime(Date.now())].filter(Boolean).join(" "),
       createdAt: Date.now(),
-      captured: exchanges.size,
+      captured: exchanges.length,
       total: requestCount,
     });
     const next = [...snapshots, snap].slice(-MAX_SNAPSHOTS);
@@ -109,7 +115,7 @@ export function MetricsView() {
     return (
       <div className="panel flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
         <Inbox size={28} className="text-muted/60" />
-        <p className="text-sm font-medium text-txt">No traffic captured yet</p>
+        <p className="text-sm font-medium text-txt">{device ? `No traffic from ${deviceName(device)} yet` : "No traffic captured yet"}</p>
         <p className="max-w-xs text-[12px] text-muted">
           Start a capture session and this view will show data usage and latency for the
           traffic flowing through the proxy.
@@ -295,7 +301,7 @@ export function MetricsView() {
 
         {windowTruncated && (
           <p className="-mt-2 text-[11px] text-muted">
-            Showing the last {exchanges.size} of {requestCount} requests. Totals above cover
+            Showing the last {exchanges.length} of {requestCount} requests. Totals above cover
             the whole session; domain and latency breakdowns cover the visible window only.
           </p>
         )}

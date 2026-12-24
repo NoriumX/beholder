@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 
 const FOCUSABLE =
@@ -9,6 +9,10 @@ export function useOverlayFocus(
   onClose: () => void,
   panelRef: RefObject<HTMLElement | null>,
 ) {
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
   useEffect(() => {
     if (!open) return;
     const panel = panelRef.current;
@@ -21,7 +25,7 @@ export function useOverlayFocus(
 
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        onClose();
+        close.current();
         return;
       }
       if (e.key !== "Tab" || !panel) return;
@@ -45,5 +49,5 @@ export function useOverlayFocus(
       window.removeEventListener("keydown", onKeyDown);
       previouslyFocused?.focus();
     };
-  }, [open, onClose, panelRef]);
+  }, [open, panelRef]);
 }

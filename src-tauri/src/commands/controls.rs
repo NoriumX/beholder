@@ -20,7 +20,7 @@ impl ReportWindow {
 
 const MOCKS_FILE: &str = "mocks.json";
 
-fn change_mocks<T>(app: &tauri::AppHandle, state: &AppState, change: impl FnOnce(&mut Vec<bh_proxy::ActiveMock>) -> Result<T, String>) -> Result<T, String> {
+pub(super) fn change_mocks<T>(app: &tauri::AppHandle, state: &AppState, change: impl FnOnce(&mut Vec<bh_proxy::ActiveMock>) -> Result<T, String>) -> Result<T, String> {
     let path = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join(MOCKS_FILE);
     let mut table = state.routes.write().map_err(|e| e.to_string())?;
     let result = change(&mut table.mocks)?;
@@ -64,6 +64,7 @@ pub fn connect(app: &tauri::AppHandle) {
                 Action::HostSet => Some("host-rules"),
                 Action::RoutesReload => Some("routes"),
                 Action::ApkInstall => Some("console-apps"),
+                Action::MockSet | Action::MockEnable | Action::MockRemove => Some("mocks"),
                 _ => None,
             };
             if let Some(key) = resource {
@@ -202,7 +203,7 @@ async fn execute(app: &tauri::AppHandle, op: Action, args: Value) -> Result<Valu
                 Ok(json!({"launching":name()}))
             }
         }
-        Action::Health => Ok(json!(capture::capture_health(state, app.clone()).await?)),
+        Action::Health => Ok(json!(capture::capture_health(state, app.clone(), Some(serial.to_string()).filter(|s| !s.is_empty())).await?)),
         Action::StartCapture | Action::StopCapture => {
             if let Some(pkg) = package.as_deref() {
                 bh_agent::lab::valid_app(pkg)?;

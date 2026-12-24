@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
 import clsx from "clsx";
-import { X } from "lucide-react";
+import { Replace, X } from "lucide-react";
 import type { Header, HttpExchange } from "../../store/types";
 import { formatBytes, formatMs, formatTime } from "../../lib/format";
 import { loadSlowMs } from "../../lib/prefs";
 import { IconButton } from "../../components/ui/primitives";
+import { Button } from "../../components/ui/Button";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { BodyView } from "./BodyView";
 import { CopyButton, CopyMenu } from "./CopyActions";
@@ -13,6 +14,9 @@ import { fieldsFromParams, requestQuery } from "./params";
 import { StatusPill } from "./RequestRow";
 import { timingPhases } from "./timing";
 import { GuardInLab } from "../lab/GuardInLab";
+import { useMocks } from "../../queries/mocks";
+import { isMocked, mockFor } from "../mocks/mocks";
+import { useMockEditor } from "../mocks/store";
 
 const TABS = [
   { value: "request", label: "Request" },
@@ -33,9 +37,11 @@ function Fact({ label, value }: { label: string; value: string }) {
 
 const PHASE_OPACITY = ["opacity-100", "opacity-60", "opacity-35"];
 
-export function DetailPane({ ex, onClose }: { ex: HttpExchange; onClose: () => void }) {
+export function DetailPane({ ex, device, onClose }: { ex: HttpExchange; device?: string; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("request");
   const query = useMemo(() => fieldsFromParams(requestQuery(ex.request.url)), [ex.request.url]);
+  const mocks = useMocks();
+  const openMock = useMockEditor((s) => s.open);
 
   const cookies = useMemo(() => {
     const rows: Header[] = [];
@@ -65,9 +71,8 @@ export function DetailPane({ ex, onClose }: { ex: HttpExchange; onClose: () => v
           <StatusPill ex={ex} failLabel="Connection failed" className="py-0.5 font-mono" />
           <span className="shrink-0 font-mono text-muted">{ex.request.method}</span>
           <span className="min-w-0 truncate font-mono text-[11px] text-muted/70">{ex.protocol}</span>
+          {device && <span className="min-w-0 truncate text-muted">{device}</span>}
           <span className="flex-1" />
-          <GuardInLab method={ex.request.method} path={ex.request.path} />
-          <CopyMenu ex={ex} />
           <IconButton title="Close" onClick={onClose}>
             <X size={14} />
           </IconButton>
@@ -78,7 +83,10 @@ export function DetailPane({ ex, onClose }: { ex: HttpExchange; onClose: () => v
           </p>
           <CopyButton label="Copy URL" text={ex.request.url} />
         </div>
-        {ex.request.routed && (
+        {isMocked(ex) && (
+          <p className="mt-1.5 text-[12px] text-accent">{ex.error ? "A mock cut this connection." : "Answered by a mock, not by the real server."}</p>
+        )}
+        {ex.request.routed && !isMocked(ex) && (
           <p className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-muted">
             <span>Routed to</span>
             <span className="font-semibold text-accent">{ex.request.routed.route_id}</span>
@@ -86,7 +94,14 @@ export function DetailPane({ ex, onClose }: { ex: HttpExchange; onClose: () => v
           </p>
         )}
         {ex.error && <p className="mt-1.5 max-h-16 overflow-auto font-mono text-[12px] text-danger [overflow-wrap:anywhere]">{ex.error}</p>}
-        <div className="mt-2 grid grid-cols-[0.8fr_1.1fr_1.25fr] divide-x divide-line rounded-[10px] bg-surface-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button size="sm" icon={Replace} className="shrink-0 whitespace-nowrap" onClick={() => openMock({ exchange: ex })}>
+            {mockFor(mocks.data ?? [], ex) ? "Edit mock" : "Mock"}
+          </Button>
+          <CopyMenu ex={ex} />
+          <GuardInLab method={ex.request.method} path={ex.request.path} />
+        </div>
+        <div className="mt-3 grid grid-cols-[0.8fr_1.1fr_1.25fr] divide-x divide-line rounded-[10px] bg-surface-2">
           <Fact label="Duration" value={t.total_ms == null ? "none" : formatMs(t.total_ms)} />
           <Fact label="Response size" value={formatBytes(ex.response?.body?.size)} />
           <Fact label="Started at" value={formatTime(ex.request.started_at)} />

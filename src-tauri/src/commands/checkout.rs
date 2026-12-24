@@ -567,7 +567,7 @@ mod tests {
         stop(&store, first, &id);
         drop(batch);
         assert!(store.device_busy(first) && !store.lab_run_stopped(first));
-        assert!(!sessions.any_in_use().await);
+        assert!(!sessions.lab_in_use().await);
     }
 
     #[tokio::test]

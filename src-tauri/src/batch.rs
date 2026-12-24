@@ -1,14 +1,21 @@
-use bh_core::{TrafficEvent, TrafficSink};
+use bh_core::TrafficEvent;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DeviceEvent {
+    #[serde(flatten)]
+    pub event: TrafficEvent,
+    pub device: String,
 }
 
 fn heartbeat_alive(heartbeat: &AtomicU64) -> bool {
@@ -17,12 +24,12 @@ fn heartbeat_alive(heartbeat: &AtomicU64) -> bool {
 }
 
 async fn run_sink(
-    mut rx: tokio::sync::mpsc::UnboundedReceiver<TrafficEvent>,
-    emit: impl Fn(&[TrafficEvent]) + Send + 'static,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<DeviceEvent>,
+    emit: impl Fn(&[DeviceEvent]) + Send + 'static,
     agent: Option<Arc<bh_agent::AgentStore>>,
     heartbeat: Arc<AtomicU64>,
 ) {
-    let mut buffer: Vec<TrafficEvent> = vec![];
+    let mut buffer: Vec<DeviceEvent> = vec![];
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     loop {
         heartbeat.store(now_ms(), Ordering::Relaxed);
@@ -31,7 +38,7 @@ async fn run_sink(
                 match maybe {
                     Some(e) => {
                         if let Some(a) = agent.as_ref() {
-                            a.ingest_traffic(&e);
+                            a.ingest_traffic(&e.event);
                         }
                         buffer.push(e)
                     }
@@ -55,16 +62,16 @@ async fn run_sink(
 }
 
 pub struct BatchSink {
-    tx: tokio::sync::mpsc::UnboundedSender<TrafficEvent>,
+    tx: tokio::sync::mpsc::UnboundedSender<DeviceEvent>,
     heartbeat: Arc<AtomicU64>,
 }
 
 impl BatchSink {
     pub fn spawn(app: AppHandle, agent: Option<Arc<bh_agent::AgentStore>>) -> Self {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<TrafficEvent>();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<DeviceEvent>();
         let heartbeat = Arc::new(AtomicU64::new(0));
         let emit_app = app;
-        let emit = move |buffer: &[TrafficEvent]| {
+        let emit = move |buffer: &[DeviceEvent]| {
             let _ = emit_app.emit("traffic-batch", buffer);
         };
         let join = tauri::async_runtime::spawn(run_sink(rx, emit, agent, heartbeat.clone()));
@@ -81,10 +88,8 @@ impl BatchSink {
     pub fn alive(&self) -> bool {
         heartbeat_alive(&self.heartbeat)
     }
-}
 
-impl TrafficSink for BatchSink {
-    fn emit(&self, event: TrafficEvent) {
+    pub fn send(&self, event: DeviceEvent) {
         let _ = self.tx.send(event);
     }
 }
@@ -94,8 +99,8 @@ mod tests {
     use super::*;
     use bh_core::HttpRequest;
 
-    fn sample_event(id: u64) -> TrafficEvent {
-        TrafficEvent::ExchangeStarted {
+    fn sample_event(id: u64) -> DeviceEvent {
+        let event = TrafficEvent::ExchangeStarted {
             id,
             request: HttpRequest {
                 method: "GET".into(),
@@ -107,7 +112,8 @@ mod tests {
                 started_at: 0.0,
                 routed: None,
             },
-        }
+        };
+        DeviceEvent { event, device: "Pixel_9_QA".into() }
     }
 
     async fn wait_for<F: Fn() -> bool>(predicate: F, window: Duration) -> bool {
@@ -125,7 +131,7 @@ mod tests {
 
     #[tokio::test]
     async fn heartbeat_stays_alive_without_traffic() {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<TrafficEvent>();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<DeviceEvent>();
         let heartbeat = Arc::new(AtomicU64::new(0));
         tokio::spawn(run_sink(rx, |_| {}, None, heartbeat.clone()));
         assert!(wait_for(|| heartbeat_alive(&heartbeat), Duration::from_secs(1)).await);
@@ -139,7 +145,7 @@ mod tests {
 
     #[tokio::test]
     async fn heartbeat_dies_after_senders_drop() {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<TrafficEvent>();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<DeviceEvent>();
         let heartbeat = Arc::new(AtomicU64::new(0));
         tokio::spawn(run_sink(rx, |_| {}, None, heartbeat.clone()));
         assert!(wait_for(|| heartbeat_alive(&heartbeat), Duration::from_secs(1)).await);
@@ -149,16 +155,16 @@ mod tests {
 
     #[tokio::test]
     async fn events_reach_emit_and_agent_store() {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<TrafficEvent>();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<DeviceEvent>();
         let heartbeat = Arc::new(AtomicU64::new(0));
         let store = Arc::new(bh_agent::AgentStore::new(bh_agent::AgentLimits {
             ring_requests: 8,
             console_lines: 8,
             max_body_chars: 128,
         }));
-        let batches = Arc::new(std::sync::Mutex::new(Vec::<TrafficEvent>::new()));
+        let batches = Arc::new(std::sync::Mutex::new(Vec::<DeviceEvent>::new()));
         let recorded = batches.clone();
-        let emit = move |buffer: &[TrafficEvent]| {
+        let emit = move |buffer: &[DeviceEvent]| {
             recorded.lock().unwrap().extend(buffer.iter().cloned());
         };
         tokio::spawn(run_sink(
@@ -182,8 +188,22 @@ mod tests {
             .await
         );
         assert!(matches!(
-            batches.lock().unwrap()[0],
+            batches.lock().unwrap()[0].event,
             TrafficEvent::ExchangeStarted { id: 7, .. }
         ));
+    }
+
+    #[test]
+    fn events_reach_the_app_with_their_device() {
+        let started = serde_json::to_value(sample_event(7)).unwrap();
+        assert_eq!(started["type"], "ExchangeStarted");
+        assert_eq!(started["id"], 7);
+        assert_eq!(started["device"], "Pixel_9_QA");
+        let opened = TrafficEvent::Ws(bh_core::types::WsEvent::Opened { id: 3, url: "wss://x.dev".into(), opened_at: 1.0 });
+        let opened = serde_json::to_value(DeviceEvent { event: opened, device: "R5CT91".into() }).unwrap();
+        assert_eq!(
+            opened,
+            serde_json::json!({ "type": "Ws", "kind": "Opened", "id": 3, "url": "wss://x.dev", "opened_at": 1.0, "device": "R5CT91" })
+        );
     }
 }

@@ -5,6 +5,7 @@ pub mod lab;
 pub mod lab_catalog;
 pub mod lab_data;
 pub mod lab_env;
+pub mod lab_plan;
 pub mod lab_suite;
 pub mod store;
 pub mod tools;

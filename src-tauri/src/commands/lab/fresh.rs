@@ -146,7 +146,7 @@ impl Install {
             &state.routes.read().unwrap_or_else(|e| e.into_inner()), rules,
         )?;
         let sink = crate::sessions::SerialSink::new(
-            state.current_sink(), Some(app.state::<crate::state::AgentState>().store.clone()), serial,
+            state.current_sink(), Some(app.state::<crate::state::AgentState>().store.clone()), serial, Some(&self.spec.avd),
         );
         let hosts = crate::commands::host_rules::effective_rules(&config.proxy);
         let proxy = tauri::async_runtime::block_on(bh_proxy::start_mitm_with_stats(

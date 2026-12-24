@@ -10,13 +10,13 @@ const VIEWS: View[] = [
   "requests",
   "websockets",
   "metrics",
+  "mocks",
   "routes",
   "emulators",
   "apks",
   "database",
   "console",
   "screenmap",
-  "canvas",
 ];
 
 const handlers = (): PaletteHandlers => ({

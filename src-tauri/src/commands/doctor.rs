@@ -50,10 +50,10 @@ pub async fn apply_doctor_fix(
 
 #[tauri::command]
 pub async fn full_cleanup(state: State<'_, AppState>, app: tauri::AppHandle) -> Result<(), String> {
-    if state.sessions.any_in_use().await {
+    if state.sessions.lab_in_use().await {
         return Err("Lab runs are capturing. Stop them before a full cleanup.".into());
     }
-    let stopped = capture_stop(state.clone(), app.clone()).await;
+    let stopped = capture_stop(state.clone(), app.clone(), None).await;
     let runner = state.get_runner().await.map_err(|e| e.to_string())?;
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
     {
@@ -66,7 +66,7 @@ pub async fn full_cleanup(state: State<'_, AppState>, app: tauri::AppHandle) -> 
             .map(|d| d.serial)
             .collect();
         let _capturing = state.capture_lock.lock().await;
-        bh_capture::companion_session::sweep(runner.as_ref(), &dir, &online, None);
+        bh_capture::companion_session::sweep(runner.as_ref(), &dir, &online, &[]);
     }
     if let Ok(ca) = bh_ca::load_or_create(&dir) {
         if let Ok(name) = bh_ca::system_cert_filename(&ca.cert_pem) {

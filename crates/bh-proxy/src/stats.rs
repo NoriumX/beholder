@@ -25,6 +25,8 @@ pub struct HostStats {
     failing_age: Duration,
     inner: Mutex<Inner>,
     pub guard: crate::RequestGuard,
+    pub data: crate::DataSession,
+    device: std::sync::RwLock<Vec<String>>,
 }
 
 impl Default for HostStats {
@@ -43,7 +45,17 @@ impl HostStats {
             failing_age,
             inner: Mutex::new(Inner::default()),
             guard: crate::RequestGuard::default(),
+            data: crate::DataSession::default(),
+            device: std::sync::RwLock::default(),
         }
+    }
+
+    pub fn set_device(&self, names: Vec<String>) {
+        *self.device.write().unwrap_or_else(|e| e.into_inner()) = names;
+    }
+
+    pub(crate) fn device(&self) -> Vec<String> {
+        self.device.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {

@@ -1,7 +1,7 @@
 import type { CaptureCheckT } from "../../queries/captureHealth";
 import type { MetroStatus } from "../../store/traffic";
 
-export type HealthTone = "muted" | "warn" | "danger";
+export type HealthTone = "muted" | "ok" | "warn" | "danger";
 
 export function formatElapsed(ms: number): string {
   const total = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
@@ -43,6 +43,7 @@ export function healthSummary({
     tone = "warn";
   } else {
     status = "all checks pass";
+    tone = "ok";
   }
   parts.push(status);
   const text = parts.join(", ");

@@ -7,6 +7,7 @@ import {
   Gauge,
   MonitorSmartphone,
   Package,
+  Replace,
   Route,
   ShieldOff,
   Settings,
@@ -14,13 +15,12 @@ import {
   Waves,
   Waypoints,
   FlaskConical,
-  LayoutGrid,
   ListTree,
   X,
 } from "lucide-react";
 import { useTraffic, type MetroStatus, type View } from "./store/traffic";
 import { useConsole } from "./store/console";
-import type { ConsoleEvent } from "./store/console-types";
+import type { ConsoleBatch } from "./store/console-types";
 import { invoke, isTauri, listenTraffic } from "./lib/tauri";
 import { applyUiConfig } from "./lib/theme/applyConfig";
 import type { UiConfig } from "./lib/theme/config-types";
@@ -28,6 +28,7 @@ import { loadFilters, loadFollow, saveFilters, saveFollow } from "./lib/prefs";
 import { startMock } from "./lib/mock";
 import { queryClient } from "./lib/query";
 import { updateRecording } from "./queries/screenmap";
+import { refreshDeviceSessions } from "./queries/deviceSessions";
 import { CommandBar } from "./features/capture/CommandBar";
 import type { Filters } from "./features/requests/filters";
 import { RequestsView } from "./features/requests/RequestsView";
@@ -36,6 +37,7 @@ import { syncSnapshots } from "./features/metrics/syncSnapshots";
 import { listenAgentEvents } from "./features/settings/agentEvents";
 import { useRoutes } from "./features/routes/store";
 import { ConnectWizard } from "./features/routes/ConnectWizard";
+import { MockEditor } from "./features/mocks/MockEditor";
 import { refreshShare } from "./features/routes/shareStore";
 import { useRefreshRoutesOnCapture } from "./queries/routes";
 import {
@@ -66,6 +68,7 @@ function deferredView(load: () => Promise<{ default: ComponentType }>) {
 const views = {
   websockets: deferredView(() => import("./features/websockets/WebSocketsView").then((m) => ({ default: m.WebSocketsView }))),
   metrics: deferredView(() => import("./features/metrics/MetricsView").then((m) => ({ default: m.MetricsView }))),
+  mocks: deferredView(() => import("./features/mocks/MocksView").then((m) => ({ default: m.MocksView }))),
   routes: deferredView(() => import("./features/routes/RoutesView").then((m) => ({ default: m.RoutesView }))),
   hosts: deferredView(() => import("./features/hostRules/HostsView").then((m) => ({ default: m.HostsView }))),
   emulators: deferredView(() => import("./features/emulators/EmulatorsView").then((m) => ({ default: m.EmulatorsView }))),
@@ -73,16 +76,14 @@ const views = {
   database: deferredView(() => import("./features/database/DatabasesView").then((m) => ({ default: m.DatabasesView }))),
   console: deferredView(() => import("./features/console/ConsoleView").then((m) => ({ default: m.ConsoleView }))),
   screenmap: deferredView(() => import("./features/screenmap/ScreenMapView").then((m) => ({ default: m.ScreenMapView }))),
-  lab: deferredView(() => import("./features/lab/LabView").then((m) => ({ default: m.LabView }))),
-  canvas: deferredView(() => import("./features/canvas/CanvasView").then((m) => ({ default: m.CanvasView }))),
+  lab: deferredView(() => import("./features/lab/LabHome").then((m) => ({ default: m.LabHome }))),
   uitree: deferredView(() => import("./features/uitree/UiTreeView").then((m) => ({ default: m.UiTreeView }))),
   settings: deferredView(() => import("./features/settings/SettingsView").then((m) => ({ default: m.SettingsView }))),
 };
 
 const SettingsView = views.settings.component;
 const DatabaseView = views.database.component;
-const CanvasView = views.canvas.component;
-const LabView = views.lab.component;
+const LabHome = views.lab.component;
 const ScreenMapView = views.screenmap.component;
 const loading = <div role="status" className="p-5 text-[12px] text-muted">Loading…</div>;
 
@@ -93,6 +94,7 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
       { id: "requests", label: "Requests", icon: ArrowLeftRight },
       { id: "websockets", label: "WebSockets", icon: Waves },
       { id: "metrics", label: "Metrics", icon: Gauge },
+      { id: "mocks", label: "Mocks", icon: Replace },
       { id: "routes", label: "Routes", icon: Route },
       { id: "hosts", label: "Hosts", icon: ShieldOff },
     ],
@@ -111,7 +113,6 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
     items: [
       { id: "screenmap", label: "Screen map", icon: Waypoints },
       { id: "lab", label: "Lab", icon: FlaskConical },
-      { id: "canvas", label: "Live devices", icon: LayoutGrid },
       { id: "uitree", label: "UI tree", icon: ListTree },
     ],
   },
@@ -120,15 +121,13 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
 export default function App() {
   const activeView = useTraffic((s) => s.activeView);
   const displayed = useDeferredValue(activeView);
-  const ActiveView = displayed === "requests" || displayed === "database" || displayed === "canvas" || displayed === "lab" || displayed === "screenmap" ? null : views[displayed].component;
+  const ActiveView = displayed === "requests" || displayed === "database" || displayed === "lab" || displayed === "screenmap" ? null : views[displayed].component;
   const [databaseOpened, setDatabaseOpened] = useState(false);
   const [mapOpened, setMapOpened] = useState(false);
-  const [canvasOpened, setCanvasOpened] = useState(false);
   const [labOpened, setLabOpened] = useState(false);
   useEffect(() => {
     if (displayed === "database") setDatabaseOpened(true);
     if (displayed === "screenmap") setMapOpened(true);
-    if (displayed === "canvas") setCanvasOpened(true);
     if (displayed === "lab") setLabOpened(true);
   }, [displayed]);
   const setActiveView = useTraffic((s) => s.setActiveView);
@@ -221,7 +220,7 @@ export default function App() {
     let disposeAgent: (() => void) | undefined;
     let disposeShare: (() => void) | undefined;
     let disposeRecording: (() => void) | undefined;
-    let disposeLabCapture: (() => void) | undefined;
+    let disposeSessions: (() => void) | undefined;
     const agentEvents = isTauri
       ? import("@tauri-apps/api/event").then(({ listen }) => listenAgentEvents(listen))
       : null;
@@ -244,8 +243,8 @@ export default function App() {
         }).then((un) => {
           disposeConfig = un;
         });
-        listen<ConsoleEvent[]>("console-batch", (e) => {
-          useConsole.getState().ingest(e.payload);
+        listen<ConsoleBatch>("console-batch", (e) => {
+          useConsole.getState().receive(e.payload);
         }).then((un) => {
           disposeConsole = un;
         });
@@ -265,10 +264,8 @@ export default function App() {
         listen<boolean>("screenmap-recording", (e) => updateRecording(queryClient, e.payload)).then((un) => {
           disposeRecording = un;
         });
-        listen<{ serial: string; port: number }>("lab-capture-started", (e) => {
-          useTraffic.getState().setCapture(true, e.payload.port);
-        }).then((un) => {
-          disposeLabCapture = un;
+        listen("device-sessions", () => refreshDeviceSessions()).then((un) => {
+          disposeSessions = un;
         });
       });
     }
@@ -281,7 +278,7 @@ export default function App() {
       disposeAgent?.();
       disposeShare?.();
       disposeRecording?.();
-      disposeLabCapture?.();
+      disposeSessions?.();
       void agentEvents?.then((remove) => remove.forEach((stop) => stop()));
       stopMockFn?.();
     };
@@ -424,14 +421,7 @@ export default function App() {
             {(labOpened || displayed === "lab") && (
               <Activity mode={displayed === "lab" ? "visible" : "hidden"}>
                 <div className="anim-view-enter min-h-0 flex-1">
-                  <LabView />
-                </div>
-              </Activity>
-            )}
-            {(canvasOpened || displayed === "canvas") && (
-              <Activity mode={displayed === "canvas" ? "visible" : "hidden"}>
-                <div className="anim-view-enter min-h-0 flex-1">
-                  <CanvasView />
+                  <LabHome />
                 </div>
               </Activity>
             )}
@@ -486,6 +476,7 @@ export default function App() {
 
       <ConnectWizard />
 
+      <MockEditor />
 
       <Palette commands={paletteCommands} />
 

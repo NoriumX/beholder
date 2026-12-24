@@ -4,18 +4,24 @@ export interface LabStep {
   e2eTest?: string;
   test?: string;
   target?: string;
+  tool?: string;
   message?: string;
   status: string;
   durationMs?: number;
   shutdown?: boolean;
   reason?: string;
   artifacts?: { screen?: string };
+  shot?: string;
+  mocks?: Record<string, string>;
   requests?: string[];
   screens?: string[];
   screenSegment?: number;
 }
 
 export interface RunContext {
+  environment?: string;
+  profile?: string;
+  setupRevision?: string;
   sqlite?: {
     database: string;
     table: string;
@@ -166,10 +172,20 @@ export interface LiveValue {
 
 export type LabValue = string | LiveValue;
 
+export interface LabColumn {
+  environment: string;
+  profile: string;
+}
+
+export interface LabColumnResult extends LabColumn {
+  last: LabRun;
+}
+
 export interface LabRow {
   name: string;
   vars?: Record<string, LabValue>;
   last: LabRun | null;
+  results?: LabColumnResult[];
 }
 
 export interface LabRunOptions {
@@ -207,6 +223,7 @@ export interface LabTestValue {
 export interface LabTest {
   path: string;
   last: LabRun | null;
+  results?: LabColumnResult[];
   prerequisite?: string | null;
   vars?: LabVar[];
   app?: string | null;
@@ -217,6 +234,8 @@ export interface LabTest {
 
 export interface LabRunning {
   runId?: number;
+  column?: LabColumn | null;
+  environment?: string | null;
   regression?: { id?: string };
   profile?: string;
   finishing?: boolean;
@@ -232,6 +251,7 @@ export interface LabRunning {
   queue: string[];
   step: number;
   target?: string;
+  trail?: string[];
   startedAt: number;
   error?: string;
   done?: boolean;
@@ -241,6 +261,24 @@ export interface LabRunning {
   results?: { scenario: string; row: string; test?: string; group?: string | null; ok: boolean; skipped?: boolean; error: string | null }[];
   warnings?: string[];
   update?: string | null;
+}
+
+export interface LabQueueColumn extends LabColumn {
+  avd?: string | null;
+  serial?: string;
+  state: "waiting" | "starting" | "running" | "done";
+  total: number;
+  error?: string | null;
+}
+
+export interface LabQueue {
+  startedAt: number;
+  tests: string[];
+  columns: LabQueueColumn[];
+  stopped?: boolean;
+  done?: boolean;
+  endedAt?: number;
+  error?: string;
 }
 
 export interface LabGuardRequest {
@@ -255,8 +293,24 @@ export interface LabSuite {
   environment?: string | null;
 }
 
+export interface LabProfile {
+  file: string;
+  role?: string;
+  avd?: string;
+  sign_in?: string;
+  vars?: Record<string, string>;
+}
+
+export interface LabPlan {
+  file: string;
+  tests: string[];
+  environments?: string[];
+  profiles?: string[];
+}
+
 export interface LabEnvironment {
   routes?: string[];
+  mocks?: string;
   file: string;
   app: string;
   apk?: string;
@@ -299,8 +353,11 @@ export interface Lab {
   matrices: LabMatrix[];
   environments?: LabEnvironment[];
   suites?: LabSuite[];
+  profiles?: LabProfile[];
+  plans?: LabPlan[];
   secretsSet?: string[];
   problems: { file: string; error: string }[];
   running: LabRunning | null;
   runs?: LabRunning[];
+  queue?: LabQueue | null;
 }

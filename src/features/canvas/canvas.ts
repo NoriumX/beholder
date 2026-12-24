@@ -56,6 +56,22 @@ export function reconnect(tile: Tile, device: Emulator, since: number): Tile {
   return tile.offline && tile.serial === device.serial ? attach(device, since) : tile;
 }
 
+export function settle(tiles: Tile[], devices: Emulator[], wanted: { serial: string; since?: number }[], now: number): Tile[] {
+  const device = (serial: string) => devices.find((d) => d.serial === serial);
+  const shown = (serial: string) => tiles.some((t) => t.serial === serial);
+  const start = (found: Emulator) => attach(found, wanted.find((w) => w.serial === found.serial)?.since ?? now);
+  const back = tiles.map((tile) => {
+    const found = tile.offline && device(tile.serial);
+    return found && found.transport !== tile.transport ? start(found) : tile;
+  });
+  const first = wanted.map((w) => w.serial).filter((serial) => shown(serial) || device(serial)).slice(0, screenLimit);
+  const added = first.flatMap((serial) => (shown(serial) ? [] : [start(device(serial)!)]));
+  if (!added.length && back.every((tile, i) => tile === tiles[i])) return tiles;
+  const spare = back.filter((t) => !first.includes(t.serial)).sort((a, b) => Number(Boolean(b.offline)) - Number(Boolean(a.offline)));
+  const leaving = spare.slice(0, Math.max(0, back.length + added.length - screenLimit));
+  return [...back.filter((t) => !leaving.includes(t)), ...added];
+}
+
 function current(tile: Tile, session: Tile) {
   return !tile.offline && tile.since === session.since && tile.serial === session.serial && tile.transport === session.transport;
 }

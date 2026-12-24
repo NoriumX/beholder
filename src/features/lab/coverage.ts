@@ -1,4 +1,4 @@
-import { activeRuns, directTests, matrixName, suiteName, testName } from "./summary";
+import { activeRuns, directTests, matrixName, suiteName, testName, verdict } from "./summary";
 import type { Lab, LabRun } from "./types";
 
 export interface Sample {
@@ -77,18 +77,11 @@ function timings(samples: Sample[], item: Case) {
 }
 
 function outcome(item: Case, running: boolean, mixed: boolean): keyof typeof statuses {
-  const run = item.last;
   if (running) return "running";
   if (item.blocked) return "blocked";
-  if (!run) return "untested";
-  if (run.revisionMatches === false) return "stale";
-  if (run.attempt?.status === "stopped" || run.failureClass === "setup" || run.failureClass === "driver" || run.businessIncomplete
-    || (run.skipped > 0 && !run.failed && !run.errored)) return "blocked";
-  if (!run.ok || run.failed || run.errored || run.guard?.length || run.attempt?.status === "failed"
-    || run.baseline?.verifiedAfter === false || run.baseline?.simulation?.verified === false
-    || run.delivery?.verified === false || run.androidOutbox?.verified === false) return "failed";
-  if (!run.passed) return "blocked";
-  if (item.target.kind !== "catalog" && run.revisionMatches !== true) return "stale";
+  const state = verdict(item.last);
+  if (state !== "passed") return state;
+  if (item.target.kind !== "catalog" && item.last?.revisionMatches !== true) return "stale";
   return mixed ? "mixed" : "passed";
 }
 

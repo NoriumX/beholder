@@ -26,6 +26,8 @@ import {
 } from "lucide-react";
 import { useConsole } from "../../store/console";
 import { useTraffic } from "../../store/traffic";
+import { chooseTab, useDeviceTabs } from "../capture/useDeviceTabs";
+import { deviceName, isFrom, spaced } from "../capture/deviceTabs";
 import { invoke, isTauri } from "../../lib/tauri";
 import { EmptyState } from "../../components/ui/primitives";
 import { Button } from "../../components/ui/Button";
@@ -91,6 +93,7 @@ export function ConsoleView() {
   const columns = useConsole((s) => s.columns);
   const observedTags = useConsole((s) => s.observedTags);
   const serial = useConsole((s) => s.serial);
+  const device = useConsole((s) => s.device);
   const running = useConsole((s) => s.running);
   const appFilter = useConsole((s) => s.appFilter);
   const paneMode = useConsole((s) => s.paneMode);
@@ -108,7 +111,9 @@ export function ConsoleView() {
   const start = useConsole((s) => s.start);
   const stop = useConsole((s) => s.stop);
 
-  const targetSerial = useTraffic((s) => s.targetSerial);
+  const { tabs, chosen } = useDeviceTabs();
+  const chosenSerial = chosen?.serial ?? null;
+  const logSerial = (running ? serial : null) ?? chosenSerial;
   const uiConfig = useTraffic((s) => s.uiConfig);
   const configShowTid = uiConfig?.console?.show_tid ?? false;
 
@@ -120,7 +125,6 @@ export function ConsoleView() {
   const [bufferChoice, setBufferChoice] = useState<string | null>(null);
   const buffer = bufferChoice ?? (BUFFER_CHOICES.includes(configuredBuffer) ? configuredBuffer : "all");
 
-  const effectiveSerial = serial ?? targetSerial;
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   const appMenuPos = useDropdownPosition(appMenuOpen, { width: 320, estHeight: 288 });
   const [apps, setApps] = useState<AppProcess[]>([]);
@@ -135,10 +139,10 @@ export function ConsoleView() {
   }, []);
 
   async function loadApps() {
-    if (!effectiveSerial) return;
+    if (!chosenSerial) return;
     setAppsLoading(true);
     try {
-      setApps(await invoke<AppProcess[]>("console_apps", { serial: effectiveSerial }));
+      setApps(await invoke<AppProcess[]>("console_apps", { serial: chosenSerial }));
     } catch {
       setApps([]);
     } finally {
@@ -159,10 +163,10 @@ export function ConsoleView() {
   }
 
   useEffect(() => {
-    if (!appFilter || !effectiveSerial) return;
+    if (!appFilter || !logSerial) return;
     const id = setInterval(async () => {
       try {
-        const list = await invoke<AppProcess[]>("console_apps", { serial: effectiveSerial });
+        const list = await invoke<AppProcess[]>("console_apps", { serial: logSerial });
         const outcome = resolveAppFilter(
           { package: appFilter.package, pid: appFilter.pid ?? 0, missed: appMissedRef.current },
           list,
@@ -181,7 +185,7 @@ export function ConsoleView() {
       }
     }, 5000);
     return () => clearInterval(id);
-  }, [appFilter, effectiveSerial, setAppFilter]);
+  }, [appFilter, logSerial, setAppFilter]);
 
   const regexRe = useMemo(() => {
     if (regex.length === 0 || regexError != null) return null;
@@ -265,20 +269,20 @@ export function ConsoleView() {
   }
 
   function onStart() {
-    if (!targetSerial) return;
-    start(targetSerial, buffersFor(buffer));
+    if (!chosenSerial) return;
+    start(chosenSerial, buffersFor(buffer), chosen && deviceName(chosen));
   }
 
   function onBufferChange(choice: string) {
     setBufferChoice(choice);
-    if (running && targetSerial) start(targetSerial, buffersFor(choice));
+    if (running && chosenSerial) start(chosenSerial, buffersFor(choice), chosen && deviceName(chosen));
   }
 
   async function onClearBuffer() {
     clear();
-    if (!effectiveSerial) return;
+    if (!chosenSerial) return;
     try {
-      await invoke("console_clear_buffer", { serial: effectiveSerial });
+      await invoke("console_clear_buffer", { serial: chosenSerial });
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "danger");
     }
@@ -295,10 +299,27 @@ export function ConsoleView() {
     }
   }
 
-  if (!isTauri || !targetSerial) {
+  if (!isTauri || !chosen || !chosenSerial) {
     return (
       <div className="panel h-full">
-        <EmptyState title="Select a target to stream logs" hint="Console streams adb logcat from the active target" />
+        <EmptyState title="Open a device to read its logs" hint="Choose its tab above, or start one with +." />
+      </div>
+    );
+  }
+
+  if (serial && !isFrom(chosen, serial, device) && (running || lines.length > 0)) {
+    const other = tabs.find((tab) => isFrom(tab, serial, device));
+    const name = other?.name ?? spaced(device) ?? serial;
+    return (
+      <div className="panel flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
+        <div className="max-w-sm">
+          <p className="text-sm font-medium text-txt">{running && other ? `Reading the logs of ${name}` : `These logs are from ${name}`}</p>
+          <p className="mt-1 text-xs text-muted">Console reads one device at a time. Starting here clears the logs of {name}.</p>
+        </div>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button variant="primary" size="sm" icon={Play} onClick={onStart}>Start on {chosen.name}</Button>
+          {other && <Button size="sm" onClick={() => chooseTab(other)}>Back to {name}</Button>}
+        </div>
       </div>
     );
   }
@@ -306,7 +327,6 @@ export function ConsoleView() {
   const pill = streamPill(status);
   const filtersVisible = showLogFilters(paneMode);
   const severity = severityOptions(lineCount, stats);
-  const deviceSerial = effectiveSerial ?? targetSerial;
 
   const columnItems: MenuOption[] = COLUMN_CHOICES.map((c) => ({
     key: c.key,
@@ -334,7 +354,7 @@ export function ConsoleView() {
             className="shrink-0"
           />
           <div
-            title={`${statusLabel(status)} · ${deviceSerial}`}
+            title={`${statusLabel(status)} · ${chosen.name}`}
             className={clsx(
               "flex h-7 shrink-0 items-center gap-1.5 rounded-full pl-2.5 pr-0.5 text-[12px] font-medium",
               PILL_TONE[pill.tone],
@@ -605,7 +625,7 @@ export function ConsoleView() {
                   hint={
                     running
                       ? "Adjust level, tag or regex filters"
-                      : "Press Start to attach adb logcat to the target. Tip: filter by tag ReactNativeJS to see app logs"
+                      : "Press Start to read the device logs. Tip: filter by tag ReactNativeJS to see app logs"
                   }
                 />
               ) : (
@@ -686,8 +706,8 @@ export function ConsoleView() {
           <section className="panel flex shrink-0 flex-col" style={{ height: shellHeight ?? "40%" }}>
             <div className="flex h-10 shrink-0 items-center gap-2 px-4">
               <span className="text-[12px] font-semibold text-txt">Shell</span>
-              <span className="truncate font-mono text-[11px] text-muted" title={`adb shell · ${deviceSerial}`}>
-                {deviceSerial}
+              <span className="truncate font-mono text-[11px] text-muted" title={`adb shell · ${chosenSerial}`}>
+                {chosen.name}
               </span>
               <span className="flex-1" />
               <Button variant="ghost" size="sm" onClick={() => setShellOpen(false)} title="Hide shell">
@@ -696,7 +716,7 @@ export function ConsoleView() {
             </div>
             <div className="min-h-0 flex-1">
               <Suspense fallback={null}>
-                <ShellPane serial={deviceSerial} />
+                <ShellPane serial={chosenSerial} />
               </Suspense>
             </div>
           </section>

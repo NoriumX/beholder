@@ -1,4 +1,5 @@
 import type {
+  HttpRequest,
   JoinStatus,
   RouteFileStatus,
   RouteHealth,
@@ -9,10 +10,12 @@ import type {
   TrafficEvent,
 } from "../store/types";
 import { loadEnabledRoutes } from "./prefs";
+import { browserReply } from "../features/mocks/browser";
 import type { AppSummary, ScreenElement, ScreenMap, SessionRow } from "../features/screenmap/types";
 
 const HOSTS = ["api.mock.dev", "cdn.mock.dev", "auth.mock.dev", "graphql.mock.dev"];
 const PATHS = ["/v1/users", "/v1/orders", "/v1/session", "/graphql", "/v1/items?page=2", "/health"];
+const DEVICES = ["Beholder_Dev", "Beholder_Dev", "ABC123"];
 const METHODS = ["GET", "GET", "GET", "POST", "PUT", "DELETE"];
 const STATUSES = [200, 200, 200, 201, 204, 304, 400, 404, 500];
 
@@ -556,43 +559,43 @@ export function generateBatch(): TrafficEvent[] {
   const n = 1 + Math.floor(Math.random() * 3);
   for (let i = 0; i < n; i++) {
     const id = seq++;
+    const device = pick(DEVICES);
     const method = pick(METHODS);
     const host = pick(HOSTS);
     const path = pick(PATHS);
     const now = Date.now();
     const hasBody = method !== "GET" && method !== "DELETE";
-    events.push({
-      type: "ExchangeStarted",
-      id,
-      request: {
-        method,
-        url: `https://${host}${path}`,
-        host,
-        path: path.split("?")[0],
-        headers: [
-          { name: "host", value: host },
-          { name: "authorization", value: "Bearer mock-token" },
-          { name: "content-type", value: "application/json" },
-        ],
-        body: hasBody
-          ? {
-              mime: "application/json",
-              size: 42,
-              truncated: false,
-              is_binary: false,
-              text: jsonBody({ name: "demo", qty: Math.floor(Math.random() * 10) }),
-            }
-          : null,
-        started_at: now,
-        routed: mockRouted(path),
-      },
-    });
-    const failed = Math.random() < 0.05;
+    const request: HttpRequest = {
+      method,
+      url: `https://${host}${path}`,
+      host,
+      path: path.split("?")[0],
+      headers: [
+        { name: "host", value: host },
+        { name: "authorization", value: "Bearer mock-token" },
+        { name: "content-type", value: "application/json" },
+      ],
+      body: hasBody
+        ? {
+            mime: "application/json",
+            size: 42,
+            truncated: false,
+            is_binary: false,
+            text: jsonBody({ name: "demo", qty: Math.floor(Math.random() * 10) }),
+          }
+        : null,
+      started_at: now,
+      routed: mockRouted(path),
+    };
+    const mocked = browserReply(request, device);
+    if (mocked) request.routed = { route_id: `mock:${mocked.id}`, target: "mock" };
+    events.push({ type: "ExchangeStarted", id, request, device });
+    const failed = mocked ? mocked.reply.lost : Math.random() < 0.05;
     if (failed) {
-      events.push({ type: "ExchangeFailed", id, error: "connection reset by peer" });
+      events.push({ type: "ExchangeFailed", id, error: mocked ? `connection lost by mock ${mocked.id}` : "connection reset by peer" });
       continue;
     }
-    const status = pick(STATUSES);
+    const status = mocked?.reply.status ?? pick(STATUSES);
     const ttfb = 20 + Math.floor(Math.random() * 300);
     const download = Math.floor(Math.random() * 80);
     events.push({
@@ -609,7 +612,7 @@ export function generateBatch(): TrafficEvent[] {
           size: 120,
           truncated: false,
           is_binary: false,
-          text: jsonBody({ ok: status < 400, data: [{ id: Math.floor(Math.random() * 1000) }], status }),
+          text: mocked?.reply.json ?? jsonBody({ ok: status < 400, data: [{ id: Math.floor(Math.random() * 1000) }], status }),
         },
         ended_at: now + ttfb + download,
       },
@@ -627,6 +630,7 @@ export function generateBatch(): TrafficEvent[] {
         id: connId,
         url: "wss://realtime.mock.dev/socket",
         opened_at: Date.now(),
+        device: DEVICES[0],
       });
     }
     const frames = 1 + Math.floor(Math.random() * 3);

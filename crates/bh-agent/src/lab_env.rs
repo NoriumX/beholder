@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 const SECRETS: &str = ".argent/secrets.env";
 
-fn safe(name: &str) -> bool {
+pub(crate) fn safe(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && !name.starts_with('-')
 }
 
@@ -44,7 +44,7 @@ pub fn list(dir: &Path) -> (Vec<Value>, Vec<Value>) {
     (envs, problems)
 }
 
-fn strip_empty(value: &Value) -> Option<Value> {
+pub(crate) fn strip_empty(value: &Value) -> Option<Value> {
     match value {
         Value::Null => None,
         Value::String(s) if s.is_empty() => None,
@@ -105,12 +105,12 @@ pub fn save(dir: &Path, file: &str, env: &Value) -> Result<String, String> {
     Ok(rel)
 }
 
-pub fn create(dir: &Path, name: &str, app: &str) -> Result<String, String> {
+pub fn create(dir: &Path, name: &str, app: &str, settings: Option<&Value>) -> Result<String, String> {
     let (rel, path) = env_path(dir, name)?;
     if path.exists() {
         return Err(format!("{rel} already exists"));
     }
-    save(dir, &rel, &json!({ "app": app, "clear_data": true, "sync_clock": true }))
+    save(dir, &rel, settings.unwrap_or(&json!({ "app": app, "clear_data": true, "sync_clock": true })))
 }
 
 pub fn delete(dir: &Path, file: &str) -> Result<(), String> {
@@ -237,7 +237,7 @@ pub fn merge_vars(env: &Value, row: &Value) -> Value {
 pub fn run_options(env: Option<&Value>, layers: &[&Value], allow_writes: Option<bool>) -> Value {
     let mut options = json!({});
     if let Some(env) = env {
-        for key in ["app", "apk", "avd", "clear_data", "grant", "sync_clock", "quiet_device", "checkpoint", "capture", "wait_updates", "guard", "routes"] {
+        for key in ["app", "apk", "avd", "clear_data", "grant", "sync_clock", "quiet_device", "checkpoint", "capture", "wait_updates", "guard", "routes", "mocks"] {
             if !env[key].is_null() {
                 options[key] = env[key].clone();
             }
@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn an_environment_round_trips_and_drops_empty_values() {
         let dir = lab();
-        let file = create(&dir, "shop-qa-mx", "com.example.shop").unwrap();
+        let file = create(&dir, "shop-qa-mx", "com.example.shop", None).unwrap();
         assert_eq!(file, "environments/shop-qa-mx.toml");
         let env = json!({
             "app": "com.example.shop",
@@ -315,7 +315,11 @@ mod tests {
         assert_eq!(loaded["guard"]["requests"][0]["path"], "/orders/*");
         assert!(loaded.get("apk").is_none());
         assert_eq!(list(&dir).0.len(), 1);
-        assert!(create(&dir, "shop-qa-mx", "com.example.shop").is_err());
+        assert!(create(&dir, "shop-qa-mx", "com.example.shop", None).is_err());
+        let guarded = json!({ "app": "com.example.shop", "guard": { "allow_writes": false, "requests": [{ "method": "POST", "path": "/*order*" }] } });
+        assert_eq!(load(&dir, &create(&dir, "guarded", "com.example.shop", Some(&guarded)).unwrap()).unwrap()["guard"], guarded["guard"]);
+        assert!(create(&dir, "broken", "com.example.shop", Some(&json!({ "app": "com.example.shop", "secrets": ["123"] }))).is_err());
+        assert!(!dir.join("environments/broken.toml").exists());
         assert!(save(&dir, &file, &json!({ "app": "bad app" })).is_err());
         assert!(save(&dir, &file, &json!({ "app": "a.b", "guard": { "requests": [{ "method": "POST", "path": "orders" }] } })).is_err());
         assert!(env_path(&dir, "../x").is_err());
@@ -389,6 +393,16 @@ mod tests {
         assert!(options.get("avd").is_none() && options.get("role").is_none());
         assert_eq!(run_options(None, &[&json!({ "app": "c.d" })], None), json!({ "app": "c.d" }));
         assert_eq!(run_options(Some(&env), &[], None)["guard"]["allow_writes"], false);
+    }
+
+    #[test]
+    fn the_environment_names_the_mocks_that_answer() {
+        let env = json!({ "app": "a.b", "mocks": "No orders" });
+        assert_eq!(run_options(Some(&env), &[], None)["mocks"], "No orders");
+        let dir = lab();
+        save(&dir, "qa", &env).unwrap();
+        assert_eq!(load(&dir, "qa").unwrap()["mocks"], "No orders");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

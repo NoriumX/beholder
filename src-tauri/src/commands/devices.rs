@@ -409,16 +409,12 @@ pub async fn clear_stale_proxies(
         .filter(|d| d.state == DeviceState::Online)
         .map(|d| d.serial.clone())
         .collect();
-    let capturing_companion = if *state.companion.lock().await {
-        state.active_serial.lock().await.clone()
-    } else {
-        None
-    };
+    let capturing = crate::sessions::companions(&state).await;
     let mut cleared = bh_capture::companion_session::sweep(
         runner.as_ref(),
         &dir,
         &online,
-        capturing_companion.as_deref(),
+        &capturing,
     );
     for d in devices.iter().filter(|d| d.state == DeviceState::Online) {
         let device = bh_device::AdbDevice::new(runner.as_ref(), &d.serial);

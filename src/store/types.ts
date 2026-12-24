@@ -99,6 +99,7 @@ export interface HttpExchange {
   error?: string | null;
   timing: Timing;
   protocol: string;
+  device?: string;
 }
 
 export type WsDirection = "Sent" | "Received";
@@ -108,11 +109,12 @@ export type WsEvent =
   | { kind: "Frame"; id: number; seq: number; direction: WsDirection; payload: BodyCapture; at: number }
   | { kind: "Closed"; id: number; code: number | null; reason: string | null };
 
-export type TrafficEvent =
+export type TrafficEvent = { device?: string } & (
   | { type: "ExchangeStarted"; id: number; request: HttpRequest }
   | { type: "ExchangeCompleted"; id: number; response: HttpResponse; timing: Timing; protocol: string }
   | { type: "ExchangeFailed"; id: number; error: string }
-  | ({ type: "Ws" } & WsEvent);
+  | ({ type: "Ws" } & WsEvent)
+);
 
 export interface Device {
   serial: string;

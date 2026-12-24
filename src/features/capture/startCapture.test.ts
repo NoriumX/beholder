@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { DeviceSession } from "../../queries/deviceSessions";
 
 const calls: { command: string; args: Record<string, unknown> }[] = [];
 let failCommand: string | null = null;
@@ -12,54 +13,100 @@ vi.mock("../../lib/tauri", () => ({
 
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 
-const { startCapture, stopCapture } = await import("./startCapture");
+const { captureTab, restartTab, startCapture, stopCapture, stopTab } = await import("./startCapture");
 const { useTraffic } = await import("../../store/traffic");
+const { useDeviceWizard } = await import("../devices/store");
+const { queryClient } = await import("../../lib/query");
+const { deviceSessionsKey } = await import("../../queries/deviceSessions");
 
 beforeEach(() => {
   calls.length = 0;
   failCommand = null;
-  useTraffic.setState({ targetSerial: null, targetKind: null, targetPackage: null });
+  queryClient.setQueryData(deviceSessionsKey, []);
+  useTraffic.setState({ packages: {} });
 });
 
 describe("startCapture", () => {
-  it("sends the chosen app for the phone target", async () => {
-    useTraffic.getState().setTarget("R5CT91", "S23", "device");
-    useTraffic.getState().setTargetPackage("com.x.app");
-    await startCapture("R5CT91");
-    expect(calls[0]?.args.package).toBe("com.x.app");
-    expect(useTraffic.getState().capturePort).toBe(4321);
-  });
-
-  it("sends no app for another serial", async () => {
-    useTraffic.getState().setTarget("R5CT91", "S23", "device");
-    useTraffic.getState().setTargetPackage("com.x.app");
+  it("sends the app chosen for that phone and none for another device", async () => {
+    useTraffic.getState().setPackage("R5CT91", "com.x.app");
+    expect(await startCapture("R5CT91")).toBe(4321);
     await startCapture("OTHER", "capture_restart");
-    expect(calls[0]?.command).toBe("capture_restart");
-    expect(calls[0]?.args.package).toBeNull();
+    expect(calls.map((c) => [c.command, c.args.package])).toEqual([
+      ["capture_start", "com.x.app"],
+      ["capture_restart", null],
+    ]);
   });
 
-  it("forgets the chosen app when the target changes", () => {
-    useTraffic.getState().setTarget("R5CT91", "S23", "device");
-    useTraffic.getState().setTargetPackage("com.x.app");
-    useTraffic.getState().setTarget("R5CT91", "S23", "device");
-    expect(useTraffic.getState().targetPackage).toBe("com.x.app");
+  it("keeps the chosen app of a phone while another device is selected", () => {
+    useTraffic.getState().setPackage("R5CT91", "com.x.app");
     useTraffic.getState().setTarget("emulator-5554", "A", "emulator");
-    expect(useTraffic.getState().targetPackage).toBeNull();
+    expect(useTraffic.getState().packages).toEqual({ R5CT91: "com.x.app" });
+    useTraffic.getState().setPackage("R5CT91", null);
+    expect(useTraffic.getState().packages).toEqual({});
   });
 });
 
-describe("stopCapture", () => {
-  it("turns capture off after capture_stop succeeds", async () => {
-    useTraffic.getState().setCapture(true, 4321);
-    await stopCapture();
-    expect(calls[0]?.command).toBe("capture_stop");
-    expect(useTraffic.getState().captureOn).toBe(false);
+describe("captureTab", () => {
+  it("shows the setup of a phone before its first capture and captures from then on", async () => {
+    const phone = { serial: "R5CT99", kind: "device" as const };
+    await captureTab(phone);
+    expect(calls).toEqual([]);
+    expect(useDeviceWizard.getState().serial).toBe("R5CT99");
+    useDeviceWizard.getState().close();
+    await captureTab(phone);
+    expect(calls[0]?.command).toBe("capture_start");
+    expect(useDeviceWizard.getState().serial).toBeNull();
   });
 
-  it("keeps capture on and rethrows when capture_stop fails", async () => {
-    useTraffic.getState().setCapture(true, 4321);
+  it("captures an emulator right away", async () => {
+    await captureTab({ serial: "emulator-5554", kind: "emulator" });
+    expect(calls[0]?.command).toBe("capture_start");
+  });
+});
+
+describe("the list of sessions", () => {
+  const stale = () => queryClient.getQueryState(deviceSessionsKey)?.isInvalidated;
+
+  it("is read again after a capture stops, and only that device stops", async () => {
+    await stopCapture("R5CT91");
+    expect(calls[0]).toEqual({ command: "capture_stop", args: { serial: "R5CT91" } });
+    expect(stale()).toBe(true);
+  });
+
+  it("is read again when the stop fails, and the error is not hidden", async () => {
     failCommand = "capture_stop";
-    await expect(stopCapture()).rejects.toThrow("adb offline");
-    expect(useTraffic.getState().captureOn).toBe(true);
+    await expect(stopCapture("R5CT91")).rejects.toThrow("adb offline");
+    expect(stale()).toBe(true);
+  });
+});
+
+describe("a captured emulator that is no longer on its port", () => {
+  const session = { serial: "emulator-5554" } as DeviceSession;
+
+  it("stops the capture where it was opened and frees the device from its proxy", async () => {
+    await stopTab({ serial: "emulator-5556", session });
+    expect(calls).toEqual([
+      { command: "capture_stop", args: { serial: "emulator-5554" } },
+      { command: "clear_stale_proxies", args: undefined },
+    ]);
+  });
+
+  it("restarts on the port the emulator uses now", async () => {
+    await restartTab({ serial: "emulator-5556", session });
+    expect(calls.map((c) => [c.command, c.args?.serial])).toEqual([
+      ["capture_stop", "emulator-5554"],
+      ["clear_stale_proxies", undefined],
+      ["capture_start", "emulator-5556"],
+    ]);
+    calls.length = 0;
+    await restartTab({ serial: "emulator-5554", session });
+    expect(calls.map((c) => c.command)).toEqual(["capture_restart"]);
+  });
+
+  it("lets go of a closed emulator once its capture ends", async () => {
+    useTraffic.getState().setTarget(null, "Pixel_9", "emulator");
+    await stopTab({ serial: null, session });
+    expect(calls.map((c) => c.command)).toEqual(["capture_stop"]);
+    expect(useTraffic.getState().targetAvd).toBeNull();
   });
 });

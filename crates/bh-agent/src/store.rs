@@ -508,6 +508,7 @@ pub struct AgentStore {
     ui_tree_reader: Mutex<Option<UiTreeReader>>,
     lab_dir: Mutex<Option<LabDir>>,
     lab_runs: Mutex<Vec<(String, Value)>>,
+    lab_queue: Mutex<Value>,
     recent_lab_runs: Mutex<VecDeque<Value>>,
     screenmap_source: Mutex<Option<SourceRead>>,
     screenmap_dir: Mutex<Option<PathBuf>>,
@@ -537,6 +538,7 @@ impl AgentStore {
             ui_tree_reader: Mutex::new(None),
             lab_dir: Mutex::new(None),
             lab_runs: Mutex::new(Vec::new()),
+            lab_queue: Mutex::new(Value::Null),
             recent_lab_runs: Mutex::new(VecDeque::new()),
             screenmap_source: Mutex::new(None),
             screenmap_dir: Mutex::new(None),
@@ -590,6 +592,15 @@ impl AgentStore {
         Some(progress)
     }
 
+    pub fn lab_run_list(&self) -> Vec<Value> {
+        let mut lab = json!({});
+        self.attach_lab_runs(&mut lab);
+        match lab["runs"].take() {
+            Value::Array(runs) => runs,
+            _ => Vec::new(),
+        }
+    }
+
     fn attach_lab_runs(&self, lab: &mut Value) {
         let runs = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
         let listed: Vec<Value> = runs
@@ -606,10 +617,35 @@ impl AgentStore {
             .or(if runs.is_empty() { None } else { Some(0) })
             .map_or(Value::Null, |i| listed[i].clone());
         lab["runs"] = Value::Array(listed);
+        drop(runs);
+        let queue = self.lab_queue.lock().unwrap_or_else(|e| e.into_inner());
+        if queue.is_object() {
+            lab["queue"] = queue.clone();
+        }
+    }
+
+    pub fn start_lab_queue(&self, queue: Value) -> Result<(), String> {
+        let mut current = self.lab_queue.lock().unwrap_or_else(|e| e.into_inner());
+        if self.active_lab_runs() > 0 || current.is_object() && current["done"] != true {
+            return Err("Lab is already running tests. Stop it or wait for it to finish.".into());
+        }
+        *current = queue;
+        Ok(())
+    }
+
+    pub fn update_lab_queue(&self, update: impl FnOnce(&mut Value)) {
+        let mut queue = self.lab_queue.lock().unwrap_or_else(|e| e.into_inner());
+        if queue.is_object() {
+            update(&mut queue);
+        }
+    }
+
+    pub fn lab_queue_stopped(&self) -> bool {
+        self.lab_queue.lock().unwrap_or_else(|e| e.into_inner())["stopped"] == true
     }
 
     pub fn try_start_lab_run(&self, serial: Option<&str>, running: Value) -> Result<(), String> {
-        start_lab_run(&mut self.lab_runs.lock().unwrap_or_else(|e| e.into_inner()), serial, running)
+        self.try_start_lab_runs(vec![(serial.map(str::to_owned), running)])
     }
 
     pub fn require_exclusive_lab_run(&self, key: &str) -> Result<(), String> {
@@ -623,6 +659,10 @@ impl AgentStore {
     }
 
     pub fn try_start_lab_runs(&self, starts: Vec<(Option<String>, Value)>) -> Result<(), String> {
+        let queue = self.lab_queue.lock().unwrap_or_else(|e| e.into_inner());
+        if queue.is_object() && queue["done"] != true && starts.iter().any(|(_, running)| running["column"].is_null()) {
+            return Err("Lab is already running tests. Stop it or wait for it to finish.".into());
+        }
         let mut guard = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
         let mut staged = guard.clone();
         for (serial, running) in starts {
@@ -714,6 +754,9 @@ impl AgentStore {
     }
 
     pub fn stop_lab_runs(&self, serial: Option<&str>) -> Result<Vec<u32>, String> {
+        if serial.is_none() {
+            self.update_lab_queue(|queue| if queue["done"] != true { queue["stopped"] = Value::Bool(true) });
+        }
         let mut runs = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
         if serial.is_some_and(|s| s.trim().is_empty()) {
             return Err("pass a nonempty device serial".into());
@@ -846,6 +889,11 @@ impl AgentStore {
     pub fn mapping_session(&self) -> Option<u64> {
         let epoch = self.mapping_epoch.load(Ordering::Acquire);
         (epoch % 2 == 1).then_some(epoch)
+    }
+
+    pub fn mapping_device(&self) -> Option<String> {
+        self.mapping_session()?;
+        self.screenmap_state.lock().unwrap().session.as_ref().map(|s| s.device.clone())
     }
 
     pub fn screenmap_end(&self) {
@@ -1140,7 +1188,7 @@ impl AgentStore {
     pub fn screenmap_requests(&self, app: &str, screen: &str) -> Vec<u64> {
         let rule = (self.screenmap_options.lock().unwrap())().rule;
         let current = self.screenmap_app();
-        let (windows, clock) = {
+        let (windows, clock, device) = {
             let state = self.screenmap_state.lock().unwrap();
             let Some(session) = state.session.as_ref() else { return Vec::new() };
             if current.is_empty() || current != app {
@@ -1161,15 +1209,17 @@ impl AgentStore {
                 .filter(|(_, (_, name))| *name == screen)
                 .map(|(i, (time, _))| (*time, marks.get(i + 1).map(|next| next.0).unwrap_or(f64::INFINITY)))
                 .collect();
-            (windows, state.clock)
+            (windows, state.clock, session.device.clone())
         };
         if windows.is_empty() {
             return Vec::new();
         }
+        let serials = self.exchange_serials.lock().unwrap_or_else(|e| e.into_inner());
         self.exchanges
             .lock()
             .unwrap()
             .iter()
+            .filter(|ex| serials.get(&ex.id).is_none_or(|serial| *serial == device))
             .filter(|ex| bh_screenmap::signals(&ex.request, &rule).is_empty())
             .filter(|ex| {
                 let at = ex.request.started_at + clock;
@@ -1766,6 +1816,31 @@ mod tests {
         s.finish_lab_run("b");
         s.try_start_lab_run(Some("a"), run(json!({ "exclusive": true }))).unwrap();
         assert!(s.try_start_lab_run(Some("b"), run(json!({}))).is_err());
+    }
+
+    #[test]
+    fn a_lab_queue_waits_for_an_idle_lab_and_stops_with_every_run() {
+        let store = AgentStore::new(AgentLimits::default());
+        store.set_lab_dir(|| Some(std::path::PathBuf::from("/nowhere")));
+        assert!(store.lab_progress().unwrap()["queue"].is_null());
+        store.try_start_lab_run(Some("a"), json!({})).unwrap();
+        assert!(store.start_lab_queue(json!({ "columns": [{}] })).is_err());
+        store.finish_lab_run("a");
+        store.start_lab_queue(json!({ "columns": [{}] })).unwrap();
+        assert!(store.start_lab_queue(json!({})).is_err());
+        assert!(store.try_start_lab_run(Some("b"), json!({})).is_err());
+        store.try_start_lab_run(Some("a"), json!({ "column": {} })).unwrap();
+        store.stop_lab_runs(Some("a")).unwrap();
+        assert!(!store.lab_queue_stopped());
+        store.stop_lab_runs(None).unwrap();
+        assert!(store.lab_queue_stopped());
+        store.update_lab_queue(|queue| queue["done"] = json!(true));
+        store.finish_lab_run("a");
+        assert_eq!(store.lab_progress().unwrap()["queue"]["stopped"], true);
+        store.try_start_lab_run(Some("b"), json!({})).unwrap();
+        store.finish_lab_run("b");
+        store.start_lab_queue(json!({ "columns": [] })).unwrap();
+        assert!(!store.lab_queue_stopped());
     }
 
     #[test]
@@ -2552,6 +2627,18 @@ mod tests {
         s.ingest_traffic(&plain(11, 1600.0));
         assert_eq!(s.screenmap_requests("com.app", "HOME"), vec![10]);
         assert_eq!(s.screenmap_requests("com.app", "CART"), vec![11]);
+    }
+
+    #[test]
+    fn requests_come_only_from_the_mapped_device() {
+        let s = named("com.app");
+        s.screenmap_begin("a", None);
+        s.ingest_traffic(&signal(1, "HOME", 1000.0));
+        s.tag_exchange(10, "a");
+        s.ingest_traffic(&plain(10, 1100.0));
+        s.tag_exchange(11, "b");
+        s.ingest_traffic(&plain(11, 1200.0));
+        assert_eq!(s.screenmap_requests("com.app", "HOME"), vec![10]);
     }
 
     #[test]

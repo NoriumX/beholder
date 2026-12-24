@@ -1,56 +1,87 @@
 use bh_console::{ConsoleEvent, ConsoleSink, ShellSink};
 use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Notify;
 
+type SessionEvent = (u64, Arc<str>, ConsoleEvent);
+
+#[derive(Serialize)]
+struct ConsoleBatch {
+    session: u64,
+    serial: Arc<str>,
+    events: Vec<ConsoleEvent>,
+}
+
+fn add(batches: &mut Vec<ConsoleBatch>, session: u64, serial: &Arc<str>, event: ConsoleEvent) {
+    match batches.last_mut() {
+        Some(batch) if batch.session == session => batch.events.push(event),
+        _ => batches.push(ConsoleBatch { session, serial: serial.clone(), events: vec![event] }),
+    }
+}
+
 pub struct ConsoleBatchSink {
-    tx: tokio::sync::mpsc::UnboundedSender<ConsoleEvent>,
+    tx: tokio::sync::mpsc::UnboundedSender<SessionEvent>,
+    last: Arc<AtomicU64>,
+}
+
+struct SessionSink {
+    tx: tokio::sync::mpsc::UnboundedSender<SessionEvent>,
+    last: Arc<AtomicU64>,
+    session: u64,
+    serial: Arc<str>,
 }
 
 impl ConsoleBatchSink {
     pub fn spawn(app: AppHandle, agent: Option<Arc<bh_agent::AgentStore>>) -> Self {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ConsoleEvent>();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<SessionEvent>();
         tauri::async_runtime::spawn(async move {
-            let mut buffer: Vec<ConsoleEvent> = vec![];
+            let mut buffer: Vec<ConsoleBatch> = vec![];
             let mut tick = tokio::time::interval(Duration::from_millis(50));
             loop {
                 tokio::select! {
                     maybe = rx.recv() => {
                         match maybe {
-                            Some(e) => {
+                            Some((session, serial, e)) => {
                                 if let Some(a) = agent.as_ref() {
                                     if let ConsoleEvent::Line(l) = &e {
                                         a.ingest_console(l);
                                     }
                                 }
-                                buffer.push(e)
+                                add(&mut buffer, session, &serial, e);
                             }
                             None => {
-                                if !buffer.is_empty() {
-                                    let _ = app.emit("console-batch", &buffer);
+                                for batch in &buffer {
+                                    let _ = app.emit("console-batch", batch);
                                 }
                                 break;
                             }
                         }
                     }
                     _ = tick.tick() => {
-                        if !buffer.is_empty() {
-                            let _ = app.emit("console-batch", &buffer);
-                            buffer.clear();
+                        for batch in buffer.drain(..) {
+                            let _ = app.emit("console-batch", &batch);
                         }
                     }
                 }
             }
         });
-        ConsoleBatchSink { tx }
+        ConsoleBatchSink { tx, last: Arc::default() }
+    }
+
+    pub fn session(&self, serial: &str) -> Arc<dyn ConsoleSink> {
+        let session = self.last.fetch_add(1, Ordering::SeqCst) + 1;
+        Arc::new(SessionSink { tx: self.tx.clone(), last: self.last.clone(), session, serial: serial.into() })
     }
 }
 
-impl ConsoleSink for ConsoleBatchSink {
+impl ConsoleSink for SessionSink {
     fn emit(&self, event: ConsoleEvent) {
-        let _ = self.tx.send(event);
+        if self.last.load(Ordering::SeqCst) == self.session {
+            let _ = self.tx.send((self.session, self.serial.clone(), event));
+        }
     }
 }
 
@@ -124,5 +155,35 @@ impl ShellSink for ShellBatchSink {
 
     fn exit(&self, code: Option<u32>) {
         let _ = self.tx.send(ShellEvent::Exit(code));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bh_console::LogStatus;
+
+    #[test]
+    fn a_replaced_session_goes_quiet() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let sink = ConsoleBatchSink { tx, last: Arc::default() };
+        let first = sink.session("emulator-5554");
+        first.emit(ConsoleEvent::Status(LogStatus::Streaming));
+        let second = sink.session("emulator-5556");
+        first.emit(ConsoleEvent::Status(LogStatus::Stopped));
+        second.emit(ConsoleEvent::Status(LogStatus::Streaming));
+        let got: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).map(|(session, serial, _)| (session, serial.to_string())).collect();
+        assert_eq!(got, [(1, "emulator-5554".to_string()), (2, "emulator-5556".to_string())]);
+    }
+
+    #[test]
+    fn a_batch_never_mixes_two_sessions() {
+        let status = || ConsoleEvent::Status(LogStatus::Streaming);
+        let mut batches = Vec::new();
+        for (session, serial) in [(1, "a"), (1, "a"), (2, "b"), (2, "b")] {
+            add(&mut batches, session, &Arc::from(serial), status());
+        }
+        let sizes: Vec<_> = batches.iter().map(|b| (b.session, b.serial.to_string(), b.events.len())).collect();
+        assert_eq!(sizes, [(1, "a".to_string(), 2), (2, "b".to_string(), 2)]);
     }
 }

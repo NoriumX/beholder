@@ -34,6 +34,8 @@ import { DEFAULT_CONFIG, type UiConfig } from "../../lib/theme/config-types";
 import { applyUiConfig } from "../../lib/theme/applyConfig";
 import { invoke, isTauri } from "../../lib/tauri";
 import { useTraffic } from "../../store/traffic";
+import { stopCapture } from "../capture/startCapture";
+import { refreshDeviceSessions } from "../../queries/deviceSessions";
 import { toast } from "../../components/ui/toast";
 import { Panel } from "../../components/ui/primitives";
 import { Button } from "../../components/ui/Button";
@@ -583,7 +585,6 @@ function UpdatesPanel() {
 }
 
 function DeviceMaintenance() {
-  const setCapture = useTraffic((s) => s.setCapture);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -591,11 +592,9 @@ function DeviceMaintenance() {
     setBusy(true);
     setMsg(null);
     try {
-      await invoke("capture_stop");
-      setCapture(false);
+      await stopCapture();
       setMsg("Proxy reverted on all emulators.");
     } catch (e) {
-      setCapture(false);
       setMsg(String(e));
     } finally {
       setBusy(false);
@@ -607,12 +606,11 @@ function DeviceMaintenance() {
     setMsg(null);
     try {
       await invoke("full_cleanup");
-      setCapture(false);
       setMsg("Proxy reverted and CA removed from all connected devices.");
     } catch (e) {
-      setCapture(false);
       setMsg(String(e));
     } finally {
+      void refreshDeviceSessions();
       setBusy(false);
     }
   }

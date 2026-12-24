@@ -1,4 +1,4 @@
-import type { LabEnvironment, LabMatrix, LabRunOptions, LabSuite } from "./types";
+import type { LabEnvironment, LabGuardRequest, LabMatrix, LabRunOptions, LabSuite } from "./types";
 
 export const PERMISSIONS: { id: string; label: string }[] = [
   { id: "android.permission.ACCESS_FINE_LOCATION", label: "Precise location" },
@@ -9,7 +9,7 @@ export const PERMISSIONS: { id: string; label: string }[] = [
 ];
 
 export function environmentName(file: string): string {
-  return file.replace(/^environments\//, "").replace(/\.toml$/, "");
+  return file.replace(/^(environments|profiles|plans)\//, "").replace(/\.toml$/, "");
 }
 
 export function environmentTitle(file: string): string {
@@ -93,4 +93,39 @@ export function recordPrompt(dir: string, test: string, env?: LabEnvironment): s
   const secrets = (env?.secrets ?? []).filter(isSecretName).map((s) => `{{secret:${s}}}`).join(", ");
   const signIn = env?.sign_in && env.sign_in !== test ? ` It starts already signed in (${env.sign_in} runs first).` : secrets ? ` Use ${secrets} for the account.` : "";
   return `Use Argent to record the e2e test ${test} in ${dir} on the running Android emulator: walk the flow${app} once while recording, check each screen as it appears, and save it to that file.${signIn}`;
+}
+
+export type Answers = "server" | "mocks" | "local";
+
+export function answers(env: LabEnvironment): Answers {
+  return env.mocks ? "mocks" : env.routes?.length ? "local" : "server";
+}
+
+const WRITES: LabGuardRequest[] = [
+  { method: "PUT", path: "/*" },
+  { method: "PATCH", path: "/*" },
+  { method: "DELETE", path: "/*" },
+  { method: "POST", path: "/*order*" },
+];
+
+const stopsOrders = ({ method, path, host }: LabGuardRequest) => !host && /^(post|\*)$/i.test(method) && /^\/?\*$|order|pedido|checkout/i.test(path);
+
+export function protects(env: LabEnvironment): boolean {
+  return !env.guard?.allow_writes && Boolean(env.guard?.requests?.some(stopsOrders));
+}
+
+export function refuses(env: LabEnvironment): string {
+  const rules = [...(env.guard?.requests ?? [])].sort((a, b) => Number(stopsOrders(b)) - Number(stopsOrders(a))).map((r) => `${r.method} ${r.path}`);
+  return rules.length > 3 ? `${rules.slice(0, 3).join(", ")} and ${rules.length - 3} more` : rules.join(", ");
+}
+
+export function withProtection(env: LabEnvironment, on: boolean): LabEnvironment {
+  const rules = env.guard?.requests ?? [];
+  const requests = rules.some(stopsOrders) ? rules : [...rules, ...WRITES.filter((w) => !rules.some((r) => !r.host && r.method === w.method && r.path === w.path))];
+  return { ...env, guard: on ? { ...env.guard, requests, allow_writes: false } : { ...env.guard, allow_writes: true } };
+}
+
+export function newEnvironment(app: string, base?: LabEnvironment): LabEnvironment {
+  const start = base ? { ...base, role: undefined, mocks: undefined, routes: undefined, secrets: base.secrets?.filter(isSecretName) } : { sync_clock: true };
+  return withProtection({ ...start, file: "", app, capture: true }, true);
 }

@@ -7,6 +7,28 @@ export function startupBundle(context?: RunContext | null) {
 }
 
 export type RowState = "pass" | "fail" | "running" | "queued" | "never";
+export type Verdict = "passed" | "failed" | "blocked" | "stale" | "untested";
+
+export function verdict(run?: LabRun | null): Verdict {
+  if (!run) return "untested";
+  if (run.revisionMatches === false) return "stale";
+  if (run.attempt?.status === "stopped" || run.failureClass === "setup" || run.failureClass === "driver" || run.businessIncomplete
+    || (run.skipped > 0 && !run.failed && !run.errored)) return "blocked";
+  if (!run.ok || run.failed || run.errored || run.guard?.length || run.attempt?.status === "failed"
+    || run.baseline?.verifiedAfter === false || run.baseline?.simulation?.verified === false
+    || run.delivery?.verified === false || run.androidOutbox?.verified === false) return "failed";
+  return run.passed ? "passed" : "blocked";
+}
+
+const ROW_STATES: Record<Verdict, RowState> = { passed: "pass", failed: "fail", blocked: "fail", stale: "never", untested: "never" };
+
+export function lastVerdict(run?: LabRun | null): Verdict {
+  return verdict(run && !run.ok ? { ...run, revisionMatches: undefined } : run);
+}
+
+function lastState(run?: LabRun | null): RowState {
+  return ROW_STATES[lastVerdict(run)];
+}
 
 export function matrixName(file: string): string {
   return file.replace(/^matrices\//, "").replace(/\.toml$/, "");
@@ -17,8 +39,7 @@ export function rowState(matrix: LabMatrix, row: LabRow, running: LabRunning | n
     if (running.row === row.name) return "running";
     if (running.queue.includes(row.name)) return "queued";
   }
-  if (!row.last) return "never";
-  return row.last.ok ? "pass" : "fail";
+  return lastState(row.last);
 }
 
 export function matrixStats(matrix: LabMatrix, running: LabRunning | null) {
@@ -63,10 +84,15 @@ export function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+export function when(ms: number): string {
+  const date = new Date(ms);
+  const today = new Date().toDateString() === date.toDateString();
+  return today ? `today at ${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : date.toLocaleString();
+}
+
 export function testState(test: LabTest, running: LabRunning | null): RowState {
   if (running && !running.done && running.test === test.path) return "running";
-  if (!test.last) return "never";
-  return test.last.ok ? "pass" : "fail";
+  return lastState(test.last);
 }
 
 export function overallState(test: LabTest, running: LabRunning | null, matrix?: LabMatrix): RowState {
@@ -121,8 +147,8 @@ export function pickRun(lab: Pick<Lab, "runs" | "running">, matrix?: string | nu
   return lab.runs.find((r) => isRunActive(r) && matches(r)) ?? lab.runs.find(matches) ?? null;
 }
 
-export function isBusyOn(lab: Pick<Lab, "runs" | "running">, serial: string | null): boolean {
-  return activeRuns(lab).some((r) => !serial || r.exclusive || r.profile || !r.serial || r.serial === serial);
+export function isBusyOn(lab: Pick<Lab, "runs" | "running" | "queue">, serial: string | null): boolean {
+  return Boolean(lab.queue && !lab.queue.done) || activeRuns(lab).some((r) => !serial || r.exclusive || r.profile || !r.serial || r.serial === serial);
 }
 
 export function variantValues(test: LabTest, rows: LabRow[]): LabTestValue[] {

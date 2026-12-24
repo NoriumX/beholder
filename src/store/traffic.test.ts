@@ -43,6 +43,51 @@ describe("traffic store ingest", () => {
     expect(st.exchanges.get(5)?.error).toBe("boom");
   });
 
+  it("remembers which device each request and connection came from", () => {
+    useTraffic.getState().clear();
+    useTraffic.getState().ingest([
+      { ...started(1), device: "Pixel_9_QA" },
+      { ...started(2), device: "R5CT91" },
+      { ...completed(2, 500), device: "R5CT91" },
+      { type: "Ws", kind: "Opened", id: 9, url: "wss://x.dev", opened_at: 1, device: "R5CT91" },
+    ]);
+    const st = useTraffic.getState();
+    expect(st.exchanges.get(1)?.device).toBe("Pixel_9_QA");
+    expect(st.exchanges.get(2)).toMatchObject({ device: "R5CT91", response: { status: 500 } });
+    expect(st.wsConnections.get(9)?.device).toBe("R5CT91");
+  });
+
+  it("keeps the totals of each device apart and starts over after a clear", () => {
+    useTraffic.getState().clear();
+    useTraffic.getState().ingest([
+      { ...started(1), device: "Pixel_9_QA" },
+      { ...started(2), device: "R5CT91" },
+      { ...completed(2, 500), device: "R5CT91" },
+      { ...completed(2, 500), device: "R5CT91" },
+      { type: "ExchangeFailed", id: 1, error: "boom" },
+      { type: "Ws", kind: "Opened", id: 9, url: "wss://x.dev", opened_at: 1, device: "Pixel_10" },
+    ]);
+    const { deviceTotals, sessionBytesIn, sessionFailed } = useTraffic.getState();
+    expect(deviceTotals.R5CT91).toMatchObject({ requests: 1, failed: 1, bytesIn: sessionBytesIn });
+    expect(deviceTotals.Pixel_9_QA).toMatchObject({ requests: 1, failed: 1, bytesIn: 0 });
+    expect(deviceTotals.Pixel_10).toMatchObject({ requests: 0 });
+    expect(sessionFailed).toBe(2);
+    useTraffic.getState().clear();
+    expect(useTraffic.getState().deviceTotals).toEqual({});
+  });
+
+  it("opens a request of another device under All and one of the chosen device under its own", () => {
+    useTraffic.getState().clear();
+    useTraffic.setState({ allDevices: false });
+    useTraffic.getState().setTarget("emulator-5554", "Pixel_9_QA", "emulator");
+    useTraffic.getState().ingest([{ ...started(1), device: "Pixel_9_QA" }, { ...started(2), device: "R5CT91" }]);
+    useTraffic.getState().requestSelect(1);
+    expect(useTraffic.getState().allDevices).toBe(false);
+    useTraffic.getState().requestSelect(2);
+    expect(useTraffic.getState().allDevices).toBe(true);
+    useTraffic.setState({ allDevices: false });
+  });
+
   it("tracks ws connections and frames", () => {
     useTraffic.getState().clear();
     useTraffic.getState().ingest([
@@ -149,14 +194,6 @@ describe("traffic store metro status", () => {
     useTraffic.getState().setMetro(metroStatus);
     expect(useTraffic.getState().metro).toEqual(metroStatus);
     useTraffic.getState().setMetro(null);
-    expect(useTraffic.getState().metro).toBeNull();
-  });
-
-  it("clears metro status when capture turns off", () => {
-    useTraffic.getState().setMetro(metroStatus);
-    useTraffic.getState().setCapture(true, 9090);
-    expect(useTraffic.getState().metro).toEqual(metroStatus);
-    useTraffic.getState().setCapture(false);
     expect(useTraffic.getState().metro).toBeNull();
   });
 });

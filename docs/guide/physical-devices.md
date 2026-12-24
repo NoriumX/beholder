@@ -1,6 +1,6 @@
 # Physical devices
 
-Beholder can capture from a physical Android phone connected over adb. Enable USB debugging, plug the phone in, accept the prompt, and pick it under **devices** in the target menu.
+Beholder can capture from a physical Android phone connected over adb. Enable USB debugging, plug the phone in, accept the prompt, and choose its tab at the top of the window. The first time you select **Capture**, Beholder shows what that phone allows. Open that setup again from **+**.
 
 ## How the traffic travels
 

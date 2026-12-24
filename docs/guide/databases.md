@@ -1,6 +1,6 @@
 # Databases
 
-Choose a device, an installed app and a SQLite file. Beholder reads a local snapshot. The sidebar lists tables, their row counts and their columns. Search by table or column name, press Enter to open the first match, or use the controls to hide empty tables and sort by size.
+Choose a device tab, an installed app and a SQLite file. Beholder reads a local snapshot. The sidebar lists tables, their row counts and their columns. Search by table or column name, press Enter to open the first match, or use the controls to hide empty tables and sort by size.
 
 ## Build a query
 
@@ -20,8 +20,10 @@ Choose **Edit**. Double-click a cell and press Enter to save or Escape to cancel
 
 In edit mode you can also run an INSERT, UPDATE or DELETE statement on the snapshot. Beholder records which rows actually changed. Schema experiments such as CREATE, ALTER and DROP stay local. Apply or revert row changes before a schema experiment. Revert to restore the device schema before making live edits again.
 
-**Review** lists pending statements. Choose **Apply changes**, verify the emulator serial, app package and database name, then confirm. Beholder applies row changes inside a single SQLite transaction on that device. The app stays open and the database file stays in place. If the app caches data, refresh the relevant screen so it reads SQLite again.
+**Review** lists pending statements. Choose **Apply changes**, verify the device, app package and database name, then confirm. Beholder applies row changes inside a single SQLite transaction on that device. The app stays open and the database file stays in place. If the app caches data, refresh the relevant screen so it reads SQLite again.
 
 Updates check the primary key and the previous values of the edited fields. For tables without a declared primary key, Beholder checks the row identifier and the original row. Deletes check the entire original row. Inserts must satisfy the database constraints. A conflicting edit, missing row, schema mismatch or additional writes caused by a trigger or cascade cancel the batch. Local edits remain available for review. **Revert** discards them and reloads device data.
+
+With unapplied edits, the view stays on their device when you choose another tab, and a bar says which one it is. Apply or revert them to move on. If that device is no longer connected, you can only discard them.
 
 Live editing requires the Android sqlite3 command and write access to the app database through run-as or the emulator's ADB permissions. If the connection drops before confirmation, refresh the snapshot to verify the result before trying again.

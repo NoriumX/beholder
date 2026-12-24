@@ -24,6 +24,9 @@ import {
 import { initialBrowse, sortTable } from "./browse";
 import { SampleDatabase } from "./SampleDatabase";
 import { DbSidebar } from "./DbSidebar";
+import { OtherDeviceBar } from "./OtherDeviceBar";
+import { isConnected, sameDevice } from "../capture/deviceTabs";
+import { chooseTab, useDeviceTabs } from "../capture/useDeviceTabs";
 import { PendingBar, type WritePanel } from "./PendingBar";
 import { ResultFooter } from "./ResultFooter";
 import { SqlConsole } from "./SqlConsole";
@@ -89,7 +92,11 @@ function tablePage(result: QueryResult) {
 }
 
 export function DatabasesView() {
-  const [serial, setSerial] = useState("");
+  const { tabs, chosen } = useDeviceTabs();
+  const [device, setDevice] = useState(() => (chosen?.serial ? chosen : null));
+  const serial = device?.serial ?? "";
+  const connected = device != null && isConnected(tabs, device);
+  const lastApp = useRef<Record<string, string>>({});
   const [pkg, setPkg] = useState<string | null>(null);
   const [selectedDb, setSelectedDb] = useState<string | null>(null);
   const [snapshots, setSnapshots] = useState<Record<string, SnapshotInfo>>({});
@@ -173,20 +180,19 @@ export function DatabasesView() {
     setWritePanel("none");
   }
 
-  function selectDevice(next: string) {
-    if (serial === next || busy) return;
-    if (snapshotDirty) return pendingWarning();
-    setSerial(next);
-    setPkg(null);
-    setSnapshots({});
-    selectDatabase(null);
-  }
-
   function selectPackage(next: string) {
     if (pkg === next || busy) return;
     if (snapshotDirty) return pendingWarning();
+    if (device) lastApp.current[device.id] = next;
     setPkg(next);
     selectDatabase(null);
+  }
+
+  function discardEdits() {
+    setPendingWrites(clearPending());
+    setSnapshotDirty(false);
+    setLastMutation(null);
+    setWritePanel("none");
   }
 
   function storeSnapshot(dev: string, app: string, name: string, info: SnapshotInfo) {
@@ -197,7 +203,7 @@ export function DatabasesView() {
   }
 
   async function openDb(name: string) {
-    if (serial === "" || pkg == null || pull.isPending || busy) return;
+    if (!connected || pkg == null || pull.isPending || busy) return;
     if (snapshotDirty && selectedDb !== name) return pendingWarning();
     const viewerOpen = viewerReady && name === selectedDb;
     const confirmNeeded = repullNeedsConfirm({
@@ -218,12 +224,7 @@ export function DatabasesView() {
     try {
       const info = await pull.mutateAsync({ serial, pkg, dbName: name });
       storeSnapshot(serial, pkg, name, info);
-      if (confirmNeeded) {
-        setPendingWrites(clearPending());
-        setSnapshotDirty(false);
-        setLastMutation(null);
-        setWritePanel("none");
-      }
+      if (confirmNeeded) discardEdits();
     } catch (e) {
       const message = qError(e) ?? String(e);
       if (viewerOpen) toast(message, "danger");
@@ -293,33 +294,30 @@ export function DatabasesView() {
   }
 
   async function onApplyToDevice() {
-    if (!viewerReady || selectedDb == null || pkg == null || !lastMutation || busy || applyError) return;
+    if (!viewerReady || selectedDb == null || pkg == null || !lastMutation || !connected || busy || applyError) return;
     try {
-      await applyToDevice.mutateAsync({ serial, pkg, dbName: selectedDb, revision: lastMutation.revision });
+      await applyToDevice.mutateAsync({ serial, avd: device.avd, pkg, dbName: selectedDb, revision: lastMutation.revision });
     } catch (e) {
       setApplyError(qError(e) ?? String(e));
       setWritePanel("apply");
       return;
     }
-    setPendingWrites(clearPending());
-    setSnapshotDirty(false);
-    setWritePanel("none");
-    setLastMutation(null);
+    discardEdits();
     try {
       const info = await pull.mutateAsync({ serial, pkg, dbName: selectedDb });
       storeSnapshot(serial, pkg, selectedDb, info);
       if (activeTable && lastRunSql) {
         await runSql(lastRunSql, { manual: false, activeTable, filters: current.filters, controls: current.controls });
       }
-      toast(`Applied changes to ${selectedDb} on ${serial}`);
+      toast(`Applied changes to ${selectedDb} on ${device?.name ?? serial}`);
     } catch (e) {
       setSnapshots({});
-      setPullError(`Changes applied on ${serial}. Refresh failed. ${qError(e) ?? String(e)}`);
+      setPullError(`Changes applied on ${device?.name ?? serial}. Refresh failed. ${qError(e) ?? String(e)}`);
     }
   }
 
   async function onRevert() {
-    if (!viewerReady || selectedDb == null || pkg == null || pull.isPending) return;
+    if (!viewerReady || selectedDb == null || pkg == null || !connected || pull.isPending) return;
     const { confirm } = await import("@tauri-apps/plugin-dialog");
     const yes = await confirm(
       `Discard local changes and re-pull ${selectedDb} from the device?`,
@@ -329,10 +327,7 @@ export function DatabasesView() {
     try {
       const info = await pull.mutateAsync({ serial, pkg, dbName: selectedDb });
       storeSnapshot(serial, pkg, selectedDb, info);
-      setPendingWrites(clearPending());
-      setSnapshotDirty(false);
-      setLastMutation(null);
-      setWritePanel("none");
+      discardEdits();
       toast(`Reverted ${selectedDb} to device state`);
     } catch (e) {
       toast(qError(e) ?? String(e), "danger");
@@ -480,6 +475,16 @@ export function DatabasesView() {
   const refreshing =
     (packagesQ.isFetching && !packagesQ.isPending) || (dbsQ.isFetching && !dbsQ.isPending);
   const busy = run.isPending || runMutation.isPending || applyToDevice.isPending || pull.isPending || deleteSnap.isPending;
+  const next = chosen?.serial ? chosen : null;
+  const elsewhere = !sameDevice(next, device);
+  useEffect(() => {
+    if (!elsewhere || busy || snapshotDirty) return;
+    setDevice(next);
+    setPkg(next ? lastApp.current[next.id] ?? null : null);
+    setSnapshots({});
+    selectDatabase(null);
+  });
+  const home = tabs.find((tab) => tab.id === device?.id);
   const pageSize = activeTable ? TABLE_PAGE_SIZE : QUERY_PAGE_SIZE;
   const controls = current.controls ?? {};
   const updateControls = (next: TableControls) => {
@@ -520,7 +525,6 @@ export function DatabasesView() {
       setLayout={setLayout}
       dbs={dbs}
       serial={serial}
-      onSelectSerial={selectDevice}
       pkg={pkg}
       onSelectPkg={selectPackage}
       apps={apps}
@@ -554,7 +558,8 @@ export function DatabasesView() {
       localOnly={lastMutation?.local_only}
       selectedDb={selectedDb}
       pkg={pkg}
-      serial={serial}
+      device={device?.name ?? serial}
+      connected={connected}
       applying={busy}
       pulling={pull.isPending}
       onRevert={() => void onRevert()}
@@ -653,13 +658,25 @@ export function DatabasesView() {
         />
       )}
       <section className="panel relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {elsewhere && device && (busy || snapshotDirty) && (
+          <OtherDeviceBar
+            device={device.name}
+            chosen={chosen?.name ?? null}
+            dirty={snapshotDirty}
+            restarted={home?.serial != null}
+            onGoBack={home && connected ? () => chooseTab(home) : null}
+            onDiscard={discardEdits}
+          />
+        )}
         {selectedDb == null ? (
           <EmptyState
-            title={pkg == null ? "Select an app to query its databases" : "Select a database"}
+            title={!device ? "Open a device to see its databases" : pkg == null ? "Select an app to query its databases" : "Select a database"}
             hint={
-              pkg == null
-                ? "Pick an installed app, then choose one of its SQLite files."
-                : "Open a local snapshot to run SQL or build a query from a table."
+              !device
+                ? "Choose its tab above, or start one with +."
+                : pkg == null
+                  ? "Pick an installed app, then choose one of its SQLite files."
+                  : "Open a local snapshot to run SQL or build a query from a table."
             }
           />
         ) : !viewerReady && pull.isPending ? (

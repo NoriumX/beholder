@@ -14,7 +14,7 @@ import { toast } from "../../components/ui/toast";
 import { useTraffic } from "../../store/traffic";
 import { DEFAULT_CONFIG } from "../../lib/theme/config-types";
 import { filterApks, type ApkEntry, type EnvFilter } from "./apksFormat";
-import { DevicePicker } from "./DevicePicker";
+import { useDeviceTabs } from "../capture/useDeviceTabs";
 import { ApksOnboarding } from "./ApksOnboarding";
 import { BUILD_COLUMNS, BUILD_GRID, BuildRow, SourceChip } from "./ApkTracks";
 import { sortByLastModifiedDesc } from "./apksTracks";
@@ -51,7 +51,9 @@ export function ApksView() {
   const status = apksQ.isPending && configured ? "loading" : apksQ.error != null ? "error" : "ready";
   const error = qError(apksQ.error);
   const refreshing = apksQ.isFetching && !apksQ.isPending;
-  const [serial, setSerial] = useState("");
+  const { chosen } = useDeviceTabs();
+  const serial = chosen?.serial ?? "";
+  const deviceName = chosen?.name ?? serial;
   const [query, setQuery] = useState("");
   const [env, setEnv] = useState<EnvFilter>("all");
   const [rows, setRows] = useState<Record<string, DownloadPhase>>({});
@@ -107,7 +109,7 @@ export function ApksView() {
       setRow(key, { phase: "installing" });
       await invoke("install_apk", { serial, path });
       setRow(key, { phase: "done", serial });
-      toast(`installed on ${serial}`);
+      toast(`Installed on ${deviceName}`);
     } catch (e) {
       setRow(key, { phase: "error", message: String(e) });
       toast(String(e), "danger");
@@ -185,9 +187,8 @@ export function ApksView() {
         />
         <span className="flex-1" />
         {!serial && (
-          <span className="truncate text-[12px] text-muted">Select a device to install</span>
+          <span className="truncate text-[12px] text-muted">Open a device to install</span>
         )}
-        <DevicePicker serial={serial} onSelect={setSerial} />
         <SourceChip listUrl={listUrl} buildCount={entries.length} onSaved={() => void refresh()} />
         <Button
           variant="ghost"

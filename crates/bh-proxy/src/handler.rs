@@ -1,3 +1,4 @@
+use crate::data::Answer;
 use crate::decode::{decode_content_encoding, decode_content_encoding_prefix};
 use crate::guard::{LAB_RECEIPT, LAB_RUN};
 use crate::{host_matches, HostStats, MetroBypass, SharedHostRules, SharedRoutes};
@@ -189,6 +190,17 @@ fn guarded() -> Response<Body> {
     let mut res = Response::new(Body::from("blocked by the Beholder Lab guard"));
     *res.status_mut() = StatusCode::FORBIDDEN;
     res
+}
+
+fn undeclared() -> Response<Body> {
+    let mut res = Response::new(Body::from("Beholder has no data declared for this request"));
+    *res.status_mut() = StatusCode::NOT_IMPLEMENTED;
+    res
+}
+
+fn dropped() -> Response<Body> {
+    let cut = futures::stream::once(async { Err::<bytes::Bytes, _>(std::io::Error::from(std::io::ErrorKind::ConnectionReset)) });
+    Response::new(Body::from_stream(cut))
 }
 
 fn guard_host(uri: &hudsucker::hyper::Uri, headers: &HeaderMap) -> String {
@@ -410,6 +422,14 @@ impl HttpHandler for RecordingHttpHandler {
                     return guarded().into();
                 }
             }
+            let hidden = {
+                let rules = self.shared.host_rules.read().unwrap_or_else(|e| e.into_inner());
+                host_in_bypass(req.uri().host(), &rules.bypass) || matching_pattern(req.uri().host(), &rules.skip).is_some()
+            };
+            if hidden && self.shared.host_stats.data.refuse_hidden(req.uri().host().unwrap_or_default()) {
+                self.bypassing = true;
+                return undeclared().into();
+            }
             let (mut parts, body) = req.into_parts();
             parts.uri = rewrite_emulator_host(&parts.uri);
             return Request::from_parts(parts, body).into();
@@ -471,16 +491,42 @@ impl HttpHandler for RecordingHttpHandler {
         };
 
         let forward = resolve_forward(&self.shared.routes, &uri, &parts.headers);
-        let destination = self.shared.host_stats.guard.destination(
-            parts.method.as_str(), &guard_host(&uri, &parts.headers), uri.path(), forward.as_ref().map(|f| &f.routed),
-            self.run.as_deref(),
-        );
+        let guard = &self.shared.host_stats.guard;
+        let websocket = is_websocket_upgrade(&parts.headers);
+        let device = self.shared.host_stats.device();
+        let asked_host = guard_host(&uri, &parts.headers);
+        let ask = crate::mocks::Ask {
+            method: parts.method.as_str(), host: &asked_host, path: uri.path(), query: uri.query().unwrap_or_default(), body: &sent, device: &device,
+        };
+        let today = chrono::Local::now().date_naive();
+        let answer = || self.shared.host_stats.data.answer(&ask, websocket, forward.is_some(), today);
+        let own = match (self.run.is_none() && !request_failed && guard.only_refuses()).then(answer).flatten() {
+            Some(Answer::Reply(reply)) => Some(reply),
+            _ => None,
+        };
+        let destination = if own.is_some() {
+            guard.saw(uri.path());
+            Ok(crate::guard::Destination::Normal)
+        } else {
+            guard.destination(ask.method, ask.host, ask.path, forward.as_ref().map(|f| &f.routed), self.run.as_deref())
+        };
         let lookup = matches!(destination, Ok(crate::guard::Destination::Status));
         let simulation = lookup || matches!(destination, Ok(crate::guard::Destination::Simulation));
         let redact = simulation || (destination.is_err() && (self.run.is_some() || self.shared.host_stats.guard.local_only()));
-        let mock = if matches!(destination, Ok(crate::guard::Destination::Normal)) && !request_failed && !is_websocket_upgrade(&parts.headers) {
-            let active = self.shared.routes.read().unwrap_or_else(|e| e.into_inner());
-            crate::mocks::reply(&active.mocks, parts.method.as_str(), &guard_host(&uri, &parts.headers), uri.path(), &sent, chrono::Local::now().date_naive())
+        let mut unknown = false;
+        let mock = if own.is_some() {
+            own
+        } else if matches!(destination, Ok(crate::guard::Destination::Normal)) && !request_failed {
+            match answer() {
+                Some(Answer::Reply(reply)) => Some(reply),
+                Some(Answer::Pass) => None,
+                Some(Answer::Unknown) => {
+                    unknown = true;
+                    None
+                }
+                None if websocket => None,
+                None => crate::mocks::reply(&self.shared.routes.read().unwrap_or_else(|e| e.into_inner()).mocks, &ask, today),
+            }
         } else {
             None
         };
@@ -510,6 +556,24 @@ impl HttpHandler for RecordingHttpHandler {
             });
             self.bypassing = true;
             return guarded().into();
+        }
+
+        if unknown {
+            self.shared.sink.emit(TrafficEvent::ExchangeFailed {
+                id,
+                error: "no data declared for this request, it was not sent".into(),
+            });
+            self.bypassing = true;
+            return undeclared().into();
+        }
+
+        if let Some(mock) = mock.as_ref().filter(|m| m.lost) {
+            self.shared.sink.emit(TrafficEvent::ExchangeFailed {
+                id,
+                error: format!("connection lost by mock {}", mock.id),
+            });
+            self.bypassing = true;
+            return dropped().into();
         }
 
         if let Some(mock) = mock {

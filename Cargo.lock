@@ -341,6 +341,7 @@ dependencies = [
  "bh-config",
  "bh-console",
  "bh-core",
+ "bh-data",
  "bh-db",
  "bh-device",
  "bh-engine",
@@ -464,6 +465,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bh-data"
+version = "0.1.0"
+dependencies = [
+ "bh-proxy",
+ "serde",
+ "serde_json",
+ "toml 1.1.4+spec-1.1.0",
+ "toml_edit 0.25.13+spec-1.1.0",
+]
+
+[[package]]
 name = "bh-db"
 version = "0.4.0"
 dependencies = [
@@ -504,6 +516,7 @@ dependencies = [
  "bytes",
  "chrono",
  "flate2",
+ "form_urlencoded",
  "futures",
  "http-body",
  "http-body-util",

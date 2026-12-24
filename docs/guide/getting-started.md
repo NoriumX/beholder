@@ -35,7 +35,7 @@ The first Rust build takes a couple of minutes. Subsequent builds are fast.
 
 ## Your first capture
 
-1. **Pick a target** — the emulator dropdown in the command bar lists your AVDs. Selecting a stopped emulator launches it and opens the onboarding stepper, which waits for boot and prepares everything for you.
+1. **Pick a device** — running emulators and connected phones are the tabs at the top of the window. Select **+** to open a stopped emulator. Beholder launches it and opens the onboarding stepper, which waits for boot and prepares everything for you.
 2. **Press Capture** — Beholder installs its CA as a system certificate (into the Conscrypt apex on Android 14+), starts a local MITM proxy, and points the emulator's global proxy at it.
 3. **Use your app** — open your React Native app on the emulator. Requests appear in real time.
 

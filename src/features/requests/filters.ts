@@ -23,6 +23,10 @@ export function applyScreenFilter(exchanges: HttpExchange[], filter: ScreenFilte
   return exchanges.filter((ex) => ids.has(ex.id));
 }
 
+export function applyDeviceFilter<T extends { device?: string }>(items: T[], device: string | null): T[] {
+  return device == null ? items : items.filter((item) => item.device === device);
+}
+
 export function isFailed(ex: HttpExchange): boolean {
   if (ex.error != null) return true;
   const status = ex.response?.status ?? null;

@@ -1,22 +1,30 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "../lib/tauri";
-import type { Lab, LabArgent, LabReadyCheck, LabRunOptions, LabRunning } from "../features/lab/types";
+import type { Lab, LabArgent, LabColumn, LabReadyCheck, LabRunOptions, LabRunning } from "../features/lab/types";
 
 export const labQueryKey = ["lab"] as const;
 
-type Progress = Pick<Lab, "dir" | "running" | "runs">;
+type Progress = Pick<Lab, "dir" | "running" | "runs" | "queue">;
+
+export function labBusy(lab?: Lab | null): boolean {
+  return Boolean(lab && (lab.runs?.some((r) => !r.done) || (lab.queue && !lab.queue.done)));
+}
+
+function sameQueue(a: Lab["queue"], b: Lab["queue"]): boolean {
+  return a?.startedAt === b?.startedAt && a?.done === b?.done && (a?.columns ?? []).every((column, i) => column.state === b?.columns[i]?.state);
+}
 
 export async function readLab(previous?: Lab | null): Promise<Lab | null> {
-  const runs = previous?.runs;
-  if (previous && runs?.some((r) => !r.done)) {
+  if (previous && labBusy(previous)) {
+    const runs = previous.runs ?? [];
     const progress = await invoke<Progress | null>("lab_progress");
-    if (progress?.dir === previous.dir && progress.runs?.length === runs.length &&
+    if (progress?.dir === previous.dir && sameQueue(progress.queue, previous.queue) && progress.runs?.length === runs.length &&
       progress.runs.every((run, i) => {
         const last = runs[i];
         return run.runId === last.runId && run.serial === last.serial && run.startedAt === last.startedAt &&
           run.done === last.done && run.results?.length === last.results?.length;
       })) {
-      return { ...previous, running: progress.running, runs: progress.runs };
+      return { ...previous, running: progress.running, runs: progress.runs, queue: progress.queue };
     }
   }
   return invoke<Lab | null>("lab_read");
@@ -30,10 +38,10 @@ export function useLab(live = false, enabled = true) {
       const cached = client.getQueryState<Lab | null>(labQueryKey);
       return readLab(live && !cached?.isInvalidated ? cached?.data : undefined);
     },
-    refetchInterval: (query) => (live && query.state.data?.runs?.some((r) => !r.done) ? 1000 : false),
+    refetchInterval: (query) => (live && labBusy(query.state.data) ? 1000 : false),
     refetchOnMount: live ? "always" : true,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: (query) => live && query.state.data?.runs?.some((r) => !r.done) ? "always" : true,
+    refetchOnWindowFocus: (query) => live && labBusy(query.state.data) ? "always" : true,
     placeholderData: keepPreviousData,
     retry: 0,
   });
@@ -95,5 +103,7 @@ export interface LabAssignment {
   environment?: string;
   allowWrites?: boolean;
 }
+
+export const useRunColumns = () => useLabCommand<{ tests: string[]; columns: (LabColumn & { apk?: string })[] }>("lab_run_columns");
 
 export const useRunLabParallel = () => useLabCommand<{ assignments: LabAssignment[] }>("lab_run_parallel");

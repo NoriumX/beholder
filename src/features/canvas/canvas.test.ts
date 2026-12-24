@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attach, health, labMessages, outcome, reconnect, scenario, screenSources, step, stopTarget, tapFrame, textMismatch, updateTile, updateVideo } from "./canvas";
+import { attach, health, labMessages, outcome, reconnect, scenario, screenSources, settle, step, stopTarget, tapFrame, textMismatch, updateTile, updateVideo } from "./canvas";
 import { demoDevices, demoFrame } from "./demo";
 
 const alpha = attach(demoDevices[0], 100);
@@ -17,6 +17,21 @@ describe("local Canvas", () => {
     }
     expect(stopTarget({ ...tile, offline: true })).toBeNull();
     expect(stopTarget({ ...tile, error: "Lost" })).toBeNull();
+  });
+
+  it("follows an emulator that restarts and gives a full canvas to the devices that matter", () => {
+    const emulator = (n: number, transport = `${n}`) => ({ serial: `emulator-${n}`, transport, model: "Pixel" });
+    const devices = [1, 2, 3, 4, 5].map((n) => emulator(n));
+    const full = devices.slice(0, 4).map((d) => attach(d, 100));
+    expect(settle(full, devices, [{ serial: "emulator-1" }], 200)).toBe(full);
+    expect(settle(full, devices, [{ serial: "emulator-5", since: 150 }], 200)).toEqual([...full.slice(1), attach(devices[4], 150)]);
+    const closed = full.map((t, i) => (i === 2 ? { ...t, offline: true } : t));
+    expect(settle(closed, devices.filter((d) => d.serial !== "emulator-3"), [{ serial: "emulator-5" }], 200).map((t) => t.serial))
+      .toEqual(["emulator-1", "emulator-2", "emulator-4", "emulator-5"]);
+    expect(settle(full, devices, devices.map((d) => ({ serial: d.serial })), 200)).toBe(full);
+    const gone = [{ ...full[0], offline: true }];
+    expect(settle(gone, devices, [], 200)).toBe(gone);
+    expect(settle(gone, [emulator(1, "9")], [], 200)).toEqual([attach(emulator(1, "9"), 200)]);
   });
 
   it("only offers a tap on a recent, idle frame belonging to this attachment", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { directTests, scenarioMs, activeRuns, isBusyOn, pickRun, failedStep, failingRows, matchesTest, overallState, requestFailed, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues } from "./summary";
+import { directTests, scenarioMs, activeRuns, isBusyOn, pickRun, failedStep, failingRows, matchesTest, overallState, requestFailed, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues, verdict } from "./summary";
 import type { LabMatrix, LabRow, LabRun, LabRunning, LabTestValue } from "./types";
 
 const run = (ok: boolean, durationMs: number): LabRun => ({ ok, passed: 1, failed: ok ? 0 : 1, errored: 0, skipped: 0, startedAt: 0, durationMs });
@@ -37,6 +37,25 @@ describe("lab summary", () => {
 
   it("reads row states from their last run", () => {
     expect(matrix.rows!.map((row) => rowState(matrix, row, null))).toEqual(["pass", "fail", "never"]);
+  });
+
+  it("gives a run one verdict in every view", () => {
+    const passed = run(true, 1);
+    const cases: [LabRun | null, string, string][] = [
+      [null, "untested", "never"],
+      [passed, "passed", "pass"],
+      [{ ...passed, revisionMatches: false }, "stale", "never"],
+      [{ ...run(false, 1), revisionMatches: false }, "stale", "fail"],
+      [{ ...passed, guard: ["POST /orders"] }, "failed", "fail"],
+      [{ ...passed, delivery: { verified: false } as LabRun["delivery"] }, "failed", "fail"],
+      [{ ...run(false, 1), failureClass: "driver" }, "blocked", "fail"],
+      [{ ...passed, passed: 0 }, "blocked", "fail"],
+    ];
+    for (const [last, expected, state] of cases) {
+      expect(verdict(last)).toBe(expected);
+      expect(rowState(matrix, { name: "a", last }, null)).toBe(state);
+      expect(testState({ path: "t.yaml", last }, null)).toBe(state);
+    }
   });
 
   it("marks the running row and the rows still queued", () => {
@@ -237,6 +256,11 @@ describe("concurrent runs", () => {
     expect(isBusyOn(lab, "emulator-5558")).toBe(false);
     expect(isBusyOn(lab, "emulator-5560")).toBe(false);
     expect(isBusyOn(lab, null)).toBe(true);
+  });
+
+  it("is busy everywhere while a queue is getting its devices ready", () => {
+    const queue = { startedAt: 1, tests: [], columns: [], done: false };
+    expect([isBusyOn({ running: null, runs: [], queue }, "emulator-5560"), isBusyOn({ running: null, runs: [], queue: { ...queue, done: true } }, "emulator-5560")]).toEqual([true, false]);
   });
 
   it("is busy everywhere while an exclusive run is active", () => {

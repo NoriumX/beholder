@@ -47,7 +47,7 @@ Beholder compares instants, so the time zone does not matter. Emulators are sync
 ## No traffic appears
 
 - React Native apps in development make no requests until the **Metro bundle loads** — wait for it, then use the app
-- Check that Capture is active (green pulsing dot in the command bar)
+- Check that the tab of your device has a blue dot, which means it is being captured
 - Some traffic uses certificate pinning and will show as failed connections — that traffic is intentionally unproxyable
 
 ## WebSocket frames missing

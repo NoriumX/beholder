@@ -65,7 +65,7 @@ mod tests {
         assert!(Slot::claim(&sessions, "case0", |_| true).is_err());
         assert!(Slot::claim(&sessions, "extra", |p| p == 5556).is_err());
         let mut slots = slots;
-        assert!(sessions.any_in_use().await);
+        assert!(sessions.lab_in_use().await);
         assert!(sessions.serves("emulator-5558").await);
         drop(slots.remove(1));
         assert!(!sessions.serves("emulator-5558").await);
@@ -76,6 +76,6 @@ mod tests {
         );
         assert!(Slot::claim(&sessions, "Case2", |_| true).is_err());
         drop(slots);
-        assert!(!sessions.any_in_use().await);
+        assert!(!sessions.lab_in_use().await);
     }
 }

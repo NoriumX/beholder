@@ -1,6 +1,9 @@
 import { createRoutesMock, ROUTE_MOCK_COMMANDS } from "./mock";
+import { browserMocks, MOCK_COMMANDS } from "../features/mocks/browser";
+import { browserLab, demoLab, demoQueue, LAB_DEMO_COMMANDS, stopDemo } from "../features/lab/browser";
 import type { AvdInfo } from "../store/types";
-import type { LabRunning, LabTest } from "../features/lab/types";
+import type { DeviceSession } from "../queries/deviceSessions";
+import type { Lab, LabRunning, LabTest } from "../features/lab/types";
 import type { CatalogAction, CatalogModule, CatalogScenario } from "../features/lab/catalog";
 import type { MapTestStep } from "../features/screenmap/testPath";
 
@@ -104,7 +107,7 @@ const catalog: CatalogModule[] = [{
 const mockAvds: AvdInfo[] = [
   { name: "Pixel_10_Pro_XL", device: "pixel_10_pro_xl", image_tag: "google_apis_playstore_ps16k", abi: "arm64-v8a", api_level: 36, beholder_ready: false, running: false, serial: null },
   { name: "Beholder_Dev", device: "pixel_7", image_tag: "google_apis", abi: "arm64-v8a", api_level: 32, beholder_ready: true, running: true, serial: "emulator-5554" },
-  { name: "Pixel_9_QA", device: "pixel_9_pro", image_tag: "google_apis", abi: "arm64-v8a", api_level: 36, beholder_ready: true, running: false, serial: null },
+  { name: "Pixel_9_QA", device: "pixel_9_pro", image_tag: "google_apis", abi: "arm64-v8a", api_level: 36, beholder_ready: true, running: true, serial: "emulator-5556" },
 ];
 
 const mockImages = [
@@ -113,6 +116,30 @@ const mockImages = [
 ];
 
 let mockRuns: LabRunning[] = [];
+let mockMapped: string | null = null;
+const mockCaptures = new Map<string, { startedAt: number; port: number; package: string | null }>();
+
+async function mockDeviceSessions(): Promise<DeviceSession[]> {
+  const { runs } = mockProgress();
+  const recording = await routesMock.invoke("screenmap_recording");
+  const serials = [...new Set([...mockCaptures.keys(), ...runs.map((run) => run.serial ?? "")])].filter(Boolean);
+  return serials.map((serial, i) => {
+    const capture = mockCaptures.get(serial);
+    const run = runs.find((r) => r.serial === serial);
+    return {
+      serial,
+      device: mockAvds.find((avd) => avd.serial === serial)?.name ?? serial,
+      port: capture?.port ?? null,
+      package: capture?.package ?? null,
+      started_at: run?.startedAt ?? capture?.startedAt ?? 0,
+      main: i === 0,
+      capturing: capture != null,
+      testing: run != null,
+      test: run?.test ?? null,
+      mapping: recording === true && mockMapped === serial,
+    };
+  });
+}
 
 function mockProgress() {
   const now = Date.now();
@@ -121,7 +148,7 @@ function mockProgress() {
   return { dir: "/Users/me/e2e-lab", runs, running: runs[0] ?? null };
 }
 
-function mockLab() {
+function mockLab(): Lab {
   const step = (index: number, kind: string, target: string, durationMs: number, shutdown = false) => ({
     index,
     kind,
@@ -203,13 +230,24 @@ function mockLab() {
 }
 
 async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (cmd === "screenmap_set_recording") mockMapped = args?.enabled ? String(args.serial) : null;
   if (ROUTE_MOCK_COMMANDS.includes(cmd)) return routesMock.invoke(cmd, args) as Promise<T>;
+  if (MOCK_COMMANDS.includes(cmd)) return browserMocks(cmd, args) as Promise<T>;
+  if (LAB_DEMO_COMMANDS.includes(cmd)) return browserLab(cmd, args ?? {}, mockLab()) as T;
   switch (cmd) {
+    case "device_sessions":
+      return (await mockDeviceSessions()) as T;
     case "capture_start":
-    case "capture_restart":
+    case "capture_restart": {
+      const serial = String(args?.serial);
+      mockCaptures.set(serial, { startedAt: Date.now(), port: 8080 + mockCaptures.size, package: (args?.package as string | null) ?? null });
+      return mockCaptures.get(serial)?.port as T;
+    }
     case "capture_stop":
-      await routesMock.invoke("screenmap_set_recording", { enabled: false });
-      return (cmd === "capture_stop" ? undefined : 8080) as T;
+      if (args?.serial) mockCaptures.delete(String(args.serial));
+      else mockCaptures.clear();
+      if (!mockMapped || !mockCaptures.has(mockMapped)) await routesMock.invoke("screenmap_set_recording", { enabled: false });
+      return undefined as T;
     case "adb_status":
       return "/opt/mock/adb" as T;
     case "list_devices":
@@ -238,9 +276,14 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
         ],
       } as T;
     case "lab_read":
-      return mockLab() as T;
+      return demoLab(mockLab()) as T;
     case "lab_progress":
-      return mockProgress() as T;
+    {
+      const { runs, running, dir } = mockProgress();
+      const demo = demoQueue();
+      const all = [...runs, ...demo.runs];
+      return { dir, runs: all, running: running ?? all[0] ?? null, queue: demo.queue } as T;
+    }
     case "lab_run":
     case "lab_run_parallel": {
       const plans = (args?.assignments ?? [args]) as { serial: string | null; suite?: string; matrices?: string[]; test?: string; matrix?: string }[];
@@ -254,6 +297,7 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       return undefined as T;
     }
     case "lab_stop":
+      stopDemo();
       mockRuns = mockRuns.filter((run) => args?.serial && run.serial !== args.serial);
       return undefined as T;
     case "lab_catalog_create": {

@@ -1,0 +1,11 @@
+[package]
+name = "bh-data"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bh-proxy = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = "1.1.4"
+toml_edit = "0.25"

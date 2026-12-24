@@ -9,7 +9,7 @@ import { clampPaneWidth, RAIL_WIDTH } from "../../lib/pane";
 import { usePaneResize } from "../../lib/usePaneResize";
 import { EmptyState } from "../../components/ui/primitives";
 import { Button } from "../../components/ui/Button";
-import { applyScreenFilter, clearFilters, filterRequests, type Filters } from "./filters";
+import { applyDeviceFilter, applyScreenFilter, clearFilters, filterRequests, type Filters } from "./filters";
 import { ScreenFilterChip } from "./ScreenFilterChip";
 import { RequestRow, RequestListHeader } from "./RequestRow";
 import { RequestsToolbar } from "./RequestsToolbar";
@@ -25,10 +25,13 @@ import {
   FolderGit2,
   Package,
   Pin,
+  Replace,
 } from "lucide-react";
 import { copyItems } from "./CopyActions";
 import { DetailPane } from "./DetailPane";
 import { togglePinned } from "./pins";
+import { useMockEditor } from "../mocks/store";
+import { useDeviceFilter } from "../capture/useDeviceTabs";
 import { followTarget, newIdsSince, PROGRAMMATIC_SCROLL_RESET_MS, shouldUnfollow } from "./follow";
 import {
   DEFAULT_DETAIL_WIDTH,
@@ -55,6 +58,7 @@ export function RequestsView({
   const pendingSelectId = useTraffic((s) => s.pendingSelectId);
   const screenFilter = useTraffic((s) => s.screenFilter);
   const clearScreenFilter = useTraffic((s) => s.clearScreenFilter);
+  const { device, several, deviceName } = useDeviceFilter();
   const [selected, setSelected] = useState<number | null>(null);
   const [newCount, setNewCount] = useState(0);
   const [flashIds, setFlashIds] = useState<Set<number>>(new Set());
@@ -92,7 +96,9 @@ export function RequestsView({
     () => order.map((id) => exchanges.get(id)).filter((e): e is NonNullable<typeof e> => Boolean(e)),
     [order, exchanges],
   );
-  const all = useMemo(() => applyScreenFilter(captured, screenFilter), [captured, screenFilter]);
+  const showDevice = several && device == null;
+  const mine = useMemo(() => applyDeviceFilter(captured, device), [captured, device]);
+  const all = useMemo(() => applyScreenFilter(mine, screenFilter), [mine, screenFilter]);
   const { rows, counts } = useMemo(() => filterRequests(all, filters, slowMs), [all, filters, slowMs]);
   const range = useMemo(() => timeWindow(rows), [rows]);
   const stripRows = useMemo(() => rows.filter((ex) => inWindow(ex, range)), [rows, range]);
@@ -211,6 +217,7 @@ export function RequestsView({
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (document.querySelector('[aria-modal="true"]')) return;
       if (e.defaultPrevented) return;
       const target = e.target as HTMLElement;
       const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
@@ -248,6 +255,11 @@ export function RequestsView({
 
   function buildCtxItems(ex: HttpExchange): MenuItem[] {
     return [
+      {
+        label: "Mock this request",
+        icon: Replace,
+        onSelect: () => useMockEditor.getState().open({ exchange: ex }),
+      },
       ...copyItems(ex),
       {
         label: pinned.has(ex.id) ? "Unpin for agent" : "Pin for agent",
@@ -376,13 +388,13 @@ export function RequestsView({
             </div>
           )}
           <div className="shrink-0 px-1.5">
-            <RequestListHeader hideDomain={hideDomain} />
+            <RequestListHeader hideDomain={hideDomain} showDevice={showDevice} />
           </div>
           <div className="relative min-h-0 flex-1">
             <div ref={parentRef} onScroll={onScroll} className="h-full overflow-auto px-1.5 pb-1.5">
-              {rows.length === 0 && all.length > 0 ? (
+              {rows.length === 0 && mine.length > 0 ? (
                 <div className="flex flex-col items-center gap-2">
-                  <EmptyState title="No requests match your filters" hint={`${all.length} captured requests are hidden`} />
+                  <EmptyState title="No requests match your filters" hint={`${mine.length} captured requests are hidden`} />
                   <Button variant="subtle" onClick={() => {
                       onFiltersChange(clearFilters());
                       clearScreenFilter();
@@ -392,8 +404,8 @@ export function RequestsView({
                 </div>
               ) : rows.length === 0 ? (
                 <EmptyState
-                  title="No requests captured"
-                  hint="Start capture in Setup, then use your app on the emulator"
+                  title={device ? `No requests from ${deviceName(device)}` : "No requests captured"}
+                  hint="Select Capture above, then use your app on the device"
                 />
               ) : (
                 <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
@@ -408,6 +420,7 @@ export function RequestsView({
                         pinned={pinned.has(ex.id)}
                         slowMs={slowMs}
                         hideDomain={hideDomain}
+                        device={showDevice ? deviceName(ex.device ?? "") : undefined}
                         range={range}
                         onSelect={() => setSelected(ex.id)}
                         onContextMenu={(e) => {
@@ -462,7 +475,7 @@ export function RequestsView({
           }
           style={listCollapsed ? undefined : { width: clampDetailWidth(detailLayout.width) }}
         >
-          <DetailPane key={selectedEx.id} ex={selectedEx} onClose={() => setSelected(null)} />
+          <DetailPane key={selectedEx.id} ex={selectedEx} device={several && selectedEx.device != null ? deviceName(selectedEx.device) : undefined} onClose={() => setSelected(null)} />
         </section>
       )}
       {exportMenu && (

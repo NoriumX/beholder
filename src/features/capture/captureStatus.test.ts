@@ -37,7 +37,7 @@ describe("healthSummary", () => {
         capturePort: 8080,
         metro: { detected: true, port: 8081 },
       }),
-    ).toEqual({ text: "Proxy :8080, Metro :8081, all checks pass", tone: "muted" });
+    ).toEqual({ text: "Proxy :8080, Metro :8081, all checks pass", tone: "ok" });
   });
 
   it("omits metro when it is not detected", () => {

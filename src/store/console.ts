@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { invoke } from "../lib/tauri";
 import { countEntry, type ConsoleCounts } from "./console-types";
-import type { AppFilter, ConsoleColumns, ConsoleEntry, ConsoleEvent, LogFilter, LogLevel, LogLine, LogStatus, PaneMode } from "./console-types";
+import type { AppFilter, ConsoleBatch, ConsoleColumns, ConsoleEntry, ConsoleEvent, LogFilter, LogLevel, LogLine, LogStatus, PaneMode } from "./console-types";
 import { useTraffic } from "./traffic";
 
 export interface ConsoleState {
@@ -17,6 +17,8 @@ export interface ConsoleState {
   columns: ConsoleColumns;
   observedTags: string[];
   serial: string | null;
+  device: string | null;
+  session: number;
   running: boolean;
   appFilter: AppFilter | null;
   paneMode: PaneMode;
@@ -31,8 +33,10 @@ export interface ConsoleState {
   setRegex: (r: string) => void;
   setColumns: (patch: Partial<ConsoleColumns>) => void;
   setAppFilter: (app: AppFilter | null) => void;
-  start: (serial: string, buffers: string[]) => void;
+  follow: (serial: string, running?: boolean, device?: string | null) => void;
+  start: (serial: string, buffers: string[], device?: string | null) => void;
   stop: () => void;
+  receive: (batch: ConsoleBatch) => void;
   ingest: (events: ConsoleEvent[]) => void;
 }
 
@@ -52,7 +56,7 @@ function ringCap(): number {
   return useTraffic.getState().uiConfig?.console?.ring_lines ?? DEFAULT_RING_LINES;
 }
 
-export const useConsole = create<ConsoleState>((set) => ({
+export const useConsole = create<ConsoleState>((set, get) => ({
   lines: [],
   counts: { lines: 0, errors: 0, warns: 0, crashes: 0 },
   status: "Stopped",
@@ -65,6 +69,8 @@ export const useConsole = create<ConsoleState>((set) => ({
   columns: { time: false, level: true, tag: false, pid: false, tid: false },
   observedTags: [],
   serial: null,
+  device: null,
+  session: 0,
   running: false,
   appFilter: null,
   paneMode: "logs",
@@ -107,12 +113,28 @@ export const useConsole = create<ConsoleState>((set) => ({
     set({ appFilter: app });
     pushFilter();
   },
-  start: (serial, buffers) => {
-    set({ serial });
+  follow: (serial, running, device = null) => {
+    const previous = get();
+    const same = previous.serial === serial && (device == null || previous.device == null || previous.device === device);
+    set({ serial, device: device ?? (same ? previous.device : null), running: running ?? previous.running });
+    if (previous.serial == null || same) return;
+    get().clear();
+    set({ observedTags: [] });
+    if (get().appFilter) get().setAppFilter(null);
+  },
+  start: (serial, buffers, device) => {
+    get().follow(serial, undefined, device);
     invoke("console_start", { serial, buffers }).catch(() => {});
   },
   stop: () => {
     invoke("console_stop").catch(() => {});
+  },
+  receive: ({ session, serial, events }) => {
+    const current = get();
+    if (session < current.session || (session === current.session && serial !== current.serial)) return;
+    if (serial !== current.serial) current.follow(serial);
+    set({ session });
+    get().ingest(events);
   },
   ingest: (events) =>
     set((s) => {

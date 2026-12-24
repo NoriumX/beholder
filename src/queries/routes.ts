@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "../lib/tauri";
 import { toast } from "../components/ui/toast";
+import { useDeviceSessions } from "./deviceSessions";
 import { useTraffic } from "../store/traffic";
 import { useRoutes } from "../features/routes/store";
 import { summarizeRoutes } from "../features/routes/routes";
@@ -75,9 +76,8 @@ export function useReloadRoutes() {
 
 export function useRefreshRoutesOnCapture() {
   const client = useQueryClient();
-  const captureOn = useTraffic((s) => s.captureOn);
-  const capturePort = useTraffic((s) => s.capturePort);
+  const ports = useDeviceSessions().map((session) => session.port).join();
   useEffect(() => {
     void client.invalidateQueries({ queryKey: ["routes"] });
-  }, [client, captureOn, capturePort]);
+  }, [client, ports]);
 }
