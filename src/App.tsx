@@ -101,7 +101,6 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
     label: "Device",
     items: [
       { id: "emulators", label: "Emulators", icon: MonitorSmartphone },
-      { id: "canvas", label: "Live devices", icon: LayoutGrid },
       { id: "apks", label: "APKs", icon: Package },
       { id: "database", label: "Databases", icon: Database },
       { id: "console", label: "Console", icon: SquareTerminal },
@@ -112,6 +111,7 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
     items: [
       { id: "screenmap", label: "Screen map", icon: Waypoints },
       { id: "lab", label: "Lab", icon: FlaskConical },
+      { id: "canvas", label: "Live devices", icon: LayoutGrid },
       { id: "uitree", label: "UI tree", icon: ListTree },
     ],
   },

@@ -4,7 +4,7 @@ The Emulators view manages everything Beholder needs on the device side.
 
 ## Compare screens in Live devices {#compare-screens-in-canvas}
 
-Choose **Live devices** from the device sidebar or the Lab header. Select **Open Lab** to return to your work. Attach up to four running Android emulators before starting a test in Lab. Start capture for each emulator if you need its network evidence. Select a screen to inspect its latest Lab result and up to 20 observed requests. An exchange on the same device may come from another action. Open the request and check its identifier before attributing it to a step.
+Choose **Live devices** next to **Lab** in the App group or in the Lab header. Select **Open Lab** to return to your work. Attach up to four running Android emulators before starting a test in Lab. Start capture for each emulator if you need its network evidence. Select a screen to inspect its latest Lab result and up to 20 observed requests. An exchange on the same device may come from another action. Open the request and check its identifier before attributing it to a step.
 
 Live video prioritizes the selected screen and keeps at most two streams open. Other visible screens use snapshots. Pan a screen out of view to pause its images while Lab and request observations continue. Bring it back to resume.
 
