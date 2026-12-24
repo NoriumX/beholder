@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { invoke, isTauri } from "../../lib/tauri";
 import { qError } from "../../lib/query";
-import { attach, reconnect, screenLimit, screenSources, updateTile, updateVideo, type Emulator, type Mode, type Sample, type Tile } from "./canvas";
+import { attach, reconnect, screenSources, settle, updateTile, updateVideo, type Emulator, type Mode, type Sample, type Tile } from "./canvas";
 import type { VideoStats } from "./video";
 import { demoDevices, demoFrame } from "./demo";
 
@@ -78,11 +78,8 @@ export function useCanvas(focused: boolean, wanted: { serial: string; since?: nu
   }, []);
 
   const available = (devices.data ?? []).filter((d) => !tiles.some((t) => t.serial === d.serial));
-  const arriving = wanted.filter((w) => available.some((d) => d.serial === w.serial));
-  if (arriving.length && tiles.length < screenLimit) {
-    const devices = arriving.map((w) => attach(available.find((d) => d.serial === w.serial)!, w.since ?? now));
-    setTiles([...tiles, ...devices].slice(0, screenLimit));
-  }
+  const settled = settle(tiles, (!devices.error && devices.data) || [], wanted, now);
+  if (settled !== tiles) setTiles(settled);
   function reattach(tile: Tile) {
     const back = tile.offline && !devices.error ? devices.data?.find((d) => d.serial === tile.serial) : undefined;
     return back && (() => {
