@@ -17,15 +17,30 @@ A mock makes Beholder answer one request instead of the real server. Use it to s
 
 4. Press **Turn on** and repeat the action in your app
 
+**Format** puts the JSON in order, with one value per line.
+
 **When?** appears if the request carries an id or parameters. Choose whether the mock answers only that one, any id, or only those parameters. **More conditions** changes the path, the server, or asks for a text in the request body. For GraphQL, Beholder fills that text with the name of the operation, so other operations are not affected.
 
-## See and turn off your mocks
+## Choose the devices
 
-- Requests answered by a mock show a `mock` tag in the list
-- While any mock is on, the top bar shows how many. Press it to open **Mocks**
-- In **Mocks**, each switch turns one on or off, and **Turn all off** sends your app back to the real server
-- **Start again** makes an error that already happened happen once more
+A mock answers every device unless you choose some under **Which devices?**. Emulators are saved by name, so the mock still finds its emulator after a restart. Phones are saved by serial.
+
+A mock for one device wins over a mock for all of them, so you can keep a normal answer everywhere and an error on a single emulator. Each device goes through the answers on its own: an error that happens once happens once on each device.
+
+## See and change your mocks
+
+**Mocks** lists them in a table. Arrange it by service, group or device, and press the name of a section to close it.
+
+- The switch turns one on or off, and **Turn all off** sends your app back to the real server
+- The pencil edits a mock, the next button duplicates it and the bin deletes it. Pressing the row also edits it
+- Select several to turn them on or off, move them to a group or delete them together
+- Under **By group**, the switch of a group turns all its mocks on or off. Use a group for each situation you want to see, such as a new customer
+- The arrow next to the times used makes an error that already happened happen once more
 - **New mock** creates one without a captured request. Paste the full URL or write the path
+
+Requests answered by a mock show a `mock` tag in **Requests**. While any mock is on, the top bar shows how many, and pressing it opens **Mocks**.
+
+You can keep several mocks for the same request, such as one empty and one with an error. Turning one on turns off the other for the same devices.
 
 Mocks stay after you close Beholder. They only work while you capture, and cannot change during a Lab run.
 

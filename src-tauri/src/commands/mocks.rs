@@ -1,16 +1,28 @@
 use super::controls::change_mocks;
 use crate::state::{AgentState, AppState};
 use bh_data::Answer;
-use bh_proxy::mocks;
-use serde::Serialize;
-use std::sync::atomic::Ordering;
+use bh_proxy::{mocks, Mock};
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
-#[derive(Serialize)]
-pub struct MockEntry {
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SavedMock {
     #[serde(flatten)]
     answer: Answer,
+    #[serde(default)]
+    devices: Vec<String>,
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
     hits: u64,
+}
+
+impl SavedMock {
+    fn mock(self) -> Result<Mock, String> {
+        let mock = Mock { devices: self.devices, group: self.group, ..self.answer.mock(None)? };
+        mock.validate()?;
+        Ok(mock)
+    }
 }
 
 fn allow_change(store: &bh_agent::AgentStore) -> Result<(), String> {
@@ -21,38 +33,36 @@ fn allow_change(store: &bh_agent::AgentStore) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn mocks_read(state: State<'_, AppState>) -> Result<Vec<MockEntry>, String> {
+pub fn mocks_read(state: State<'_, AppState>) -> Result<Vec<SavedMock>, String> {
     let table = state.routes.read().map_err(|e| e.to_string())?;
-    Ok(table.mocks.iter().map(|m| MockEntry { answer: Answer::from(&m.mock), hits: m.hits.load(Ordering::Relaxed) }).collect())
+    Ok(table.mocks.iter().map(|m| SavedMock {
+        answer: Answer::from(&m.mock),
+        devices: m.mock.devices.clone(),
+        group: m.mock.group.clone(),
+        hits: m.hits(),
+    }).collect())
 }
 
 #[tauri::command]
-pub fn mock_save(app: tauri::AppHandle, state: State<'_, AppState>, agent: State<'_, AgentState>, mock: Answer) -> Result<(), String> {
+pub fn mocks_save(app: tauri::AppHandle, state: State<'_, AppState>, agent: State<'_, AgentState>, mocks: Vec<SavedMock>) -> Result<(), String> {
     allow_change(&agent.store)?;
-    let mock = mock.mock(None)?;
-    change_mocks(&app, &state, |list| mocks::put(list, mock))
+    let ready = mocks.into_iter().map(SavedMock::mock).collect::<Result<Vec<_>, _>>()?;
+    change_mocks(&app, &state, |list| ready.into_iter().try_for_each(|mock| mocks::put(list, mock)))
 }
 
 #[tauri::command]
-pub fn mock_enable(app: tauri::AppHandle, state: State<'_, AppState>, agent: State<'_, AgentState>, id: String, enabled: bool) -> Result<(), String> {
+pub fn mocks_enable(app: tauri::AppHandle, state: State<'_, AppState>, agent: State<'_, AgentState>, ids: Vec<String>, enabled: bool) -> Result<(), String> {
     allow_change(&agent.store)?;
-    change_mocks(&app, &state, |list| mocks::set_enabled(list, &id, enabled))
+    change_mocks(&app, &state, |list| ids.iter().try_for_each(|id| mocks::set_enabled(list, id, enabled)))
 }
 
 #[tauri::command]
-pub fn mock_remove(app: tauri::AppHandle, state: State<'_, AppState>, agent: State<'_, AgentState>, id: String) -> Result<(), String> {
-    allow_change(&agent.store)?;
-    change_mocks(&app, &state, |list| {
-        mocks::remove(list, Some(&id));
-        Ok(())
-    })
-}
-
-#[tauri::command]
-pub fn mocks_off(app: tauri::AppHandle, state: State<'_, AppState>, agent: State<'_, AgentState>) -> Result<(), String> {
+pub fn mocks_remove(app: tauri::AppHandle, state: State<'_, AppState>, agent: State<'_, AgentState>, ids: Vec<String>) -> Result<(), String> {
     allow_change(&agent.store)?;
     change_mocks(&app, &state, |list| {
-        list.iter_mut().for_each(|m| m.mock.enabled = false);
+        ids.iter().for_each(|id| {
+            mocks::remove(list, Some(id));
+        });
         Ok(())
     })
 }
@@ -60,14 +70,29 @@ pub fn mocks_off(app: tauri::AppHandle, state: State<'_, AppState>, agent: State
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn mocks_do_not_change_under_a_lab_run() {
         let store = std::sync::Arc::new(bh_agent::AgentStore::new(Default::default()));
         assert!(allow_change(&store).is_ok());
-        store.try_start_lab_run(Some("emulator-5640"), serde_json::json!({})).unwrap();
+        store.try_start_lab_run(Some("emulator-5640"), json!({})).unwrap();
         assert!(allow_change(&store).unwrap_err().contains("Lab run"));
         store.finish_lab_run("emulator-5640");
         assert!(allow_change(&store).is_ok());
+    }
+
+    #[test]
+    fn takes_what_the_screen_sends() {
+        let sent = json!({
+            "id": "v1-orders", "method": "GET", "path": "/v1/orders", "query": {}, "host": null, "body_contains": null,
+            "status": 200, "json": "{\"orders\": []}", "lost": false, "then": [], "enabled": true,
+            "devices": ["Pixel_9_QA"], "group": "No orders", "hits": 3
+        });
+        let mock = serde_json::from_value::<SavedMock>(sent.clone()).unwrap().mock().unwrap();
+        assert_eq!((mock.devices, mock.group.as_deref(), mock.body), (vec!["Pixel_9_QA".to_string()], Some("No orders"), json!({"orders": []})));
+        let mut bad = sent;
+        bad["group"] = json!("");
+        assert!(serde_json::from_value::<SavedMock>(bad).unwrap().mock().unwrap_err().contains("group"));
     }
 }

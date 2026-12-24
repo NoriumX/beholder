@@ -3,22 +3,19 @@ import type { HttpExchange } from "../../store/types";
 import type { Mock } from "./types";
 
 export interface MockTarget {
-  exchange: HttpExchange | null;
-  mock: Mock | null;
+  exchange?: HttpExchange;
+  mock?: Mock;
+  copy?: boolean;
 }
 
 interface MockEditorState {
   target: MockTarget | null;
-  openRequest: (exchange: HttpExchange) => void;
-  openMock: (mock: Mock) => void;
-  openNew: () => void;
+  open: (target: MockTarget) => void;
   close: () => void;
 }
 
 export const useMockEditor = create<MockEditorState>((set) => ({
   target: null,
-  openRequest: (exchange) => set({ target: { exchange, mock: null } }),
-  openMock: (mock) => set({ target: { exchange: null, mock } }),
-  openNew: () => set({ target: { exchange: null, mock: null } }),
+  open: (target) => set({ target }),
   close: () => set({ target: null }),
 }));

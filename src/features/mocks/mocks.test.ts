@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { HttpExchange } from "../../store/types";
 import {
-  addressOf, answerOf, canRepeat, describeMock, emptyJson, formFrom, formOf, isMocked, joinPath, kindOf, mockFor, mockFrom, mockId, pasted, pathChoices, prettyJson, problemOf,
-  realAnswer, splitPath, twin,
+  addressOf, answerOf, canRepeat, describeMock, deviceChoices, emptyJson, filtersFor, formFrom, formOf, isMocked, joinPath, kindOf, mockFor, mockFrom, mockId, pasted, pathChoices, prettyJson, problemOf,
+  realAnswer, rivals, sectionsOf, splitPath,
 } from "./mocks";
-import type { Mock } from "./types";
+import type { Mock, MockEntry } from "./types";
 
 const ORDERS = '{"orders":[{"id":9007199254740993,"tags":["a","]"]}],"total":1.50}';
 
@@ -25,7 +25,8 @@ function exchange(patch: { method?: string; host?: string; path?: string; status
 }
 
 function made(ex: HttpExchange, patch: Partial<ReturnType<typeof formFrom>> = {}): Mock {
-  return mockFrom({ ...formFrom(ex), ...patch }, null, []);
+  const form = { ...formFrom(ex), ...patch };
+  return mockFrom(form, null, mockId(form.method, splitPath(form.path).path, []));
 }
 
 describe("mock from a request", () => {
@@ -89,7 +90,7 @@ describe("what the app gets", () => {
       expect(describeMock(mock)).toBe(words);
       const again = formOf(mock, real);
       expect(again).toMatchObject(patch);
-      expect(mockFrom(again, mock, [mock.id])).toEqual(mock);
+      expect(mockFrom(again, mock, mock.id)).toEqual(mock);
     }
     expect(made(exchange(), { kind: "error" }).then).toEqual([{ status: 200, json: real, lost: false, base: false }]);
   });
@@ -98,8 +99,8 @@ describe("what the app gets", () => {
     const then = [{ status: 202, json: "{}", lost: false, base: false }, { status: 200, json: "[1]", lost: false, base: false }];
     const mock = { ...made(exchange()), then };
     expect(describeMock(mock)).toBe("Your answer, 3 answers in order");
-    expect(mockFrom({ ...formOf(mock, null), json: "[]" }, mock, []).then).toEqual(then);
-    expect(mockFrom({ ...formOf(mock, null), kind: "empty" }, mock, []).then).toEqual([]);
+    expect(mockFrom({ ...formOf(mock, null), json: "[]" }, mock, mock.id).then).toEqual(then);
+    expect(mockFrom({ ...formOf(mock, null), kind: "empty" }, mock, mock.id).then).toEqual([]);
   });
 
   it("offers to start again only after a sequence moved", () => {
@@ -147,6 +148,7 @@ describe("when it answers", () => {
     expect(mockFor(mocks, exchange({ path: "/v1/orders?page=2", method: "POST" }))).toBeNull();
     expect(mockFor(mocks, exchange({ path: "/v1/orders?page=2", host: "other.test" }))).toBeNull();
     expect(mockFor(mocks, exchange({ path: "/gone", mock: "any" }))?.id).toBe("any");
+    expect(mockFor([{ ...page, enabled: false }, { ...page, id: "live" }], exchange({ path: "/v1/orders?page=2" }))?.id).toBe("live");
     expect([exchange({ mock: "any" }), exchange()].map(isMocked)).toEqual([true, false]);
   });
 
@@ -157,11 +159,17 @@ describe("when it answers", () => {
     expect(realAnswer([exchange({ path: "/other" })], mock)).toBeNull();
   });
 
-  it("notices another mock for the same request", () => {
+  it("notices another mock for the same request and device", () => {
     const mock = made(exchange());
-    expect(twin(formFrom(exchange()), [mock], null)).toBe(mock);
-    expect(twin(formFrom(exchange()), [mock], mock)).toBeNull();
-    expect(twin({ ...formFrom(exchange()), path: "/v1/orders?page=2" }, [mock], null)).toBeNull();
+    const other = { ...mock, id: "other" };
+    expect(rivals(mock, other)).toBe(true);
+    expect(rivals(mock, mock)).toBe(false);
+    expect(rivals(mock, { ...other, path: "/V1/Orders" })).toBe(true);
+    expect(rivals(mock, { ...other, query: { page: "2" } })).toBe(false);
+    expect(rivals(mock, { ...other, body_contains: "7" })).toBe(false);
+    expect(rivals(mock, { ...other, devices: ["a"] })).toBe(false);
+    expect(rivals({ ...mock, devices: ["a", "b"] }, { ...other, devices: ["b"] })).toBe(true);
+    expect(rivals({ ...mock, devices: ["a"] }, { ...other, devices: ["b"] })).toBe(false);
   });
 
   it("gives each mock its own short id", () => {
@@ -182,5 +190,40 @@ describe("what stops the save", () => {
     expect(problemOf({ ...form, kind: "error", errorStatus: "200" })?.field).toBe("errorStatus");
     expect(problemOf({ ...form, kind: "error", once: false, json: "{", status: "" })).toBeNull();
     expect(problemOf({ ...form, kind: "offline", json: "{" })).toBeNull();
+  });
+});
+
+describe("the table", () => {
+  const entry = (id: string, patch: Partial<MockEntry> = {}): MockEntry => ({ ...made(exchange()), id, hits: 0, ...patch });
+  const mocks = [
+    entry("a", { host: "b.test", group: "No orders" }),
+    entry("b", { host: null, devices: ["Pixel_9", "ABC"], enabled: false }),
+    entry("c", { host: "a.test", devices: ["ABC"], status: 500 }),
+  ];
+  const seen = (by: Parameters<typeof sectionsOf>[1]) => sectionsOf(mocks, by, (id) => (id === "ABC" ? "Phone" : id)).map((s) => [s.label, s.mocks.map((m) => m.id).join()]);
+
+  it("arranges the same mocks in four ways", () => {
+    expect(seen("service")).toEqual([["a.test", "c"], ["b.test", "a"], ["Any server", "b"]]);
+    expect(seen("group")).toEqual([["No orders", "a"], ["No group", "b,c"]]);
+    expect(seen("device")).toEqual([["Phone", "b,c"], ["Pixel_9", "b"], ["All devices", "a"]]);
+    expect(seen("none")).toEqual([["", "a,b,c"]]);
+  });
+
+  it("offers only the filters that narrow the table", () => {
+    const names = (list: MockEntry[], device: Parameters<typeof filtersFor>[1] = null) => filtersFor(list, device).map((f) => `${f.label} ${f.count}`);
+    expect(names(mocks)).toEqual(["On 2", "Off 1", "Errors 1"]);
+    expect(names([mocks[0]])).toEqual([]);
+    expect(names(mocks, { ids: ["Pixel_9", "emulator-5554"], label: "Pixel 9" })).toContain("For Pixel 9 2");
+  });
+
+  it("keeps a device that is no longer there", () => {
+    const avds = [{ name: "Pixel_9", running: false }, { name: "Pixel_10", running: true }];
+    const phones = [{ serial: "ABC", is_emulator: false, model: "SM S911B" }, { serial: "emulator-5554", is_emulator: true, model: null }];
+    expect(deviceChoices(avds, phones, ["Old_AVD", "ABC", "Old_AVD"])).toEqual([
+      { id: "Pixel_10", label: "Pixel 10", on: true },
+      { id: "ABC", label: "SM S911B", on: true },
+      { id: "Pixel_9", label: "Pixel 9", on: false },
+      { id: "Old_AVD", label: "Old AVD", on: false },
+    ]);
   });
 });

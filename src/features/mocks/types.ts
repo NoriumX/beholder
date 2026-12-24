@@ -16,6 +16,8 @@ export interface Mock {
   json: string;
   lost: boolean;
   then: Reply[];
+  devices: string[];
+  group: string | null;
   enabled: boolean;
 }
 

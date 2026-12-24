@@ -167,7 +167,7 @@ const PHASE_OPACITY = ["opacity-100", "opacity-60", "opacity-35"];
 export function DetailPane({ ex, onClose }: { ex: HttpExchange; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("headers");
   const mocks = useMocks();
-  const openRequest = useMockEditor((s) => s.openRequest);
+  const openMock = useMockEditor((s) => s.open);
 
   const cookies = useMemo(() => {
     const rows: Header[] = [];
@@ -224,7 +224,7 @@ export function DetailPane({ ex, onClose }: { ex: HttpExchange; onClose: () => v
         )}
         {ex.error && <p className="mt-1.5 font-mono text-[12px] text-danger">{ex.error}</p>}
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button size="sm" icon={Replace} className="shrink-0 whitespace-nowrap" onClick={() => openRequest(ex)}>
+          <Button size="sm" icon={Replace} className="shrink-0 whitespace-nowrap" onClick={() => openMock({ exchange: ex })}>
             {mockFor(mocks.data ?? [], ex) ? "Edit mock" : "Mock"}
           </Button>
           <CopyMenu ex={ex} />

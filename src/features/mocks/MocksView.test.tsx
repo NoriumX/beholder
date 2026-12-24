@@ -6,7 +6,8 @@ import type { HttpExchange } from "../../store/types";
 import type { MockEntry } from "./types";
 
 vi.stubGlobal("window", {});
-vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+const saved: Record<string, string> = {};
+vi.stubGlobal("localStorage", { getItem: (key: string) => saved[key] ?? null, setItem: () => {}, removeItem: () => {} });
 
 const { MocksView } = await import("./MocksView");
 const { MockEditor } = await import("./MockEditor");
@@ -18,7 +19,7 @@ const { mocksQueryKey } = await import("../../queries/mocks");
 
 const orders: MockEntry = {
   id: "orders", method: "GET", path: "/v1/orders", query: { page: "2" }, host: "api.example.test", body_contains: null,
-  status: 200, json: '{"orders": []}', lost: false, then: [], enabled: true, hits: 0,
+  status: 200, json: '{"orders": []}', lost: false, then: [], devices: [], group: null, enabled: true, hits: 0,
 };
 
 const exchange: HttpExchange = {
@@ -60,9 +61,32 @@ describe("the list of mocks", () => {
       { ...orders, id: "b", path: "/b", query: {}, status: 500, json: "{}", then: [{ status: 200, json: "{}", lost: false, base: false }], hits: 2 },
       { ...orders, id: "c", path: "/c", query: {}, lost: true, json: "", enabled: false },
     ]);
-    for (const text of ["/v1/orders?page=2", "Used 1 time<", "Error 500, then works", "Used 2 times", "Start again", "Real server", "Off: No connection", "Turn all off"]) {
+    for (const text of ["/v1/orders?page=2", "Error 500, then works", "Start GET /b again", "No connection", "Turn all off", "2 of 3 on", "api.example.test"]) {
       expect(html).toContain(text);
     }
+    expect(html).not.toContain("Start GET /c again");
+  });
+
+  it("keeps edit, duplicate and delete in sight on every row", () => {
+    const html = render(<MocksView />, [orders, { ...orders, id: "c", path: "/c", query: {}, enabled: false }]);
+    for (const name of ["GET /v1/orders?page=2", "GET /c"]) {
+      for (const action of ["Select", "Edit", "Duplicate", "Delete"]) expect(html).toContain(`aria-label="${action} ${name}"`);
+    }
+  });
+
+  it("says which devices get each one", () => {
+    const html = render(<MocksView />, [orders, { ...orders, id: "b", devices: ["Pixel_9"] }, { ...orders, id: "c", devices: ["Pixel_9", "ABC"] }]);
+    for (const text of [">All<", ">Pixel 9<", ">2 devices<", "title=\"Pixel 9, ABC\""]) expect(html).toContain(text);
+  });
+
+  it("turns a whole group on with one switch", () => {
+    const mocks = [{ ...orders, group: "New customer" }, { ...orders, id: "b", path: "/b", group: "New customer", enabled: false }];
+    expect(render(<MocksView />, mocks)).not.toContain("Group New customer");
+    saved["beholder.mocksBy"] = "group";
+    const html = render(<MocksView />, mocks);
+    delete saved["beholder.mocksBy"];
+    expect(html).toContain('aria-checked="false" aria-label="Group New customer"');
+    expect(html).toContain("1 of 2 on");
   });
 
   it("does not offer to turn off what is already off", () => {
@@ -97,26 +121,39 @@ describe("marks outside the list", () => {
 
 describe("the form", () => {
   it("starts from the request", () => {
-    const html = editor({ exchange, mock: null });
+    const html = editor({ exchange });
     for (const text of ["Mock this request", "&quot;id&quot;: 7", "Only with these parameters", "Everything else keeps using the real server.", "Turn on"]) {
       expect(html).toContain(text);
     }
   });
 
   it("opens the mock that the request already has", () => {
-    const html = editor({ exchange, mock: null }, [orders]);
+    const html = editor({ exchange }, [orders]);
     expect(html).toContain("Your app gets this");
     expect(html).toMatch(/>Save</);
     expect(html).toContain(">Delete<");
   });
 
   it("asks for a path when nothing was captured", () => {
-    const html = editor({ exchange: null, mock: null });
+    const html = editor({});
     for (const text of ["New mock", "Path or full URL", "Write the JSON yourself"]) expect(html).toContain(text);
     expect(html).not.toContain("role=\"alert\"");
   });
 
-  it("says that saving turns on a mock that is off", () => {
-    expect(editor({ exchange: null, mock: { ...orders, enabled: false } }, [orders])).toContain("Save and turn on");
+  it("saves a mock that is off with or without turning it on", () => {
+    const html = editor({ mock: { ...orders, enabled: false } }, [{ ...orders, enabled: false }]);
+    expect(html).toContain("Save and turn on");
+    expect(html).toMatch(/>Save</);
+  });
+
+  it("offers to format the JSON, the devices and the groups in use", () => {
+    const html = editor({ mock: { ...orders, json: '{"orders":[7]}' } }, [orders, { ...orders, id: "b", devices: ["Pixel_9"], group: "No orders" }]);
+    for (const text of ["Format", "All devices", "Pixel 9", "<option value=\"No orders\">"]) expect(html).toContain(text);
+  });
+
+  it("starts a copy as a new mock that takes the place of the first", () => {
+    const html = editor({ mock: orders, copy: true }, [orders]);
+    expect(html).toContain("Turns off your other mock for this request.");
+    expect(html).not.toContain(">Delete<");
   });
 });

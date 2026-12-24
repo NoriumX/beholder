@@ -1,4 +1,4 @@
-import type { HttpExchange } from "../../store/types";
+import type { AvdInfo, Device, HttpExchange } from "../../store/types";
 import type { Mock, MockEntry, Reply } from "./types";
 
 export type Kind = "own" | "empty" | "error" | "offline";
@@ -9,6 +9,8 @@ export interface Form {
   path: string;
   host: string;
   contains: string;
+  devices: string[];
+  group: string;
   status: string;
   json: string;
   errorStatus: string;
@@ -120,7 +122,9 @@ export function mockFor<T extends Mock>(mocks: T[], { request }: HttpExchange): 
   const answered = request.routed?.route_id.replace(/^mock:/, "");
   return (
     mocks.find((m) => m.id === answered) ??
-    mocks.find((m) => covers(m, request) && (!m.body_contains || (request.body?.text.includes(m.body_contains) ?? false))) ??
+    mocks
+      .filter((m) => covers(m, request) && (!m.body_contains || (request.body?.text.includes(m.body_contains) ?? false)))
+      .sort((a, b) => Number(b.enabled) - Number(a.enabled))[0] ??
     null
   );
 }
@@ -164,6 +168,8 @@ export function formFrom(exchange: HttpExchange | null): Form {
     path: address?.path.split("?")[0] ?? "",
     host: address?.host ?? "",
     contains: operation(exchange?.request.body?.text),
+    devices: [],
+    group: "",
     status: String(status >= 200 && status <= 599 && status !== 204 && status !== 304 ? status : 200),
     json: real ?? "{}",
     errorStatus: "500",
@@ -189,6 +195,8 @@ export function formOf(mock: Mock, real: string | null): Form {
     path: joinPath(mock),
     host: mock.host ?? "",
     contains: mock.body_contains ?? "",
+    devices: mock.devices,
+    group: mock.group ?? "",
     status: kind === "own" ? String(mock.status) : kind === "error" && once ? String(mock.then[0].status) : "200",
     json: kind === "own" ? mock.json : kind === "error" && once ? mock.then[0].json : (real ?? (kind === "empty" ? mock.json : "{}")),
     errorStatus: kind === "error" ? String(mock.status) : "500",
@@ -208,15 +216,10 @@ export function mockId(method: string, path: string, taken: Iterable<string>): s
   for (let n = 2; ; n++) if (!used.has(`${name}-${n}`)) return `${name}-${n}`;
 }
 
-export function twin(form: Form, mocks: Mock[], before: Mock | null): Mock | null {
-  const wanted = JSON.stringify([form.method, joinPath(splitPath(form.path)), form.host.trim(), form.contains.trim()]);
-  return mocks.find((m) => m.id !== before?.id && JSON.stringify([m.method, joinPath(m), m.host ?? "", m.body_contains ?? ""]) === wanted) ?? null;
-}
-
-export function mockFrom(form: Form, before: Mock | null, taken: Iterable<string>): Mock {
+export function mockFrom(form: Form, before: Mock | null, id: string): Mock {
   const { path, query } = splitPath(form.path);
   const mock: Mock = {
-    id: before?.id ?? mockId(form.method, path, taken),
+    id,
     method: form.method,
     path,
     query,
@@ -226,6 +229,8 @@ export function mockFrom(form: Form, before: Mock | null, taken: Iterable<string
     json: "{}",
     lost: false,
     then: extraAnswers(form, before),
+    devices: form.devices,
+    group: form.group.trim() || null,
     enabled: true,
   };
   const good = { status: Number(form.status), json: form.json };
@@ -233,6 +238,12 @@ export function mockFrom(form: Form, before: Mock | null, taken: Iterable<string
   if (form.kind === "empty") return { ...mock, json: emptyJson(form.json) };
   if (form.kind === "own") return { ...mock, ...good };
   return { ...mock, status: Number(form.errorStatus), then: form.once ? [{ ...good, lost: false, base: false }] : [] };
+}
+
+export function rivals(a: Mock, b: Mock): boolean {
+  const request = (m: Mock) => `${m.method} ${m.host?.toLowerCase()} ${m.path.toLowerCase()} ${JSON.stringify([Object.entries(m.query).sort(), m.body_contains])}`;
+  const shared = a.devices.length + b.devices.length === 0 || a.devices.some((d) => b.devices.includes(d));
+  return a.id !== b.id && shared && request(a) === request(b);
 }
 
 const isStatus = (text: string) => /^[2-5]\d\d$/.test(text.trim());
@@ -257,4 +268,57 @@ export function describeMock(mock: Mock): string {
 
 export function canRepeat(mock: MockEntry): boolean {
   return mock.enabled && mock.then.length > 0 && mock.hits > 0;
+}
+
+export type GroupBy = "service" | "group" | "device" | "none";
+
+export interface Section {
+  key: string;
+  label: string;
+  mocks: MockEntry[];
+}
+
+export function sectionsOf(mocks: MockEntry[], by: GroupBy, nameOf: (device: string) => string): Section[] {
+  if (by === "none") return [{ key: "", label: "", mocks }];
+  const rest = { service: "Any server", group: "No group", device: "All devices" }[by];
+  const keysOf = (m: MockEntry) => (by === "device" ? (m.devices.length ? m.devices : [""]) : [(by === "service" ? m.host : m.group) ?? ""]);
+  const sections = new Map<string, MockEntry[]>();
+  for (const mock of mocks) for (const key of keysOf(mock)) sections.set(key, [...(sections.get(key) ?? []), mock]);
+  return [...sections]
+    .map(([key, list]) => ({ key, label: key === "" ? rest : by === "device" ? nameOf(key) : key, mocks: list }))
+    .sort((a, b) => Number(a.key === "") - Number(b.key === "") || a.label.localeCompare(b.label));
+}
+
+export interface Filter {
+  id: string;
+  label: string;
+  test: (mock: MockEntry) => boolean;
+}
+
+export function filtersFor(mocks: MockEntry[], device: { ids: string[]; label: string } | null): (Filter & { count: number })[] {
+  const all: Filter[] = [
+    { id: "on", label: "On", test: (m) => m.enabled },
+    { id: "off", label: "Off", test: (m) => !m.enabled },
+    { id: "error", label: "Errors", test: (m) => m.status >= 400 && !m.lost },
+    { id: "offline", label: "No connection", test: (m) => kindOf(m) === "offline" },
+  ];
+  if (device && mocks.some((m) => m.devices.length > 0)) {
+    all.push({ id: "device", label: `For ${device.label}`, test: (m) => m.devices.length === 0 || m.devices.some((d) => device.ids.includes(d)) });
+  }
+  return all.map((f) => ({ ...f, count: mocks.filter(f.test).length })).filter((f) => f.count > 0 && f.count < mocks.length);
+}
+
+export interface DeviceChoice {
+  id: string;
+  label: string;
+  on: boolean;
+}
+
+export function deviceChoices(avds: Pick<AvdInfo, "name" | "running">[], devices: Pick<Device, "serial" | "is_emulator" | "model">[], used: string[]): DeviceChoice[] {
+  const known: DeviceChoice[] = [
+    ...avds.map((a) => ({ id: a.name, label: a.name.replace(/_/g, " "), on: a.running })),
+    ...devices.filter((d) => !d.is_emulator).map((d) => ({ id: d.serial, label: d.model ?? d.serial, on: true })),
+  ];
+  const gone = [...new Set(used)].filter((id) => !known.some((d) => d.id === id)).map((id) => ({ id, label: id.replace(/_/g, " "), on: false }));
+  return [...known, ...gone].sort((a, b) => Number(b.on) - Number(a.on));
 }

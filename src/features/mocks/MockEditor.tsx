@@ -1,9 +1,10 @@
 import { useState } from "react";
 import clsx from "clsx";
-import { Inbox, PencilLine, RotateCcw, ServerCrash, Trash2, WifiOff, X } from "lucide-react";
+import { Braces, Inbox, PencilLine, RotateCcw, ServerCrash, Trash2, WifiOff, X } from "lucide-react";
 import { useTraffic } from "../../store/traffic";
-import { useMockAction, useMocks } from "../../queries/mocks";
+import { useMockAction, useMockDevices, useMocks } from "../../queries/mocks";
 import { Button, type ButtonIcon } from "../../components/ui/Button";
+import { Chip } from "../../components/ui/Chip";
 import { Drawer } from "../../components/ui/Drawer";
 import { Input } from "../../components/ui/Input";
 import { IconButton } from "../../components/ui/primitives";
@@ -11,7 +12,8 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Select } from "../../components/ui/Select";
 import { toast } from "../../components/ui/toast";
 import {
-  addressOf, answerOf, emptyJson, extraAnswers, formFrom, formOf, isMocked, mockFor, mockFrom, pasted, pathChoices, problemOf, realAnswer, twin, type Form, type Kind,
+  addressOf, answerOf, emptyJson, extraAnswers, formFrom, formOf, isMocked, mockFor, mockFrom, mockId, pasted, pathChoices, prettyJson, problemOf, realAnswer,
+  rivals, splitPath, type Form, type Kind,
 } from "./mocks";
 import { useMockEditor, type MockTarget } from "./store";
 import type { MockEntry } from "./types";
@@ -31,29 +33,37 @@ function Problem({ text }: { text: string }) {
 
 function MockForm({ target, mocks, onClose }: { target: MockTarget; mocks: MockEntry[]; onClose: () => void }) {
   const [start] = useState(() => {
-    const before = target.mock ?? (target.exchange ? mockFor(mocks, target.exchange) : null);
+    const source = target.mock ?? (target.exchange ? mockFor(mocks, target.exchange) : null);
     const own = target.exchange && !isMocked(target.exchange) ? target.exchange : null;
-    const real = (own && answerOf(own).json) ?? (before && realAnswer(useTraffic.getState().exchanges.values(), before));
-    return { before, real, form: before ? formOf(before, real) : formFrom(target.exchange), note: own && !before ? answerOf(own).note : null };
+    const real = (own && answerOf(own).json) ?? (source && realAnswer(useTraffic.getState().exchanges.values(), source));
+    return {
+      source,
+      before: target.copy ? null : source,
+      real,
+      form: source ? formOf(source, real) : formFrom(target.exchange ?? null),
+      note: own && !source ? answerOf(own).note : null,
+    };
   });
   const [form, setForm] = useState(start.form);
   const [asking, setAsking] = useState<"discard" | "delete" | null>(null);
   const [tried, setTried] = useState(false);
-  const save = useMockAction("mock_save");
-  const remove = useMockAction("mock_remove");
+  const save = useMockAction("mocks_save");
+  const remove = useMockAction("mocks_remove");
+  const devices = useMockDevices();
   const captureOn = useTraffic((s) => s.captureOn);
 
-  const { before, real } = start;
+  const { source, before, real } = start;
   const byHand = !before && !target.exchange;
   const change = (patch: Partial<Form>) => setForm((f) => ({ ...f, ...patch }));
   const dirty = JSON.stringify(form) !== JSON.stringify(start.form);
-  const typed = form.json !== start.form.json || form.host !== start.form.host || form.contains !== start.form.contains || (byHand && form.path !== "");
-  const same = twin(form, mocks, before);
+  const typed = form.json !== start.form.json || form.host !== start.form.host || form.contains !== start.form.contains || (byHand && form.path !== start.form.path);
+  const mock = mockFrom(form, source, before?.id ?? mockId(form.method, splitPath(form.path).path, mocks.map((m) => m.id)));
+  const replaces = mocks.some((m) => m.enabled && rivals(m, mock));
+  const groups = [...new Set(mocks.flatMap((m) => m.group ?? []))];
   const problem = problemOf(form);
   const showProblem = (field: string) => problem?.field === field && (tried || dirty) && !(field === "path" && form.path === "" && !tried) ? problem.text : null;
-  const extra = extraAnswers(form, before).length;
+  const extra = extraAnswers(form, source).length;
   const choices = target.exchange ? pathChoices(addressOf(target.exchange.request).path) : [];
-  const clash = before !== null && same !== null;
   const busy = save.isPending || remove.isPending;
 
   function close() {
@@ -62,20 +72,18 @@ function MockForm({ target, mocks, onClose }: { target: MockTarget; mocks: MockE
     else onClose();
   }
 
-  function submit() {
+  function submit(enabled: boolean) {
     setTried(true);
-    if (problem || clash || busy) return;
-    const mock = mockFrom(form, before, mocks.map((m) => m.id));
-    if (same) mock.id = same.id;
-    save.mutateAsync({ mock }).then(() => {
-      toast(captureOn ? "Mock on. Repeat the action in your app to see it." : "Mock on. Start the capture to use it.");
+    if (problem || busy) return;
+    save.mutateAsync({ mocks: [{ ...mock, enabled }] }).then(() => {
+      if (enabled) toast(captureOn ? "Mock on. Repeat the action in your app to see it." : "Mock on. Start the capture to use it.");
       onClose();
     }, () => {});
   }
 
   return (
     <Drawer open onClose={close} width={480} ariaLabel={before ? "Edit mock" : "New mock"}>
-      <form className="flex min-h-0 flex-1 flex-col text-[12px]" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      <form className="flex min-h-0 flex-1 flex-col text-[12px]" onSubmit={(e) => { e.preventDefault(); submit(true); }}>
         <header className="flex shrink-0 items-start gap-3 border-b border-line px-5 py-4">
           <div className="min-w-0 flex-1">
             <h2 className="text-[15px] font-semibold text-txt">{before ? "Edit mock" : byHand ? "New mock" : "Mock this request"}</h2>
@@ -151,7 +159,10 @@ function MockForm({ target, mocks, onClose }: { target: MockTarget; mocks: MockE
             <div className="flex flex-col gap-1.5">
               <div className="flex items-end justify-between gap-3">
                 <div className="w-24"><Input label={form.kind === "error" ? "Then" : "Status"} mono inputMode="numeric" value={form.status} onChange={(e) => change({ status: e.target.value })} /></div>
-                {real !== null && form.json !== real && <Button icon={RotateCcw} onClick={() => change({ json: real })}>Use the real answer</Button>}
+                <div className="flex gap-2">
+                  {real !== null && form.json !== real && <Button icon={RotateCcw} onClick={() => change({ json: real })}>Use the real answer</Button>}
+                  <Button icon={Braces} disabled={problem?.field === "json" || prettyJson(form.json) === form.json} onClick={() => change({ json: prettyJson(form.json) })}>Format</Button>
+                </div>
               </div>
               {showProblem("status") && <Problem text={showProblem("status") ?? ""} />}
               {start.note && <p className="text-muted">{start.note}</p>}
@@ -192,6 +203,27 @@ function MockForm({ target, mocks, onClose }: { target: MockTarget; mocks: MockE
             </div>
           )}
 
+          <div>
+            <p id="mock-devices" className="mb-2 font-medium text-txt">Which devices?</p>
+            <div role="group" aria-labelledby="mock-devices" className="flex flex-wrap gap-1.5">
+              <Chip selected={form.devices.length === 0} onClick={() => change({ devices: [] })}>All devices</Chip>
+              {devices.map(({ id, label, on }) => {
+                const chosen = form.devices.includes(id);
+                return (
+                  <Chip key={id} selected={chosen} onClick={() => change({ devices: chosen ? form.devices.filter((d) => d !== id) : [...form.devices, id] })}>
+                    {on && <span title="Running" className="h-1.5 w-1.5 rounded-full bg-ok" />}
+                    {label}
+                  </Chip>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <Input label="Group. Turn related mocks on together" list="mock-groups" maxLength={60} value={form.group} onChange={(e) => change({ group: e.target.value })} placeholder="Example: new customer" />
+            <datalist id="mock-groups">{groups.map((name) => <option key={name} value={name} />)}</datalist>
+          </div>
+
           <details open={form.contains !== "" || undefined}>
             <summary className="focus-ring w-fit cursor-pointer rounded-[6px] text-muted hover:text-txt">More conditions</summary>
             <div className="mt-3 flex flex-col gap-3">
@@ -213,7 +245,7 @@ function MockForm({ target, mocks, onClose }: { target: MockTarget; mocks: MockE
                 disabled={busy}
                 onClick={() => {
                   if (asking === "discard" || !before) onClose();
-                  else remove.mutateAsync({ id: before.id }).then(onClose, () => setAsking(null));
+                  else remove.mutateAsync({ ids: [before.id] }).then(onClose, () => setAsking(null));
                 }}
               >
                 {asking === "delete" ? "Delete" : "Discard"}
@@ -223,13 +255,10 @@ function MockForm({ target, mocks, onClose }: { target: MockTarget; mocks: MockE
             <div className="flex items-center gap-2">
               {before && <Button variant="danger" icon={Trash2} disabled={busy} onClick={() => setAsking("delete")}>Delete</Button>}
               <span className="min-w-0 flex-1 text-muted">
-                {clash
-                  ? "Another mock already answers this request. Change the conditions or delete that one."
-                  : same
-                    ? "You already have a mock for this request. This one replaces it."
-                    : !before && "Everything else keeps using the real server."}
+                {replaces ? "Turns off your other mock for this request." : !before && "Everything else keeps using the real server."}
               </span>
-              <Button type="submit" variant="primary" disabled={busy || clash || (problem !== null && (tried || dirty))}>
+              {before && !before.enabled && <Button disabled={busy || problem !== null} onClick={() => submit(false)}>Save</Button>}
+              <Button type="submit" variant="primary" disabled={busy || (problem !== null && (tried || dirty))}>
                 {before?.enabled ? "Save" : before ? "Save and turn on" : "Turn on"}
               </Button>
             </div>

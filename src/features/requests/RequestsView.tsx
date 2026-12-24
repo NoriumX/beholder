@@ -258,7 +258,7 @@ export function RequestsView({
       {
         label: "Mock this request",
         icon: Replace,
-        onSelect: () => useMockEditor.getState().openRequest(ex),
+        onSelect: () => useMockEditor.getState().open({ exchange: ex }),
       },
       {
         label: "Copy URL",
