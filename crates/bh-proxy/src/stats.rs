@@ -25,6 +25,7 @@ pub struct HostStats {
     failing_age: Duration,
     inner: Mutex<Inner>,
     pub guard: crate::RequestGuard,
+    pub data: crate::DataSession,
 }
 
 impl Default for HostStats {
@@ -43,6 +44,7 @@ impl HostStats {
             failing_age,
             inner: Mutex::new(Inner::default()),
             guard: crate::RequestGuard::default(),
+            data: crate::DataSession::default(),
         }
     }
 

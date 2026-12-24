@@ -24,6 +24,10 @@ fn main() {
                 .map(|(method, path)| bh_proxy::GuardRule { method: method.into(), path: path.into(), host: None })
                 .collect(),
         );
+        if let Ok(path) = std::env::var("BH_DATA") {
+            let answers = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            stats.data.load("e2e", hosts("BH_DATA_HOSTS"), answers).unwrap();
+        }
         let handle = bh_proxy::start_mitm_with_stats(
             0,
             &ca,
