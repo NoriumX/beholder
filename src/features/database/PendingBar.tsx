@@ -6,7 +6,7 @@ import type { PendingWrite } from "./writes";
 export type WritePanel = "none" | "history" | "apply";
 
 export function PendingBar({
-  writePanel, setWritePanel, pendingWrites, selectedDb, pkg, device, applying, pulling, onRevert, onApplyToDevice, error, localOnly,
+  writePanel, setWritePanel, pendingWrites, selectedDb, pkg, device, connected = true, applying, pulling, onRevert, onApplyToDevice, error, localOnly,
 }: {
   writePanel: WritePanel;
   setWritePanel: (panel: WritePanel) => void;
@@ -14,6 +14,7 @@ export function PendingBar({
   selectedDb: string | null;
   pkg: string | null;
   device: string;
+  connected?: boolean;
   applying: boolean;
   pulling: boolean;
   onRevert: () => void;
@@ -49,7 +50,7 @@ export function PendingBar({
           {confirming && (
             <div className="flex items-center justify-end gap-2">
               <Button size="sm" disabled={busy} onClick={() => setWritePanel("none")}>Cancel</Button>
-              <Button variant="primary" size="sm" icon={applying ? Loader2 : Check} onClick={onApplyToDevice} disabled={busy || !!error}>
+              <Button variant="primary" size="sm" icon={applying ? Loader2 : Check} onClick={onApplyToDevice} disabled={busy || !connected || !!error}>
                 {applying ? "Applying…" : `Apply to ${device}`}
               </Button>
             </div>
@@ -62,8 +63,8 @@ export function PendingBar({
           {error && <span className="text-danger"> · Review needed</span>}
         </span>
         <Button size="sm" disabled={busy} onClick={() => setWritePanel(writePanel === "history" ? "none" : "history")}>Review</Button>
-        <Button size="sm" disabled={busy} icon={RotateCcw} onClick={onRevert} title="Discard local changes and refresh from the device">Revert</Button>
-        {!localOnly && <Button variant="primary" size="sm" icon={Check} disabled={busy} aria-expanded={confirming}
+        <Button size="sm" disabled={busy || !connected} icon={RotateCcw} onClick={onRevert} title="Discard local changes and refresh from the device">Revert</Button>
+        {!localOnly && <Button variant="primary" size="sm" icon={Check} disabled={busy || !connected} aria-expanded={confirming}
           onClick={() => setWritePanel(confirming ? "none" : "apply")}>Apply changes</Button>}
       </div>
     </div>

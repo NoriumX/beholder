@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DeviceSession } from "../../queries/deviceSessions";
 import type { AvdInfo, Device } from "../../store/types";
-import { deviceTabs, nextTarget, sameDevice, type Target } from "./deviceTabs";
+import { deviceTabs, isConnected, nextTarget, sameDevice, type Target } from "./deviceTabs";
 
 const emulator = (serial: string): Device => ({ serial, state: "Online", is_emulator: true, model: "sdk gphone64" });
 const phone: Device = { serial: "R5CT91", state: "Online", is_emulator: false, model: "SM S911B" };
@@ -66,6 +66,15 @@ it("tells apart two emulators that used the same port", () => {
   expect(sameDevice(on("Pixel_9"), on("Pixel_10"))).toBe(false);
   expect(sameDevice(null, on("Pixel_9"))).toBe(false);
   expect(sameDevice(null, null)).toBe(true);
+});
+
+it("reaches a remembered device only while it keeps its port", () => {
+  const on = (name: string, serial: string) => tabs({ devices: [emulator(serial)], avds: [avd(name, serial)], sessions: [session("emulator-5554", "Pixel_9")] });
+  const remembered = on("Pixel_9", "emulator-5554")[0]!;
+  expect(isConnected(on("Pixel_9", "emulator-5554"), remembered)).toBe(true);
+  expect(isConnected(on("Pixel_9", "emulator-5556"), remembered)).toBe(false);
+  expect(isConnected(on("Pixel_10", "emulator-5554"), remembered)).toBe(false);
+  expect(isConnected([], remembered)).toBe(false);
 });
 
 describe("nextTarget", () => {

@@ -25,7 +25,7 @@ import { initialBrowse, sortTable } from "./browse";
 import { SampleDatabase } from "./SampleDatabase";
 import { DbSidebar } from "./DbSidebar";
 import { OtherDeviceBar } from "./OtherDeviceBar";
-import { sameDevice } from "../capture/deviceTabs";
+import { isConnected, sameDevice } from "../capture/deviceTabs";
 import { chooseTab, useDeviceTabs } from "../capture/useDeviceTabs";
 import { PendingBar, type WritePanel } from "./PendingBar";
 import { ResultFooter } from "./ResultFooter";
@@ -95,6 +95,7 @@ export function DatabasesView() {
   const { tabs, chosen } = useDeviceTabs();
   const [device, setDevice] = useState(() => (chosen?.serial ? chosen : null));
   const serial = device?.serial ?? "";
+  const connected = device != null && isConnected(tabs, device);
   const lastApp = useRef<Record<string, string>>({});
   const [pkg, setPkg] = useState<string | null>(null);
   const [selectedDb, setSelectedDb] = useState<string | null>(null);
@@ -202,7 +203,7 @@ export function DatabasesView() {
   }
 
   async function openDb(name: string) {
-    if (serial === "" || pkg == null || pull.isPending || busy) return;
+    if (!connected || pkg == null || pull.isPending || busy) return;
     if (snapshotDirty && selectedDb !== name) return pendingWarning();
     const viewerOpen = viewerReady && name === selectedDb;
     const confirmNeeded = repullNeedsConfirm({
@@ -293,9 +294,9 @@ export function DatabasesView() {
   }
 
   async function onApplyToDevice() {
-    if (!viewerReady || selectedDb == null || pkg == null || !lastMutation || busy || applyError) return;
+    if (!viewerReady || selectedDb == null || pkg == null || !lastMutation || !connected || busy || applyError) return;
     try {
-      await applyToDevice.mutateAsync({ serial, pkg, dbName: selectedDb, revision: lastMutation.revision });
+      await applyToDevice.mutateAsync({ serial, avd: device.avd, pkg, dbName: selectedDb, revision: lastMutation.revision });
     } catch (e) {
       setApplyError(qError(e) ?? String(e));
       setWritePanel("apply");
@@ -316,7 +317,7 @@ export function DatabasesView() {
   }
 
   async function onRevert() {
-    if (!viewerReady || selectedDb == null || pkg == null || pull.isPending) return;
+    if (!viewerReady || selectedDb == null || pkg == null || !connected || pull.isPending) return;
     const { confirm } = await import("@tauri-apps/plugin-dialog");
     const yes = await confirm(
       `Discard local changes and re-pull ${selectedDb} from the device?`,
@@ -558,6 +559,7 @@ export function DatabasesView() {
       selectedDb={selectedDb}
       pkg={pkg}
       device={device?.name ?? serial}
+      connected={connected}
       applying={busy}
       pulling={pull.isPending}
       onRevert={() => void onRevert()}
@@ -661,7 +663,8 @@ export function DatabasesView() {
             device={device.name}
             chosen={chosen?.name ?? null}
             dirty={snapshotDirty}
-            onGoBack={home ? () => chooseTab(home) : null}
+            restarted={home?.serial != null}
+            onGoBack={home && connected ? () => chooseTab(home) : null}
             onDiscard={discardEdits}
           />
         )}

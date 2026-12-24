@@ -35,6 +35,10 @@ export function sameDevice(a: DeviceTab | null, b: DeviceTab | null): boolean {
   return a?.id === b?.id && a?.serial === b?.serial;
 }
 
+export function isConnected(tabs: DeviceTab[], device: DeviceTab): boolean {
+  return tabs.some((tab) => tab.serial != null && sameDevice(tab, device));
+}
+
 export function deviceTabs(
   { devices, avds, sessions, target, readAt }:
   { devices: Device[]; avds: AvdInfo[]; sessions: DeviceSession[]; target: Target; readAt: number },

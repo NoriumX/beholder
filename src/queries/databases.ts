@@ -194,9 +194,10 @@ export function useRunDbMutation() {
 export function useApplyDbToDevice() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { serial: string; pkg: string; dbName: string; revision: number }) =>
+    mutationFn: (vars: { serial: string; avd: string | null; pkg: string; dbName: string; revision: number }) =>
       invoke<void>("apply_db_to_device", {
         serial: vars.serial,
+        avd: vars.avd,
         revision: vars.revision,
         package: vars.pkg,
         dbName: vars.dbName,

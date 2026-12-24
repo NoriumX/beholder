@@ -384,11 +384,21 @@ pub async fn run_db_mutation(
     .map_err(|e| e.to_string())?
 }
 
+fn confirm_avd(runner: &dyn bh_device::CommandRunner, serial: &str, avd: Option<&str>) -> Result<(), String> {
+    let Some(avd) = avd else { return Ok(()) };
+    match super::avd_name(runner, serial) {
+        Some(name) if name == avd => Ok(()),
+        Some(name) => Err(format!("{serial} is now {name}, and these edits are for {avd}. Nothing was applied.")),
+        None => Err(format!("Could not confirm that {serial} is still {avd}. Nothing was applied.")),
+    }
+}
+
 #[tauri::command]
 pub async fn apply_db_to_device(
     state: State<'_, AppState>,
     app: tauri::AppHandle,
     serial: String,
+    avd: Option<String>,
     package: String,
     db_name: String,
     revision: u64,
@@ -403,6 +413,7 @@ pub async fn apply_db_to_device(
         if *current != revision {
             return Err(STALE.to_string());
         }
+        confirm_avd(runner.as_ref(), &serial, avd.as_deref())?;
         changes
             .apply(runner.as_ref(), &serial, &package, &db_name)
             .map_err(|e| e.to_string())?;
@@ -463,7 +474,24 @@ pub async fn export_query_text(dest_path: String, content: String) -> Result<(),
 
 #[cfg(test)]
 mod tests {
-    use super::write_query_text;
+    use super::{confirm_avd, write_query_text};
+
+    #[test]
+    fn edits_only_reach_the_emulator_they_were_made_on() {
+        let answers = |name: &str| {
+            let runner = bh_device::FakeRunner::new();
+            for _ in 0..3 {
+                runner.enqueue_ok(name);
+            }
+            runner
+        };
+        assert!(confirm_avd(&answers("Pixel_9\nOK\n"), "emulator-5554", Some("Pixel_9")).is_ok());
+        let moved = confirm_avd(&answers("Pixel_10\nOK\n"), "emulator-5554", Some("Pixel_9")).unwrap_err();
+        assert!(moved.contains("is now Pixel_10") && moved.contains("Nothing was applied"), "{moved}");
+        let silent = confirm_avd(&answers(""), "emulator-5554", Some("Pixel_9")).unwrap_err();
+        assert!(silent.contains("Could not confirm"), "{silent}");
+        assert!(confirm_avd(&answers(""), "R5CT91", None).is_ok());
+    }
 
     fn query_text_temp_dir(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
