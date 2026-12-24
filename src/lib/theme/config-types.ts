@@ -36,6 +36,8 @@ export interface WindowConfig {
   blur_radius?: number | null;
 }
 
+export type LabPanel = "scenarios" | "setup" | "agent" | "tools";
+
 export interface UiConfig {
   theme: string;
   accent: string;
@@ -52,6 +54,7 @@ export interface UiConfig {
   lab?: {
     dir?: string | null;
     canvas_taps?: boolean;
+    hidden_panels?: LabPanel[];
     preview?: { fleet: string; adb_port: number } | null;
     impact?: Record<string, string[]>;
   };

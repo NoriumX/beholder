@@ -83,11 +83,22 @@ pub struct LabConfig {
     pub dir: Option<String>,
     #[serde(default)]
     pub canvas_taps: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_panels: Vec<LabPanel>,
     pub preview: Option<LabPreview>,
     pub sqlite: Option<LabSqlite>,
     pub comparison: Option<LabComparison>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub impact: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LabPanel {
+    Scenarios,
+    Setup,
+    Agent,
+    Tools,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -651,6 +662,20 @@ mod tests {
         let parsed = parse(&original).unwrap();
         let saved = parse(&edit(&original, &parsed).unwrap()).unwrap();
         assert_eq!(saved.lab.sqlite.unwrap().table, "stages");
+    }
+
+    #[test]
+    fn lab_panels_round_trip_and_reset_without_changing_setup() {
+        let raw = "[lab]\ndir = 'lab'\nhidden_panels = ['agent', 'tools']\n";
+        let mut config = parse(raw).unwrap();
+        assert_eq!(config.lab.hidden_panels, [LabPanel::Agent, LabPanel::Tools]);
+        config.lab.hidden_panels = vec![LabPanel::Scenarios, LabPanel::Setup];
+        let saved = edit(raw, &config).unwrap();
+        assert_eq!(parse(&saved).unwrap().lab, config.lab);
+        config.lab.hidden_panels.clear();
+        let reset = parse(&edit(&saved, &config).unwrap()).unwrap();
+        assert_eq!(reset.lab, config.lab);
+        assert!(parse("[lab]\nhidden_panels = ['unknown']").is_err());
     }
 
     #[test]

@@ -370,6 +370,7 @@ pub fn run() {
             commands::export::export_bruno_folder,
             commands::config::get_config,
             commands::config::set_config,
+            commands::config::set_lab_panels,
             commands::config::set_accent_color,
             commands::config::reveal_config,
             commands::console::console_start,

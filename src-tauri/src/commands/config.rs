@@ -13,11 +13,26 @@ fn save_settings(
     bh_config::update(dir, |current| {
         *current = bh_config::UiConfig {
             agent: current.agent.clone(),
+            lab: bh_config::LabConfig {
+                hidden_panels: current.lab.hidden_panels.clone(),
+                ..config.lab
+            },
             ..config
         };
     })
     .map(|(config, _)| config)
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_lab_panels(app: tauri::AppHandle, hidden: Vec<bh_config::LabPanel>) -> Result<(), String> {
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let (next, changed) = bh_config::update(&dir, |c| c.lab.hidden_panels = hidden)
+        .map_err(|e| e.to_string())?;
+    if changed {
+        let _ = app.emit("config-changed", &next);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -57,6 +72,7 @@ mod tests {
         let dir = std::env::temp_dir().join(bh_agent::generate_token());
         let mut appearance = bh_config::load(&dir).unwrap();
         bh_config::update(&dir, |c| {
+            c.lab.hidden_panels = vec![bh_config::LabPanel::Agent];
             c.agent.enabled = false;
             c.agent.controls = vec!["capture".into()];
         }).unwrap();
@@ -64,6 +80,7 @@ mod tests {
         super::save_settings(&dir, appearance).unwrap();
         let saved = bh_config::load(&dir).unwrap();
         assert_eq!(saved.ui_font_size, 15);
+        assert_eq!(saved.lab.hidden_panels, [bh_config::LabPanel::Agent]);
         assert!(!saved.agent.enabled);
         assert_eq!(saved.agent.controls, ["capture"]);
         std::fs::remove_dir_all(dir).unwrap();
