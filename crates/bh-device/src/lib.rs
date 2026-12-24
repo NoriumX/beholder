@@ -290,11 +290,20 @@ impl<'a> AdbDevice<'a> {
     }
 
     pub fn push_user_ca(&self, cert_pem: &str) -> Result<(), DeviceError> {
-        let tmp = std::env::temp_dir().join("beholder-ca.crt");
-        std::fs::write(&tmp, cert_pem)
-            .map_err(|e| DeviceError::Other(format!("write temp cert: {e}")))?;
-        let src = tmp.to_string_lossy().to_string();
-        self.adb_ok(&["push", &src, "/sdcard/Download/beholder-ca.crt"])?;
+        self.write_cert("/sdcard/Download/beholder-ca.crt", cert_pem)
+    }
+
+    fn write_cert(&self, path: &str, pem: &str) -> Result<(), DeviceError> {
+        let cmd = format!("cat > {}", sh_quote(path));
+        let out = self
+            .runner
+            .run_with_input(&["-s", &self.serial, "shell", "-T", &cmd], pem.as_bytes())?;
+        if !out.success {
+            return Err(DeviceError::Other(format!(
+                "adb -s {} shell -T {cmd} failed: {}{}",
+                self.serial, out.stdout, out.stderr
+            )));
+        }
         Ok(())
     }
 
@@ -317,10 +326,6 @@ impl<'a> AdbDevice<'a> {
     }
 
     fn stage_certs(&self, cert_pem: &str, filename: &str) -> Result<(), DeviceError> {
-        let tmp = std::env::temp_dir().join(format!("beholder-{}", filename));
-        std::fs::write(&tmp, cert_pem)
-            .map_err(|e| DeviceError::Other(format!("write temp cert: {e}")))?;
-        let src = tmp.to_string_lossy().to_string();
         let out = self.plain_shell("ls /data/local/tmp/beholder-ca-stage")?;
         if !out.success || out.stdout.trim().is_empty() {
             let created = self.plain_shell("mkdir -p /data/local/tmp/beholder-ca-stage")?;
@@ -335,21 +340,10 @@ impl<'a> AdbDevice<'a> {
                 "cp /system/etc/security/cacerts/* /data/local/tmp/beholder-ca-stage/ 2>/dev/null",
             );
         }
-        let push = self.runner.run(&[
-            "-s",
-            &self.serial,
-            "push",
-            &src,
-            &format!("/data/local/tmp/beholder-ca-stage/{}", filename),
-        ])?;
-        if !push.success {
-            return Err(DeviceError::CommandFailed {
-                program: "adb push".into(),
-                args: vec![src],
-                stderr: push.stderr,
-            });
-        }
-        Ok(())
+        self.write_cert(
+            &format!("/data/local/tmp/beholder-ca-stage/{filename}"),
+            cert_pem,
+        )
     }
 
     fn store_matches(
@@ -545,10 +539,10 @@ mod tests {
         let runner = FakeRunner::new();
         runner.enqueue_ok("Success");
         let device = AdbDevice::new(&runner, "emulator-5554");
-        ApkInstaller::install_apk(&device, "/tmp/advisor.apk").unwrap();
+        ApkInstaller::install_apk(&device, "/tmp/shop.apk").unwrap();
         assert_eq!(
             runner.calls.lock().unwrap()[0],
-            vec!["-s", "emulator-5554", "install", "-r", "/tmp/advisor.apk"]
+            vec!["-s", "emulator-5554", "install", "-r", "/tmp/shop.apk"]
         );
     }
 
@@ -557,7 +551,7 @@ mod tests {
         let runner = FakeRunner::new();
         runner.enqueue_fail("INSTALL_FAILED_VERSION_DOWNGRADE");
         let device = AdbDevice::new(&runner, "emulator-5554");
-        let err = ApkInstaller::install_apk(&device, "/tmp/advisor.apk").unwrap_err();
+        let err = ApkInstaller::install_apk(&device, "/tmp/shop.apk").unwrap_err();
         assert!(err.to_string().contains("INSTALL_FAILED_VERSION_DOWNGRADE"));
     }
 

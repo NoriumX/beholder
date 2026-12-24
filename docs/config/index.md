@@ -145,6 +145,8 @@ The [agent bridge guide](/guide/agent-bridge) lists the available controls and h
 dir = "~/path/to/lab"       # folder with your Argent e2e tests, their data, environments and suites
 ```
 
+Use **Lab → Start → Customize** to choose panels. Beholder writes the hidden ones to `hidden_panels` in `[lab]`. For example, `hidden_panels = ["setup", "tools"]` keeps saved scenarios and agent review visible. The supported names are `scenarios`, `setup`, `agent` and `tools`. **Reset** shows all four. This preference only changes Start.
+
 The section is optional. The lab is a folder you keep outside Beholder, usually a private repository, so app data stays out of Beholder. Agents read it with `beholder_lab`. They can also start and stop runs, with `beholder_lab_run` and `beholder_lab_stop`, once you set `lab_runs = true` under `[agent]`; it is off by default, and an agent can never let through a request that the environment blocks.
 
 

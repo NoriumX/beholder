@@ -13,6 +13,7 @@ import { qError } from "../../lib/query";
 import { labQueryKey, useLab, useLabArgent, useLabCommand, useLabReady, useRunLab } from "../../queries/lab";
 import { useLocalApksQuery } from "../../queries/apks";
 import { useTraffic } from "../../store/traffic";
+import { useRouteFiles } from "../../queries/routes";
 import { testName } from "./summary";
 import { useLabSession, useLabSetup, useRunEnvironment } from "./setupStore";
 import { TestAccount } from "./TestAccount";
@@ -25,6 +26,7 @@ const STEPS = [
   { title: "Argent", subtitle: "Runs the tests on the device" },
   { title: "Lab folder", subtitle: "Where tests live" },
   { title: "Environment", subtitle: "App, build and permissions" },
+  { title: "Services", subtitle: "Check route connections" },
   { title: "Test account", subtitle: "Credentials for sign-in" },
   { title: "Sign-in test", subtitle: "Record how to sign in" },
 ];
@@ -456,12 +458,27 @@ function ScenarioStep({
   );
 }
 
+function ServiceStep({ routes, required, close }: {
+  routes: ReturnType<typeof useRouteFiles>; required: Map<string, number>; close: () => void;
+}) {
+  return <>
+    <Heading title="Services">Connect a route file for local testing. Lab verifies each module’s services and fixture separately before navigation.</Heading>
+    {!required.size && <p className="mb-3 text-muted">This environment has no required route list. Screen checks can run without services.</p>}
+    {routes.isError && <ErrorBox message={qError(routes.error) ?? "Could not read connected routes"} />}
+    {routes.isFetching ? <p role="status">Reading route files…</p> : [...required].map(([id, count]) => {
+      return <CheckRow key={id} ok={count === 1} title={id + (count > 1 ? " · Multiple matches" : count ? " · Connected" : " · Missing")} />;
+    })}
+    <Button className="mt-4" onClick={() => { close(); useTraffic.getState().setActiveView("routes"); }}>Open service routes</Button>
+  </>;
+}
+
 export function LabSetup() {
   const open = useLabSetup((s) => s.open);
   const hide = useLabSetup((s) => s.hide);
   const serial = useTraffic((s) => s.targetSerial);
   const labQuery = useLab();
   const argent = useLabArgent(open);
+  const routes = useRouteFiles(open);
   const [step, setStep] = useState(0);
   const [picked, setEnvFile] = useState<string | null>(null);
   const active = useRunEnvironment(labQuery.data?.environments ?? []);
@@ -474,11 +491,15 @@ export function LabSetup() {
   const env = environments.find((e) => e.file === envFile);
   const secretsSet = lab?.secretsSet ?? [];
 
+  const files = routes.isSuccess && !routes.isPlaceholderData ? routes.data : [];
+  const loaded = files.flatMap((file) => file.error ? [] : file.routes);
+  const required = new Map((env?.routes ?? []).map((id) => [id, loaded.filter((r) => r.id === id).length]));
   const done = [
     Boolean(serial),
     Boolean(argent.data?.ok),
     Boolean(lab?.dir),
     Boolean(env),
+    Boolean(env) && [...required.values()].every((count) => count === 1),
     env && accountState(env, secretsSet).complete,
     Boolean(env?.sign_in),
   ];
@@ -529,13 +550,14 @@ export function LabSetup() {
                 }}
               />
             )}
-            {step === 4 && (
+            {step === 4 && <ServiceStep routes={routes} required={required} close={hide} />}
+            {step === 5 && (
               <>
                 <Heading title="Test account">{env ? environmentTitle(env.file) : "Choose an environment first."}</Heading>
                 {env && <TestAccount key={env.file} env={env} saved={secretsSet} />}
               </>
             )}
-            {step === 5 && (
+            {step === 6 && (
               <ScenarioStep
                 env={env}
                 dir={lab?.dir ?? ""}

@@ -40,6 +40,7 @@ export default defineConfig({
             { text: "Screen map", link: "/guide/screen-map" },
             { text: "Agent bridge", link: "/guide/agent-bridge" },
             { text: "Action catalog", link: "/guide/lab-catalog" },
+            { text: "Lab validation", link: "/guide/lab-validation" },
             { text: "Lab roadmap", link: "/guide/lab-roadmap" },
             { text: "Emulator management", link: "/guide/emulators" },
             { text: "Doctor", link: "/guide/doctor" },

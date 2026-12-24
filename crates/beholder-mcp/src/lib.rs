@@ -1,3 +1,5 @@
+mod lab;
+
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
@@ -30,6 +32,19 @@ pub enum Action {
     Doctor,
     LabProgress,
     LabReady,
+    LabContext,
+    LabDiscover,
+    LabSuggest,
+    LabValidate,
+    LabPropose,
+    LabRepair,
+    LabImpact,
+    LabRepository,
+    LabDiagnose,
+    LabCoverage,
+    LabCompare,
+    LabAudit,
+    Act,
     LabTest,
     LabMatrix,
     LabRows,
@@ -104,7 +119,8 @@ fn valid(field: &Value, value: &Value) -> bool {
         Some("object") if field["properties"].is_object() => validate_object(field, value).is_ok(),
         Some("object") => value.is_object(),
         Some("array") => value.as_array().is_some_and(|items| {
-            items.len() >= field["minItems"].as_u64().unwrap_or(0) as usize
+            items.len() <= field["maxItems"].as_u64().unwrap_or(u64::MAX) as usize
+                && items.len() >= field["minItems"].as_u64().unwrap_or(0) as usize
                 && items.iter().all(|item| valid(&field["items"], item))
         }),
         _ => false,
@@ -130,7 +146,7 @@ pub fn catalog() -> &'static [Tool] {
         let text = json!({"type":"string","minLength":1});
         let flag = json!({"type":"boolean"});
         let target = json!({"serial":text,"pkg":text,"db":text});
-        vec![
+        let mut tools = vec![
         Tool {
             name: "beholder_focus",
             description: "Current target, capture, app, counts and pins. Call beholder_capabilities to discover available controls.",
@@ -211,7 +227,7 @@ pub fn catalog() -> &'static [Tool] {
         Tool {
             name: "beholder_lab",
             description: "The test lab folder set under [lab] in config.toml: its Argent e2e tests, their data (matrices/*.toml, each with a test, an app and [[rows]] of vars), environments, suites and action catalogs (catalog/*.toml) with reusable steps, feature scenarios and their run modes, each with a summary of its last run (counts and failed steps with reason and screenshot). Active runs are listed under runs, one per device serial (several devices can run at once), each with its phase, step and results so far. Pass row (and matrix when the row name repeats) or test to get every step of that last run with the requests each step sent and, when it failed, what the screen showed and any crash (evidence). A row var is a fixed string or a live rule Beholder resolves before each run: { live = 'label', db = 'app.db', sql = 'select ...' } takes the first cell of the query on a fresh database pull, { live = 'label', request = '/path', pick = 'items.0.id' } reads the newest captured response. To add data that meets a condition, find it with beholder_db_pull, beholder_db_query and beholder_requests, then use beholder_lab_set_rows with all rows to retain.",
-            input: json!({"type": "object", "properties": {"matrix": {"type": "string", "description": "matrix file, e.g. advisor-oe-plp"}, "row": {"type": "string"}, "test": {"type": "string", "description": "test path, e.g. .argent/e2e/app/flow.yaml"}}, "additionalProperties": false}),
+            input: json!({"type": "object", "properties": {"matrix": {"type": "string", "description": "matrix file, e.g. shop-catalog"}, "row": {"type": "string"}, "test": {"type": "string", "description": "test path, e.g. .argent/e2e/app/flow.yaml"}}, "additionalProperties": false}),
             action: None,
             permission: None,
         },
@@ -426,6 +442,15 @@ pub fn catalog() -> &'static [Tool] {
             permission: None,
         },
         Tool {
+            name: "beholder_act",
+            description: "Send one guarded tap on an Android emulator. Require exact before and expected text for one field ID. Optional order checks use captured JSON and scoped SQLite counts. Requires lab_act in controls and lab_runs enabled. Never retry an inconclusive action.",
+            input: json!({"type":"object","properties":{"serial":text,"pkg":text,"tap":text,"field":text,"before":text,"expect":text,
+                "order":{"type":"object","properties":{"id":text,"host":text,"path":text,"db":text},"required":["id","host","path","db"],"additionalProperties":false}},
+                "required":["serial","pkg","tap","field","before","expect"],"additionalProperties":false}),
+            action: Some(Action::Act),
+            permission: Some("lab_act"),
+        },
+        Tool {
             name: "beholder_lab_ready",
             description: "Check Lab prerequisites for an environment and a device.",
             input: json!({"type":"object","properties":{"serial":text,"environment":text},"additionalProperties":false,"required":["serial", "environment"]}),
@@ -502,7 +527,9 @@ pub fn catalog() -> &'static [Tool] {
             action: Some(Action::ScreenRequests),
             permission: None,
         },
-        ]
+        ];
+        tools.extend(lab::tools());
+        tools
     });
     &TOOLS
 }

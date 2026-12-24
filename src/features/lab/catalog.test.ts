@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionMode, catalogId, compatibleActions, inspectionGroups, makeScenario, parameters, type CatalogAction, type CatalogModule } from "./catalog";
+import { actionMode, catalogId, compatibleActions, inspectionGroups, makeScenario, parameters, catalogPath, type CatalogAction, type CatalogModule } from "./catalog";
 
 const next: CatalogAction = {
   id: "next", name: "Next", from: "Cart", to: "Review",
@@ -15,6 +15,15 @@ const module: CatalogModule = {
 };
 
 describe("action composition", () => {
+  it("accepts exact action IDs in order and rejects a whole path on any gap", () => {
+    const other = { ...check, id: "other" };
+    const catalog = { ...module, actions: [next, check, other] };
+    expect(catalogPath(catalog, ["next", "other", "total"])).toEqual([next, other, check]);
+    for (const ids of [["Check total"], ["next", "missing"], ["total", "next"], ["next then total"]]) {
+      expect(catalogPath(catalog, ids)).toBeUndefined();
+    }
+  });
+
   it("offers only reachable actions including repeated checks", () => {
     expect(compatibleActions(module, [])).toEqual([next, check]);
     expect(compatibleActions(module, [next, check])).toEqual([check]);

@@ -1,4 +1,5 @@
 use crate::decode::{decode_content_encoding, decode_content_encoding_prefix};
+use crate::guard::{LAB_RECEIPT, LAB_RUN};
 use crate::{host_matches, HostStats, MetroBypass, SharedHostRules, SharedRoutes};
 use bh_core::types::*;
 use bh_core::TrafficSink;
@@ -37,10 +38,11 @@ pub fn now_ms() -> f64 {
 #[derive(Clone)]
 pub struct RecordingHttpHandler {
     shared: Arc<Shared>,
+    pub(crate) run: Option<String>,
     current: Option<u64>,
     start: Option<Instant>,
     bypassing: bool,
-    simulation: Option<Arc<std::sync::OnceLock<u16>>>,
+    simulation: Option<crate::guard::SimulationResponse>,
 }
 
 impl RecordingHttpHandler {
@@ -61,6 +63,7 @@ impl RecordingHttpHandler {
                 host_stats,
                 routes,
             }),
+            run: None,
             current: None,
             start: None,
             bypassing: false,
@@ -83,6 +86,17 @@ fn header_str(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get(name)
         .map(|v| v.to_str().unwrap_or_default().to_string())
+}
+
+fn take_receipt(headers: &mut HeaderMap, run: &str) -> Option<String> {
+    let unique = headers.get_all(LAB_RUN).iter().count() == 1
+        && headers.get_all(LAB_RECEIPT).iter().count() == 1;
+    let echoed = headers.remove(LAB_RUN);
+    let receipt = headers.remove(LAB_RECEIPT)?;
+    if unique && echoed.as_ref().is_some_and(|value| value == run) {
+        return receipt.to_str().ok().map(String::from);
+    }
+    None
 }
 
 fn rebuild_body(parts_headers: &mut HeaderMap, bytes: bytes::Bytes) -> Body {
@@ -374,6 +388,10 @@ impl HttpHandler for RecordingHttpHandler {
         _ctx: &HttpContext,
         req: Request<Body>,
     ) -> RequestOrResponse {
+        if self.run != self.shared.host_stats.guard.simulation_run() {
+            self.bypassing = true;
+            return guarded().into();
+        }
         let blocked_by = {
             let rules = self.shared.host_rules.read().unwrap_or_else(|e| e.into_inner());
             matching_pattern(req.uri().host(), &rules.block).map(str::to_string)
@@ -432,6 +450,9 @@ impl HttpHandler for RecordingHttpHandler {
             .map(|h| h.to_string())
             .unwrap_or_else(|| header_str(&parts.headers, "host").unwrap_or_default());
         let path = uri.path().to_string();
+        if self.run.is_some() {
+            parts.headers.remove(LAB_RUN);
+        }
         let hdrs = headers_to_domain(&parts.headers);
         let mime = header_str(&parts.headers, "content-type");
 
@@ -452,9 +473,11 @@ impl HttpHandler for RecordingHttpHandler {
         let forward = resolve_forward(&self.shared.routes, &uri, &parts.headers);
         let destination = self.shared.host_stats.guard.destination(
             parts.method.as_str(), &guard_host(&uri, &parts.headers), uri.path(), forward.as_ref().map(|f| &f.routed),
+            self.run.as_deref(),
         );
-        let simulation = matches!(destination, Ok(crate::guard::Destination::Simulation));
-        let redact = simulation || (destination.is_err() && self.shared.host_stats.guard.local_only());
+        let lookup = matches!(destination, Ok(crate::guard::Destination::Status));
+        let simulation = lookup || matches!(destination, Ok(crate::guard::Destination::Simulation));
+        let redact = simulation || (destination.is_err() && (self.run.is_some() || self.shared.host_stats.guard.local_only()));
         let mock = if matches!(destination, Ok(crate::guard::Destination::Normal)) && !request_failed && !is_websocket_upgrade(&parts.headers) {
             let active = self.shared.routes.read().unwrap_or_else(|e| e.into_inner());
             crate::mocks::reply(&active.mocks, parts.method.as_str(), &guard_host(&uri, &parts.headers), uri.path(), &sent, chrono::Local::now().date_naive())
@@ -564,29 +587,43 @@ impl HttpHandler for RecordingHttpHandler {
         if simulation {
             let Some(route) = forward else { return guarded().into() };
             let base = route.routed.target.trim_end_matches('/');
-            let Ok(target) = format!("{base}{}", bh_core::routes::SIMULATION_PATH).parse::<hudsucker::hyper::Uri>() else {
+            let suffix = if lookup { "/status" } else { "" };
+            let Ok(target) = format!("{base}{}{suffix}", bh_core::routes::SIMULATION_PATH).parse::<hudsucker::hyper::Uri>() else {
                 return guarded().into();
             };
             let Some(authority) = target.authority().and_then(|a| HeaderValue::from_str(a.as_str()).ok()) else {
                 return guarded().into();
             };
-            self.simulation = self.shared.host_stats.guard.start_simulation(uri.path());
+            let guard = &self.shared.host_stats.guard;
+            self.simulation = if lookup {
+                guard.start_lookup(self.run.clone())
+            } else {
+                guard.start_simulation(uri.path(), self.run.clone())
+            };
             if self.simulation.is_none() {
                 self.shared.sink.emit(TrafficEvent::ExchangeFailed {
                     id,
-                    error: "The local simulation allows one submission per run".into(),
+                    error: if lookup { "No interrupted submission to check" } else { "The local simulation allows one submission per run" }.into(),
                 });
                 self.bypassing = true;
                 return guarded().into();
             }
             parts.uri = target;
             parts.headers.clear();
+            if let Some(run) = self.simulation.as_ref().and_then(|s| s.run.as_ref()) {
+                let Ok(value) = HeaderValue::from_str(run) else { return guarded().into() };
+                parts.headers.insert(LAB_RUN, value);
+            }
             parts.headers.insert("host", authority);
             parts.headers.insert("content-type", HeaderValue::from_static("application/json"));
-            return Request::from_parts(parts, rebuilt_body).into();
+            return Request::from_parts(parts, if lookup { Body::empty() } else { rebuilt_body }).into();
         }
         match forward {
             Some(forward) => {
+                if matches!(destination, Ok(crate::guard::Destination::DraftRead)) {
+                    let Some(value) = self.run.as_deref().and_then(|id| HeaderValue::from_str(id).ok()) else { return guarded().into() };
+                    parts.headers.insert(LAB_RUN, value);
+                }
                 parts.uri = forward.uri;
                 parts.headers.insert("host", forward.host);
                 if let Some((id, name)) = forward.client {
@@ -604,6 +641,9 @@ impl HttpHandler for RecordingHttpHandler {
     }
 
     async fn handle_error(&mut self, _ctx: &HttpContext, err: ForwardError) -> Response<Body> {
+        if let Some(response) = self.simulation.take() {
+            let _ = response.result.set(crate::guard::SimulationResult::Interrupted);
+        }
         if let Some(id) = self.current.filter(|_| !self.bypassing) {
             let mut error = err.to_string();
             let mut source = std::error::Error::source(&err);
@@ -633,14 +673,15 @@ impl HttpHandler for RecordingHttpHandler {
         if self.bypassing {
             return res;
         }
-        if let Some(response) = self.simulation.take() {
-            let _ = response.set(res.status().as_u16());
-        }
         let id = self.current.unwrap_or(0);
         let start = self.start;
         let ttfb_ms = start.map(|s| s.elapsed().as_millis() as u64);
 
         let (mut parts, mut body) = res.into_parts();
+        let simulation = self.simulation.take().map(|response| {
+            let receipt = response.run.as_deref().and_then(|run| take_receipt(&mut parts.headers, run));
+            (response.result, receipt)
+        });
         let mime = header_str(&parts.headers, "content-type");
         let encoding = header_str(&parts.headers, "content-encoding");
         let exact = HttpBodyTrait::size_hint(&body).exact();
@@ -676,6 +717,9 @@ impl HttpHandler for RecordingHttpHandler {
                                 prefix.extend_from_slice(&data[..take]);
                             }
                             if tx.send(Ok(data)).await.is_err() {
+                                if simulation.is_some() {
+                                    stream_error = Some("Simulation response interrupted".into());
+                                }
                                 break;
                             }
                         }
@@ -689,6 +733,9 @@ impl HttpHandler for RecordingHttpHandler {
                 if let Some(error) = stream_error {
                     sink.emit(TrafficEvent::ExchangeFailed { id, error });
                     return;
+                }
+                if let Some((result, receipt)) = simulation {
+                    let _ = result.set(crate::guard::SimulationResult::Response(status, receipt));
                 }
                 let capture = match decode_content_encoding_prefix(
                     &prefix,
@@ -746,6 +793,9 @@ impl HttpHandler for RecordingHttpHandler {
                 return bad_gateway();
             }
         };
+        if let Some((result, receipt)) = simulation {
+            let _ = result.set(crate::guard::SimulationResult::Response(parts.status.as_u16(), receipt));
+        }
         let bytes = collected.to_bytes();
         let decoded =
             decode_content_encoding(&bytes, encoding.as_deref()).unwrap_or_else(|| bytes.to_vec());
@@ -803,6 +853,23 @@ mod tests {
 
     fn uri(s: &str) -> hudsucker::hyper::Uri {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn simulation_headers_are_private_and_must_be_unambiguous() {
+        for (run, duplicate, valid) in [
+            ("current", None, true), ("other", None, false),
+            ("current", Some(LAB_RUN), false), ("current", Some(LAB_RECEIPT), false),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(LAB_RUN, HeaderValue::from_static(run));
+            headers.insert(LAB_RECEIPT, HeaderValue::from_static("proof"));
+            if let Some(name) = duplicate {
+                headers.append(name, HeaderValue::from_static("extra"));
+            }
+            assert_eq!(take_receipt(&mut headers, "current").as_deref(), valid.then_some("proof"));
+            assert!(headers.is_empty());
+        }
     }
 
     #[test]

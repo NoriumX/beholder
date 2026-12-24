@@ -94,8 +94,16 @@ fn cert_install_direct_push_when_system_writable() {
     dev.install_system_cert("abcd1234.0", "PEMDATA").unwrap();
     let calls = runner.calls.lock().unwrap();
     let joined: Vec<String> = calls.iter().map(|c| c.join(" ")).collect();
-    let push_call = joined.iter().find(|c| c.contains(" push ")).unwrap();
-    assert!(push_call.ends_with("/data/local/tmp/beholder-ca-stage/abcd1234.0"));
+    assert_eq!(
+        calls[3],
+        [
+            "-s",
+            "emulator-5554",
+            "shell",
+            "-T",
+            "cat > '/data/local/tmp/beholder-ca-stage/abcd1234.0'"
+        ]
+    );
     assert!(joined.iter().any(|c| c.contains(
         "cp /data/local/tmp/beholder-ca-stage/abcd1234.0 /system/etc/security/cacerts/abcd1234.0"
     )));

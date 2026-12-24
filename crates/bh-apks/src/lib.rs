@@ -576,18 +576,18 @@ mod tests {
     }
 
     #[test]
-    fn parses_all_real_samples() {
+    fn parses_apk_filename_variants() {
         let cases = [
             (
-                "advisor-v2.0.12-QA-build-2012-release-RN-from-10-07-2026.apk",
-                "2.0.12",
+                "shop-v1.2.14-QA-build-1214-release-RN-from-10-07-2026.apk",
+                "1.2.14",
                 "QA",
-                2012,
+                1214,
                 "release",
                 "10-07-2026",
             ),
             (
-                "advisor-v0.0.0-jdv-QA-build-1-release-RN-from-20-04-2026.apk",
+                "shop-v0.0.0-demo-QA-build-1-release-RN-from-20-04-2026.apk",
                 "0.0.0",
                 "QA",
                 1,
@@ -595,7 +595,7 @@ mod tests {
                 "20-04-2026",
             ),
             (
-                "advisor-v0.0.5-PROD-build-5-release-RN-from-07-07-2026.apk",
+                "shop-v0.0.5-PROD-build-5-release-RN-from-07-07-2026.apk",
                 "0.0.5",
                 "PROD",
                 5,
@@ -603,7 +603,7 @@ mod tests {
                 "07-07-2026",
             ),
             (
-                "advisor-v0.0.0.1-QA-build-1-automation-RN-from-17-07-2026.apk",
+                "shop-v0.0.0.1-QA-build-1-automation-RN-from-17-07-2026.apk",
                 "0.0.0.1",
                 "QA",
                 1,
@@ -611,7 +611,7 @@ mod tests {
                 "17-07-2026",
             ),
             (
-                "advisor-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk",
+                "shop-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk",
                 "0.0.4",
                 "QA",
                 4,
@@ -639,7 +639,7 @@ mod tests {
 
     #[test]
     fn missing_optional_parts_still_parse() {
-        let meta = parse_apk_name("advisor-v1.2.3-build-7-release-RN-from-01-01-2026.apk");
+        let meta = parse_apk_name("shop-v1.2.3-build-7-release-RN-from-01-01-2026.apk");
         assert_eq!(meta.version.as_deref(), Some("1.2.3"));
         assert_eq!(meta.env, None);
         assert_eq!(meta.build, Some(7));
@@ -650,13 +650,13 @@ mod tests {
     #[test]
     fn parses_listing_fixture() {
         let xml = r#"<?xml version="1.0" encoding="utf-8"?>
-<EnumerationResults ServiceEndpoint="https://dlakecdnsfaprdeus201.blob.core.windows.net">
+<EnumerationResults ServiceEndpoint="https://storage.example.com">
   <Prefix>APKs/</Prefix>
   <MaxResults>2</MaxResults>
   <Blobs>
     <Blob>
-      <Name>APKs/advisor-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk</Name>
-      <Url>https://dlakecdnsfaprdeus201.blob.core.windows.net/contenidos/APKs/advisor-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk</Url>
+      <Name>APKs/shop-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk</Name>
+      <Url>https://storage.example.com/builds/APKs/shop-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk</Url>
       <Properties>
         <Last-Modified>Mon, 07 Jul 2026 09:12:44 GMT</Last-Modified>
         <Content-Length>85689296</Content-Length>
@@ -665,8 +665,8 @@ mod tests {
       </Properties>
     </Blob>
     <Blob>
-      <Name>APKs/advisor-v0.0.5-PROD-build-5-release-RN-from-07-07-2026.apk</Name>
-      <Url>https://dlakecdnsfaprdeus201.blob.core.windows.net/contenidos/APKs/advisor-v0.0.5-PROD-build-5-release-RN-from-07-07-2026.apk</Url>
+      <Name>APKs/shop-v0.0.5-PROD-build-5-release-RN-from-07-07-2026.apk</Name>
+      <Url>https://storage.example.com/builds/APKs/shop-v0.0.5-PROD-build-5-release-RN-from-07-07-2026.apk</Url>
       <Properties>
         <Last-Modified>Tue, 07 Jul 2026 10:30:00 GMT</Last-Modified>
         <Content-Length>220145971</Content-Length>
@@ -675,24 +675,24 @@ mod tests {
       </Properties>
     </Blob>
   </Blobs>
-  <NextMarker>/contenidos/APKs/advisor-v0.0.5</NextMarker>
+  <NextMarker>/builds/APKs/shop-v0.0.5</NextMarker>
 </EnumerationResults>"#;
         let blobs = parse_listing(xml);
         assert_eq!(blobs.len(), 2);
         assert_eq!(
             blobs[0].name,
-            "APKs/advisor-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk"
+            "APKs/shop-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk"
         );
         assert_eq!(
             blobs[0].url,
-            "https://dlakecdnsfaprdeus201.blob.core.windows.net/contenidos/APKs/advisor-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk"
+            "https://storage.example.com/builds/APKs/shop-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk"
         );
         assert_eq!(blobs[0].last_modified, "Mon, 07 Jul 2026 09:12:44 GMT");
         assert_eq!(blobs[0].content_length, 85689296);
         assert_eq!(blobs[1].content_length, 220145971);
         assert_eq!(
             xml_tag(xml, "NextMarker").as_deref(),
-            Some("/contenidos/APKs/advisor-v0.0.5")
+            Some("/builds/APKs/shop-v0.0.5")
         );
     }
 

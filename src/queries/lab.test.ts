@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "../lib/tauri";
 import type { Lab } from "../features/lab/types";
-import { readLab } from "./lab";
+import { readLab, stopTarget } from "./lab";
 
 vi.mock("../lib/tauri", () => ({ invoke: vi.fn() }));
 
@@ -38,5 +38,18 @@ describe("Lab refresh", () => {
     await readLab();
     await readLab({ ...lab, running: null, runs: [] });
     expect(call.mock.calls).toEqual([["lab_read"], ["lab_read"]]);
+  });
+});
+
+describe("Stop a Lab run", () => {
+  it("targets the same run before and after the emulator connects", () => {
+    const boot = { ...running, serial: "", device: "", runId: 17 };
+    expect(stopTarget(boot)).toEqual({ runId: 17 });
+    expect(stopTarget({ ...boot, device: "emulator-5556", startedAt: 5 })).toEqual(stopTarget(boot));
+  });
+
+  it("never turns a missing serial into Stop all", () => {
+    expect(stopTarget(running)).toEqual({ serial: running.serial });
+    expect(stopTarget({ ...running, serial: "" })).toBeNull();
   });
 });

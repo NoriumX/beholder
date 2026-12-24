@@ -1,5 +1,21 @@
 use crate::host_matches;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+pub const LAB_RUN: &str = "x-beholder-lab-run";
+pub const LAB_RECEIPT: &str = "x-beholder-lab-receipt";
+
+#[derive(Debug, Clone)]
+pub(crate) struct SimulationResponse {
+    pub run: Option<String>,
+    pub result: Arc<OnceLock<SimulationResult>>,
+}
+
+#[derive(Debug)]
+pub(crate) enum SimulationResult {
+    Response(u16, Option<String>),
+    Interrupted,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GuardRule {
@@ -14,15 +30,22 @@ struct State {
     hits: Vec<String>,
     seen: Option<Vec<String>>,
     catalog: bool,
-    local: Option<Vec<(String, String)>>,
+    local: Option<Vec<bh_core::Route>>,
     reads: Vec<bh_core::routes::PostRead>,
     simulation: Option<bh_core::routes::PostEndpoint>,
-    response: Option<Arc<OnceLock<u16>>>,
+    run: Option<String>,
+    response: Option<SimulationResponse>,
+    restart: bool,
+    lookup: Option<SimulationResponse>,
+    interrupted_lookups: u32,
+    retry: Option<(Instant, Option<Duration>)>,
 }
 
 pub(crate) enum Destination {
     Normal,
+    DraftRead,
     Simulation,
+    Status,
 }
 
 #[derive(Debug, Default)]
@@ -73,31 +96,136 @@ impl RequestGuard {
         reads: &[bh_core::routes::PostRead],
         simulation: Option<&bh_core::routes::PostEndpoint>,
     ) {
+        self.catalog_run(rules, local, reads, simulation, None);
+    }
+
+    pub fn catalog_run(
+        &self,
+        rules: Vec<GuardRule>,
+        local: Option<&[bh_core::Route]>,
+        reads: &[bh_core::routes::PostRead],
+        simulation: Option<&bh_core::routes::PostEndpoint>,
+        run: Option<&str>,
+    ) {
         let local = local.or_else(|| simulation.map(|_| &[][..]));
-        let local = local.map(|routes| routes.iter().map(|r| (r.id.clone(), r.target.clone())).collect());
-        *self.lock() = State { rules, local, reads: reads.to_vec(), simulation: simulation.cloned(), catalog: true, ..Default::default() };
+        let local = local.map(|routes| routes.to_vec());
+        *self.lock() = State { rules, local, reads: reads.to_vec(), simulation: simulation.cloned(), run: run.map(String::from), catalog: true, ..Default::default() };
     }
 
     pub fn local_only(&self) -> bool {
         self.lock().local.is_some()
     }
 
-    pub(crate) fn start_simulation(&self, path: &str) -> Option<Arc<OnceLock<u16>>> {
+    pub(crate) fn simulation_run(&self) -> Option<String> {
+        self.lock().run.clone()
+    }
+
+    pub(crate) fn capture_routes(&self, shared: crate::SharedRoutes) -> Result<(Option<String>, crate::SharedRoutes), crate::ProxyError> {
+        let (run, routes) = {
+            let state = self.lock();
+            let Some(run) = &state.run else { return Ok((None, shared)) };
+            (run.clone(), state.local.clone().unwrap_or_default())
+        };
+        let current = shared.read().unwrap_or_else(|e| e.into_inner());
+        if current.share.is_some() || routes.is_empty() || !routes.iter().all(|r| current.routes.contains(r)) {
+            return Err(crate::ProxyError::Build("Lab routes changed before capture. Check services again.".into()));
+        }
+        let pinned = crate::ActiveRoutes {
+            enabled: routes.iter().map(|r| r.key.clone()).collect(), routes, ..Default::default()
+        };
+        Ok((Some(run), Arc::new(std::sync::RwLock::new(pinned))))
+    }
+
+    pub(crate) fn start_simulation(&self, path: &str, run: Option<String>) -> Option<SimulationResponse> {
         let mut state = self.lock();
-        if state.simulation.as_ref()?.path != path {
+        if state.simulation.as_ref()?.path != path || state.run != run {
             return None;
         }
         if state.response.is_some() {
+            if let Some((start, elapsed @ None)) = &mut state.retry {
+                *elapsed = Some(start.elapsed());
+                return None;
+            }
             state.hits.push(format!("POST {path}"));
             return None;
         }
-        let response = Arc::new(OnceLock::new());
+        let response = SimulationResponse { run, result: Arc::new(OnceLock::new()) };
         state.response = Some(response.clone());
         Some(response)
     }
 
+    pub fn expect_receiver_restart(&self) {
+        self.lock().restart = true;
+    }
+
+    pub(crate) fn start_lookup(&self, run: Option<String>) -> Option<SimulationResponse> {
+        let mut state = self.lock();
+        if !state.restart || run.is_none() || state.run != run
+            || !matches!(state.response.as_ref()?.result.get(), Some(SimulationResult::Interrupted))
+            || state.lookup.as_ref().is_some_and(|r| matches!(r.result.get(), None | Some(SimulationResult::Response(200, _)))) {
+            return None;
+        }
+        if matches!(state.lookup.as_ref().and_then(|r| r.result.get()), Some(SimulationResult::Interrupted)) {
+            state.interrupted_lookups = state.interrupted_lookups.saturating_add(1);
+        }
+        let response = SimulationResponse { run, result: Arc::new(OnceLock::new()) };
+        state.lookup = Some(response.clone());
+        Some(response)
+    }
+
+    pub fn lookup_interrupted(&self) -> bool {
+        matches!(self.lock().lookup.as_ref().and_then(|r| r.result.get()), Some(SimulationResult::Interrupted))
+    }
+
+    pub fn interrupted_lookups(&self, run: &str) -> u32 {
+        let state = self.lock();
+        if state.run.as_deref() == Some(run) { state.interrupted_lookups } else { 0 }
+    }
+
+    pub fn recovered_receipt(&self, run: &str) -> Option<String> {
+        let state = self.lock();
+        let lookup = state.lookup.as_ref()?;
+        match lookup.result.get()? {
+            SimulationResult::Response(200, id) if lookup.run.as_deref() == Some(run) => id.clone(),
+            _ => None,
+        }
+    }
+
+    pub fn simulation_started(&self) -> bool {
+        self.lock().response.is_some()
+    }
+
+    pub fn watch_retry(&self, run: &str) -> bool {
+        let mut state = self.lock();
+        if state.run.as_deref() != Some(run) || state.retry.is_some()
+            || state.response.as_ref().and_then(|r| r.result.get()).is_none() {
+            return false;
+        }
+        state.retry = Some((Instant::now(), None));
+        true
+    }
+
+    pub fn finish_retry(&self) -> Option<Duration> {
+        self.lock().retry.take()?.1
+    }
+
     pub fn simulation_status(&self) -> Option<u16> {
-        self.lock().response.as_ref()?.get().copied()
+        match self.lock().response.as_ref()?.result.get()? {
+            SimulationResult::Response(code, _) => Some(*code),
+            SimulationResult::Interrupted => Some(502),
+        }
+    }
+
+    pub fn simulation_receipt(&self, run: &str) -> Option<String> {
+        let state = self.lock();
+        let response = state.response.as_ref()?;
+        if response.run.as_deref() != Some(run) {
+            return None;
+        }
+        match response.result.get()? {
+            SimulationResult::Response(_, id) => id.clone(),
+            SimulationResult::Interrupted => None,
+        }
     }
 
     pub fn simulating(&self) -> bool {
@@ -113,15 +241,18 @@ impl RequestGuard {
     }
 
     pub fn check_route(&self, method: &str, host: &str, path: &str, route: Option<&bh_core::types::RoutedTo>) -> Option<String> {
-        match self.destination(method, host, path, route) {
-            Ok(Destination::Normal) => None,
-            Ok(Destination::Simulation) => Some("requires the local simulation receiver".into()),
+        match self.destination(method, host, path, route, self.simulation_run().as_deref()) {
+            Ok(Destination::Normal | Destination::DraftRead) => None,
+            Ok(Destination::Simulation | Destination::Status) => Some("requires the local simulation receiver".into()),
             Err(reason) => Some(reason),
         }
     }
 
-    pub(crate) fn destination(&self, method: &str, host: &str, path: &str, route: Option<&bh_core::types::RoutedTo>) -> Result<Destination, String> {
+    pub(crate) fn destination(&self, method: &str, host: &str, path: &str, route: Option<&bh_core::types::RoutedTo>, run: Option<&str>) -> Result<Destination, String> {
         let mut state = self.lock();
+        if state.run.as_deref() != run {
+            return Err("catalog run changed".into());
+        }
         if route.is_some() && !state.catalog {
             return Ok(Destination::Normal);
         }
@@ -135,7 +266,13 @@ impl RequestGuard {
         });
         if !hit {
             if let Some(local) = &state.local {
-                let allowed = route.is_some_and(|r| local.iter().any(|(id, target)| id == &r.route_id && target == &r.target));
+                let allowed = route.is_some_and(|r| local.iter().any(|item| item.id == r.route_id && item.target == r.target));
+                if let Some(sim) = state.simulation.as_ref().filter(|s| state.restart && path.strip_suffix("/status") == Some(s.path.as_str())) {
+                    if allowed && method == "GET" && route.is_some_and(|r| r.route_id == sim.service && bh_core::parse_target(&r.target).is_some()) {
+                        return Ok(Destination::Status);
+                    }
+                    return Err("status route mismatch".into());
+                }
                 if let Some(sim) = state.simulation.as_ref().filter(|s| s.path == path) {
                     if allowed && method == "POST" && route.is_some_and(|r| r.route_id == sim.service && bh_core::parse_target(&r.target).is_some()) {
                         return Ok(Destination::Simulation);
@@ -147,6 +284,9 @@ impl RequestGuard {
                 });
                 if !allowed || !(method == "GET" || query) {
                     return Err("outside the local read set".into());
+                }
+                if state.run.is_some() && state.simulation.is_none() {
+                    return Ok(Destination::DraftRead);
                 }
             }
             return Ok(Destination::Normal);
@@ -176,6 +316,82 @@ impl RequestGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_observation_never_forwards_a_duplicate_or_exempts_extra_requests() {
+        let guard = RequestGuard::default();
+        let endpoint = bh_core::routes::PostEndpoint { service: "cart".into(), path: "/submit".into() };
+        guard.catalog_run(vec![], Some(&[]), &[], Some(&endpoint), Some("test"));
+        let submit = || guard.start_simulation(&endpoint.path, guard.simulation_run());
+        let response = submit().unwrap();
+        assert!(!guard.watch_retry("test"));
+        response.result.set(SimulationResult::Response(409, None)).unwrap();
+        assert!(!guard.watch_retry("other"));
+        assert!(guard.watch_retry("test"));
+        assert!(guard.start_simulation(&endpoint.path, Some("other".into())).is_none());
+        assert!(guard.finish_retry().is_none());
+        assert!(guard.watch_retry("test"));
+        assert!(submit().is_none());
+        assert!(submit().is_none());
+        assert!(guard.finish_retry().is_some());
+        assert_eq!(guard.take_hits(), ["POST /submit"]);
+        assert!(submit().is_none());
+        assert_eq!(guard.take_hits(), ["POST /submit"]);
+    }
+
+    #[test]
+    fn status_retries_only_count_interrupted_reads_of_the_active_run() {
+        let guard = RequestGuard::default();
+        let endpoint = bh_core::routes::PostEndpoint { service: "cart".into(), path: "/submit".into() };
+        guard.catalog_run(vec![], Some(&[]), &[], Some(&endpoint), Some("test"));
+        guard.expect_receiver_restart();
+        let response = guard.start_simulation(&endpoint.path, guard.simulation_run()).unwrap();
+        response.result.set(SimulationResult::Interrupted).unwrap();
+        let lookup = || guard.start_lookup(guard.simulation_run()).unwrap();
+        lookup().result.set(SimulationResult::Response(502, None)).unwrap();
+        assert!(!guard.lookup_interrupted());
+        lookup().result.set(SimulationResult::Interrupted).unwrap();
+        assert!(guard.lookup_interrupted());
+        assert!(guard.start_lookup(Some("other".into())).is_none());
+        assert_eq!(guard.interrupted_lookups("test"), 0);
+        lookup().result.set(SimulationResult::Response(200, Some("receipt".into()))).unwrap();
+        assert!(!guard.lookup_interrupted());
+        assert_eq!(guard.interrupted_lookups("test"), 1);
+        assert_eq!(guard.interrupted_lookups("other"), 0);
+        guard.clear();
+        assert_eq!(guard.interrupted_lookups("test"), 0);
+    }
+
+    #[test]
+    fn a_gateway_reply_is_not_a_transport_interruption() {
+        let guard = RequestGuard::default();
+        let endpoint = bh_core::routes::PostEndpoint { service: "cart".into(), path: "/submit".into() };
+        guard.catalog_run(vec![], Some(&[]), &[], Some(&endpoint), Some("test"));
+        guard.expect_receiver_restart();
+        let response = guard.start_simulation(&endpoint.path, guard.simulation_run()).unwrap();
+        response.result.set(SimulationResult::Response(502, None)).unwrap();
+        assert!(guard.start_lookup(guard.simulation_run()).is_none());
+    }
+
+    #[test]
+    fn a_stale_submission_cannot_spend_the_next_runs_allowance() {
+        let guard = RequestGuard::default();
+        let endpoint = bh_core::routes::PostEndpoint { service: "cart".into(), path: "/cart/submit".into() };
+        guard.catalog_run(vec![], Some(&[]), &[], Some(&endpoint), Some("first"));
+        let stale = guard.simulation_run();
+        guard.catalog_run(vec![], Some(&[]), &[], Some(&endpoint), Some("second"));
+        assert!(guard.start_simulation(&endpoint.path, stale).is_none());
+        assert!(!guard.simulation_started());
+        let response = guard.start_simulation(&endpoint.path, guard.simulation_run()).unwrap();
+        assert!(guard.simulation_started());
+        assert!(guard.simulation_status().is_none());
+        response.result.set(SimulationResult::Response(409, None)).unwrap();
+        assert_eq!(guard.simulation_status(), Some(409));
+        assert!(guard.simulation_started());
+        assert!(guard.take_hits().is_empty());
+        guard.clear();
+        assert!(!guard.simulation_started());
+    }
 
     #[test]
     fn a_watch_records_every_checked_path() {

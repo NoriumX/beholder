@@ -85,6 +85,8 @@ pub struct Session {
 pub struct Sessions {
     pub secondary: tokio::sync::Mutex<Registry<Session>>,
     primary_leases: std::sync::Mutex<usize>,
+    pub profiles: std::sync::Mutex<Vec<(String, u16)>>,
+    pub checkout: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl Sessions {
@@ -101,12 +103,18 @@ impl Sessions {
         *leases = leases.saturating_sub(1);
     }
 
+    pub fn owns_profile(&self, serial: &str) -> bool {
+        self.profiles.lock().unwrap_or_else(|e| e.into_inner())
+            .iter().any(|(_, port)| serial == format!("emulator-{port}"))
+    }
+
     pub async fn any_in_use(&self) -> bool {
-        self.primary_in_use() || !self.secondary.lock().await.is_empty()
+        self.primary_in_use() || !self.profiles.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+            || !self.secondary.lock().await.is_empty() || !self.checkout.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 
     pub async fn serves(&self, serial: &str) -> bool {
-        self.secondary.lock().await.contains(serial)
+        self.owns_profile(serial) || self.secondary.lock().await.contains(serial) || self.checkout.lock().unwrap_or_else(|e| e.into_inner()).contains(serial)
     }
 }
 
@@ -142,6 +150,9 @@ impl Drop for LeaseGuard<'_> {
 pub async fn lease(app: &tauri::AppHandle, serial: &str) -> Result<CaptureLease, String> {
     let state = app.try_state::<AppState>().ok_or("app state is not ready")?;
     let _capturing = state.capture_lock.lock().await;
+    if state.sessions.owns_profile(serial) {
+        return Err(format!("Lab has reserved {serial} for a clean install."));
+    }
     if state.active_serial.lock().await.as_deref() == Some(serial) {
         if state.proxy.lock().await.is_some() {
             state.sessions.primary_join();

@@ -1,5 +1,5 @@
 import type { LabRun } from "./types";
-import type { ScreenMap } from "../screenmap/types";
+import type { Screen, ScreenMap } from "../screenmap/types";
 
 export interface CatalogStep {
   visible: string;
@@ -19,17 +19,42 @@ export interface CatalogAction {
 
 export interface CatalogScenario {
   id: string;
+  draft_only?: boolean;
   name: string;
   feature: string;
   requires: string;
   actions: string[];
   values: Record<string, string>;
   mode: "inspect" | "navigate";
+  expect?: {
+    within_ms?: number | null;
+    sqlite?: { database: string; table: string; before: number | "missing"; after: number } | null;
+    requests?: { method: string; path: string; status: number; count: number }[];
+    screens?: string[];
+  };
   last?: LabRun | null;
+}
+
+export interface CatalogServices {
+  environment: string;
+  services: string[];
+  fixture?: {
+    id: string;
+    service: string;
+    service_revisions?: Record<string, string>;
+    draft_revision?: string;
+    scoped_draft?: boolean;
+    connectivity_service?: string;
+    post_reads?: { service: string; path: string }[];
+    simulate_post?: { service: string; path: string };
+    delivery?: { order_id: string; retry_after_ms?: number; observe_ms: number; recover_after_commit?: boolean; restart_receiver?: boolean; restart_after_ack?: boolean };
+  };
 }
 
 export interface CatalogModule {
   file: string;
+  parallelInstall?: boolean;
+  regressions?: string[];
   revision: string;
   name: string;
   app: string;
@@ -41,18 +66,10 @@ export interface CatalogModule {
     grant?: string[];
     required_packages?: string[];
     location?: { latitude: number; longitude: number };
+    outbox?: { database: string; table: string; restart_client?: boolean };
   };
-  cockpit: {
-    environment: string;
-    services: string[];
-    fixture?: {
-      id: string;
-      service: string;
-      connectivity_service?: string;
-      post_reads?: { service: string; path: string }[];
-      simulate_post?: { service: string; path: string };
-    };
-  } | null;
+  cockpit: CatalogServices | null;
+  local?: CatalogServices;
   block: string[];
   inspect_only: string[];
   actions: CatalogAction[];
@@ -64,16 +81,31 @@ export function compatibleActions(module: CatalogModule, path: CatalogAction[]) 
   return module.actions.filter((action) => !state || action.from === state);
 }
 
+export function catalogPath(module: CatalogModule, ids: string[]) {
+  const path: CatalogAction[] = [];
+  for (const id of ids) {
+    const action = module.actions.find((a) => a.id === id);
+    if (!action || (path.length && path[path.length - 1].to !== action.from)) return;
+    path.push(action);
+  }
+  return path;
+}
+
 export function checkedIds(actions: CatalogAction[], run?: LabRun | null) {
   const passed = new Set(run?.steps?.filter((step) => step.kind === "await" && step.status === "pass").map((step) => step.target));
   const ids = new Set(actions.flatMap((action) => action.steps.map((step) => step.visible)));
   return [...ids].filter((id) => passed.has("visible id=" + id));
 }
 
+export function isNamedVisit(screen: Screen) {
+  return screen.visits > 0 && screen.name.trim() !== "" && screen.name !== "(no screen view)";
+}
+
 export function compareMap(ids: string[], map: ScreenMap) {
   const matches = new Map(ids.map((id) => [id, new Set<string>()]));
   for (const screen of map.screens) {
-    if (!screen.visits || screen.name === "(no screen view)") continue;
+    if (!isNamedVisit(screen)) continue;
+    for (const id of screen.readOnlyIds ?? []) matches.get(id)?.add(screen.name);
     for (const element of screen.elements) {
       if (element.kind === "testId") matches.get(element.id)?.add(screen.name);
     }

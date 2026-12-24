@@ -1,4 +1,10 @@
-import type { Lab, LabMatrix, LabRow, LabRun, LabRunning, LabStep, LabTest, LabTestValue } from "./types";
+import type { Lab, LabMatrix, LabRow, LabRun, LabRunning, LabStep, LabTest, LabTestValue, RunContext } from "./types";
+
+export function startupBundle(context?: RunContext | null) {
+  const digest = context?.activeBundle;
+  return context?.appStart === "cold" && digest && digest === context.bundleAfterLaunch && /^[a-f0-9]{64}$/.test(digest)
+    ? digest : null;
+}
 
 export type RowState = "pass" | "fail" | "running" | "queued" | "never";
 
@@ -116,7 +122,7 @@ export function pickRun(lab: Pick<Lab, "runs" | "running">, matrix?: string | nu
 }
 
 export function isBusyOn(lab: Pick<Lab, "runs" | "running">, serial: string | null): boolean {
-  return activeRuns(lab).some((r) => !serial || r.exclusive || !r.serial || r.serial === serial);
+  return activeRuns(lab).some((r) => !serial || r.exclusive || r.profile || !r.serial || r.serial === serial);
 }
 
 export function variantValues(test: LabTest, rows: LabRow[]): LabTestValue[] {
@@ -173,7 +179,13 @@ export function visibleSteps(steps: LabStep[]): LabStep[] {
   for (const step of steps) {
     const prev = shown[shown.length - 1];
     if (step.kind !== "idle") shown.push(step);
-    else if (prev && step.requests?.length) shown[shown.length - 1] = { ...prev, requests: [...(prev.requests ?? []), ...step.requests] };
+    else if (prev && (step.requests?.length || step.screens?.length)) {
+      shown[shown.length - 1] = {
+        ...prev,
+        requests: step.requests ? [...(prev.requests ?? []), ...step.requests] : prev.requests,
+        screens: step.screens ? [...(prev.screens ?? []), ...step.screens] : prev.screens,
+      };
+    }
   }
   return shown;
 }

@@ -2,6 +2,8 @@ use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
 use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, value};
 
+pub mod baseline;
+
 const E2E: &str = ".argent/e2e/";
 
 fn tests_under(root: &Path, dir: &Path, out: &mut Vec<String>) {
@@ -60,6 +62,41 @@ fn last_run(out: &Path) -> Value {
         .unwrap_or(Value::Null)
 }
 
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunContext {
+    #[serde(skip)]
+    pub app: Option<String>,
+    pub test_revision: Option<String>,
+    pub apk: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_start: Option<&'static str>,
+    pub active_bundle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle_after_launch: Option<String>,
+    pub fixture: Option<String>,
+    pub layout: Value,
+    pub driver: Value,
+}
+
+impl RunContext {
+    pub fn new(dir: &Path, test: &str) -> Self {
+        let source = Path::new(test).components().all(|part| matches!(part, Component::Normal(_)))
+            .then(|| std::fs::read_to_string(dir.join(test)).ok()).flatten();
+        Self {
+            app: source.as_deref().and_then(|text| test_info(text)["app"].as_str().map(str::to_owned)),
+            test_revision: source.as_deref().map(baseline::revision),
+            apk: None,
+            app_start: None,
+            active_bundle: None,
+            bundle_after_launch: None,
+            fixture: None,
+            layout: Value::Null,
+            driver: json!({ "name": "argent", "version": null }),
+        }
+    }
+}
+
 pub fn merge_runs(out: &Path, tests: &[(&str, &Path)]) -> Result<(), String> {
     let runs: Vec<(&str, Value)> = tests.iter().map(|(test, dir)| (*test, last_run(dir))).filter(|(_, run)| !run.is_null()).collect();
     let (Some((_, first)), Some((_, last))) = (runs.first(), runs.last()) else { return Ok(()) };
@@ -79,6 +116,9 @@ pub fn merge_runs(out: &Path, tests: &[(&str, &Path)]) -> Result<(), String> {
         "durationMs": number(last, "startedAt") + number(last, "durationMs") - number(first, "startedAt"),
         "steps": steps,
     });
+    if runs.iter().any(|(_, run)| !run["runContext"].is_null()) {
+        merged["runContexts"] = runs.iter().map(|(test, run)| json!({ "test": test, "runContext": run["runContext"] })).collect();
+    }
     for key in ["passed", "failed", "errored", "skipped"] {
         merged[key] = json!(runs.iter().filter_map(|(_, run)| run[key].as_u64()).sum::<u64>());
     }
@@ -91,6 +131,7 @@ pub fn merge_runs(out: &Path, tests: &[(&str, &Path)]) -> Result<(), String> {
     if !guard.is_empty() {
         merged["guard"] = json!(guard);
     }
+    baseline::diagnose(&mut merged);
     let text = serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(out).and_then(|_| std::fs::write(out.join("run.json"), text)).map_err(|e| e.to_string())
 }
@@ -135,6 +176,7 @@ pub fn run_test(
     vars: &Value,
     out: &Path,
     serial: Option<&str>,
+    context: &RunContext,
     progress: &mut dyn FnMut(&Value),
     on_spawn: &mut dyn FnMut(u32),
 ) -> Result<Value, String> {
@@ -185,6 +227,8 @@ pub fn run_test(
         format!("argent gave no result: {}", tail.into_iter().rev().collect::<Vec<_>>().join("\n"))
     })?;
     result["vars"] = vars.clone();
+    result["runContext"] = json!(context);
+    baseline::diagnose(&mut result);
     let json = serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?;
     std::fs::write(out.join("run.json"), json).map_err(|e| e.to_string())?;
     Ok(result)
@@ -199,7 +243,7 @@ pub fn run_row(
     mut progress: impl FnMut(&Value),
 ) -> Result<Value, String> {
     let (test, vars, out) = matrix_row(dir, matrix_file, row)?;
-    run_test(dir, program, &test, &vars, &out, serial, &mut progress, &mut |_| {})
+    run_test(dir, program, &test, &vars, &out, serial, &RunContext::new(dir, &test), &mut progress, &mut |_| {})
 }
 
 fn unquote(value: &str) -> String {
@@ -285,10 +329,12 @@ pub fn read(dir: &Path) -> Value {
     let tests: Vec<Value> = paths
         .iter()
         .map(|path| {
-            let text = std::fs::read_to_string(dir.join(path)).unwrap_or_default();
+            let source = std::fs::read_to_string(dir.join(path)).ok();
+            let revision = source.as_deref().map(baseline::revision);
+            let text = source.unwrap_or_default();
             let info = test_info(&text);
             json!({
-                "path": path, "last": last_run(&test_run_dir(dir, path)), "vars": info["vars"], "app": info["app"],
+                "path": path, "last": baseline::review(last_run(&test_run_dir(dir, path)), revision.as_deref()), "revision": revision, "vars": info["vars"], "app": info["app"],
                 "steps": info["steps"], "values": test_values(&text), "plan": test_plan(&text),
                 "prerequisite": execution_prerequisite(&text),
             })
@@ -308,10 +354,11 @@ pub fn read(dir: &Path) -> Value {
             .and_then(|text| toml::from_str::<Value>(&text).map_err(|e| e.to_string()));
         match parsed {
             Ok(mut matrix) => {
+                let revision = tests.iter().find(|item| item["path"] == matrix["test"]).and_then(|item| item["revision"].as_str());
                 if let Some(rows) = matrix["rows"].as_array_mut() {
                     for row in rows {
                         let last = row["name"].as_str().map(|r| last_run(&row_dir(dir, &name, r))).unwrap_or(Value::Null);
-                        row["last"] = last;
+                        row["last"] = baseline::review(last, revision);
                     }
                 }
                 if matrix.get("run").is_some() {
@@ -370,7 +417,7 @@ fn run_summary(last: &Value) -> Value {
         })
         .collect();
     let mut summary = json!({ "failures": failures });
-    for key in ["ok", "passed", "failed", "skipped", "errored", "shutdownFailed", "durationMs", "startedAt", "device", "vars"] {
+    for key in ["ok", "passed", "failed", "skipped", "errored", "shutdownFailed", "durationMs", "startedAt", "device", "vars", "runContext", "runContexts", "failureClass", "revisionMatches"] {
         if !last[key].is_null() {
             summary[key] = last[key].clone();
         }
@@ -1185,8 +1232,8 @@ mod tests {
         std::fs::create_dir_all(dir.join(".argent/e2e")).unwrap();
         std::fs::write(dir.join(".argent/e2e/t.yaml"), "steps: []\n").unwrap();
         let file = create_matrix(&dir, "cart", ".argent/e2e/t.yaml").unwrap();
-        set_matrix_environment(&dir, &file, Some("environments/advisor-qa-mx.toml")).unwrap();
-        assert_eq!(matrix_environment(&dir, &file).as_deref(), Some("advisor-qa-mx"));
+        set_matrix_environment(&dir, &file, Some("environments/shop-qa-mx.toml")).unwrap();
+        assert_eq!(matrix_environment(&dir, &file).as_deref(), Some("shop-qa-mx"));
         assert_eq!(matrix_rows(&dir, &file).unwrap(), vec!["default"]);
         set_matrix_environment(&dir, &file, None).unwrap();
         assert_eq!(matrix_environment(&dir, &file), None);
@@ -1395,9 +1442,20 @@ mod tests {
         std::fs::create_dir_all(dir.join(".argent/e2e")).unwrap();
         std::fs::write(dir.join(test), "version: 2\n").unwrap();
         let mut pid = 0;
-        run_test(&dir, &program, test, &Value::Null, &test_run_dir(&dir, test), None, &mut |_| {}, &mut |p| pid = p).unwrap();
+        let context = RunContext::new(&dir, test);
+        run_test(&dir, &program, test, &Value::Null, &test_run_dir(&dir, test), None, &context, &mut |_| {}, &mut |p| pid = p).unwrap();
         assert!(pid > 0);
-        assert_eq!(read(&dir)["tests"][0]["last"]["ok"], false);
+        let lab = read(&dir);
+        let last = &lab["tests"][0]["last"];
+        assert_eq!(last["ok"], false);
+        assert_eq!(last["runContext"], json!(context));
+        assert_eq!(run_summary(last)["runContext"], json!(context));
+        assert_eq!(context.test_revision.as_ref().unwrap().len(), 64);
+        std::fs::write(dir.join(test), "version: 2\nsteps: []\n").unwrap();
+        assert_ne!(context.test_revision, RunContext::new(&dir, test).test_revision);
+        assert_eq!(last["revisionMatches"], true);
+        assert_eq!(last["failureClass"], "unknown");
+        assert_eq!(read(&dir)["tests"][0]["last"]["revisionMatches"], false);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

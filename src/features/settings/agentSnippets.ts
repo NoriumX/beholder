@@ -6,7 +6,10 @@ export interface McpSnippet {
   code: string;
 }
 
+export type ClientProfile = "full" | "lab" | "reports";
+
 export interface SnippetInput {
+  profile?: ClientProfile;
   command: string;
   discoveryPath: string;
 }
@@ -16,9 +19,10 @@ export function tokenHandlingNote(discoveryPath: string): string {
 }
 
 export function buildMcpSnippets(input: SnippetInput): McpSnippet[] {
-  const { command } = input;
+  const { command, profile } = input;
+  const args = profile === "reports" ? ["--lab-read-only"] : profile === "lab" ? ["--lab-only"] : undefined;
   const mcpServers = JSON.stringify(
-    { mcpServers: { beholder: { command } } },
+    { mcpServers: { beholder: { command, args } } },
     null,
     2,
   );
@@ -34,7 +38,7 @@ export function buildMcpSnippets(input: SnippetInput): McpSnippet[] {
       id: "claude-code",
       label: "Claude Code",
       filename: ".mcp.json",
-      note: `Save as .mcp.json in the project root, or add the entry to ~/.claude.json. Equivalent CLI: claude mcp add beholder -- ${command}`,
+      note: "Save as .mcp.json in the project root, or add the entry to ~/.claude.json.",
       code: mcpServers,
     },
     {
@@ -55,7 +59,7 @@ export function buildMcpSnippets(input: SnippetInput): McpSnippet[] {
           mcp: {
             beholder: {
               type: "local",
-              command: [command],
+              command: [command, ...(args ?? [])],
               enabled: true,
             },
           },

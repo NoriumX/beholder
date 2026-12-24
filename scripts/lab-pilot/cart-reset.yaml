@@ -1,0 +1,5 @@
+name: Restore the cart
+mode: ensure
+steps:
+  - tap: one
+expect: {text.total: "Cart 1 / 50"}

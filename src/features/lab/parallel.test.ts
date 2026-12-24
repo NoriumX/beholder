@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Device } from "../../store/types";
-import { buildAssignments, planDevices } from "./parallel";
+import { buildAssignments, planDevices, suggestSuites } from "./parallel";
 import type { Lab, LabSuite } from "./types";
 
 const suites: LabSuite[] = [
@@ -78,6 +78,16 @@ describe("device plan", () => {
     expect(planDevices(lab, devices, selected, "absent", false).problem).toContain("does not exist");
     expect(planDevices(lab, devices, { ...selected, C: suites[0].file }, "", false).problem).toContain("No runnable");
     expect(planDevices(lab, devices, { C: suites[1].file }, "qa", false).problem).toContain("emulator");
+  });
+
+  it("previews independent suites only on idle emulators and rejects shared report paths", () => {
+    const overlap = { file: "suites/overlap.toml", scenarios: ["b.yaml"] };
+    const data = { ...lab, suites: [overlap, ...suites] };
+    expect(suggestSuites(data, devices, suites[0])).toEqual({ A: suites[0].file, B: suites[1].file });
+    expect(planDevices(data, devices, { A: suites[0].file, B: overlap.file }, "", false).problem).toContain("Shared test");
+    const busy = { serial: "A", matrix: null, row: "x", queue: [], step: 1, startedAt: 1 };
+    expect(suggestSuites({ ...data, running: busy }, devices, suites[1])).toEqual({ B: suites[1].file });
+    expect(suggestSuites(data, devices, { file: "empty", scenarios: [] })).toEqual({});
   });
 
   it("looks up each scenario cost once when balancing", () => {

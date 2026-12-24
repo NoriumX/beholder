@@ -150,13 +150,13 @@ mod tests {
     #[test]
     fn store_keeps_the_latest_screenshot_per_app_and_screen() {
         let dir = scratch("store");
-        store(&dir, "com.sfa.advisor", "HOME", &png_of(720, 1600, [1, 1, 1, 255])).unwrap();
-        store(&dir, "com.sfa.advisor", "HOME", &png_of(720, 1600, [2, 2, 2, 255])).unwrap();
+        store(&dir, "com.example.shop", "HOME", &png_of(720, 1600, [1, 1, 1, 255])).unwrap();
+        store(&dir, "com.example.shop", "HOME", &png_of(720, 1600, [2, 2, 2, 255])).unwrap();
         store(&dir, "com.other", "HOME", &png_of(720, 1600, [3, 3, 3, 255])).unwrap();
-        let saved = read(&dir, "com.sfa.advisor", "HOME").unwrap();
+        let saved = read(&dir, "com.example.shop", "HOME").unwrap();
         assert_eq!(size_of(&saved), (360, 800));
         assert_ne!(saved, read(&dir, "com.other", "HOME").unwrap());
-        assert!(read(&dir, "com.sfa.advisor", "CART").is_none());
+        assert!(read(&dir, "com.example.shop", "CART").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -164,9 +164,9 @@ mod tests {
     fn export_copies_the_screens_next_to_the_map() {
         let dir = scratch("export");
         store(&dir, "app", "HOME", &png_of(10, 20, [9, 9, 9, 255])).unwrap();
-        let map_path = dir.join("out").join("advisor.screenmap.json");
+        let map_path = dir.join("out").join("shop.screenmap.json");
         assert_eq!(export(&dir, "app", ["HOME", "CART"], &map_path).unwrap(), 1);
-        let copied = dir.join("out").join("advisor.screens").join(format!("{}.png", key("HOME")));
+        let copied = dir.join("out").join("shop.screens").join(format!("{}.png", key("HOME")));
         assert_eq!(std::fs::read(copied).unwrap(), read(&dir, "app", "HOME").unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }

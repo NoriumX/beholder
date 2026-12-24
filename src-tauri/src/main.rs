@@ -3,8 +3,14 @@
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some(bh_capture::guardian::FLAG) {
-        std::process::exit(beholder_lib::run_guardian(args));
+    match args.next().as_deref() {
+        Some(bh_capture::guardian::FLAG) => std::process::exit(beholder_lib::run_guardian(args)),
+        Some(beholder_lib::profile::FLAG) => {
+            if let Err(error) = beholder_lib::profile::run(args) {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        _ => beholder_lib::run(),
     }
-    beholder_lib::run()
 }

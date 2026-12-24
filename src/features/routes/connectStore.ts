@@ -39,7 +39,9 @@ interface ConnectState {
   step: ConnectStep;
   address: string;
   banner: string | null;
+  labEnvironment: string | null;
   open: () => void;
+  openForLab: (environment: string) => void;
   openTeammate: () => void;
   close: () => void;
   setAddress: (address: string) => void;
@@ -78,7 +80,7 @@ export const useConnect = create<ConnectState>((set, get) => {
 
   function move(step: ConnectStep) {
     run += 1;
-    set({ step });
+    set(step.kind === "closed" ? { step, labEnvironment: null } : { step });
   }
 
   async function discover(address: string) {
@@ -86,8 +88,13 @@ export const useConnect = create<ConnectState>((set, get) => {
     move({ kind: "detecting", address });
     const id = run;
     try {
-      const discovery = await invoke<DiscoveryResult>("discover_routes", { address });
+      const { labEnvironment } = get();
+      const result = await invoke<DiscoveryResult>("discover_routes",
+        labEnvironment === null ? { address } : { address, environment: labEnvironment });
       if (id !== run) return;
+      const discovery = labEnvironment === null ? result : {
+        ...result, files: result.files.filter((file) => file.id === labEnvironment),
+      };
       saveDiscoveryAddress(address);
       set({
         step: { kind: "found", discovery, selected: defaultSelection(discovery), connecting: false },
@@ -157,20 +164,24 @@ export const useConnect = create<ConnectState>((set, get) => {
     }
   }
 
+  function open(labEnvironment: string | null) {
+    const address = loadDiscoveryAddress();
+    useShare.getState().close();
+    set({ address, banner: null, step: CLOSED, labEnvironment });
+    void discover(address);
+  }
+
   return {
     step: CLOSED,
     address: loadDiscoveryAddress(),
     banner: null,
-    open: () => {
-      const address = loadDiscoveryAddress();
-      useShare.getState().close();
-      set({ address, banner: null, step: CLOSED });
-      void discover(address);
-    },
+    labEnvironment: null,
+    open: () => open(null),
+    openForLab: open,
     openTeammate: () => {
       useShare.getState().open();
       run += 1;
-      set({ banner: null, step: { kind: "teammate" } });
+      set({ banner: null, labEnvironment: null, step: { kind: "teammate" } });
     },
     close: () => {
       move(CLOSED);

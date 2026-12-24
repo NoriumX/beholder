@@ -69,6 +69,33 @@ beforeEach(() => {
 });
 
 describe("detecting", () => {
+  it("connects only the environment requested by Lab and keeps sibling files", async () => {
+    useConnect.getState().openForLab("staging");
+    expect(last("discover_routes").args).toMatchObject({ environment: "staging" });
+    last("discover_routes").resolve(discovery);
+    await flush();
+    expect(step()).toMatchObject({ kind: "found", selected: "staging" });
+    useConnect.getState().select("dev");
+    useConnect.getState().connect();
+    expect(last("connect_route_file").args).toEqual({ path: "/s/staging.json", replaces: [] });
+  });
+
+  it.each(["missing", "broken"])("never substitutes a running environment for a %s Lab target", async (id) => {
+    useConnect.getState().openForLab(id);
+    last("discover_routes").reject({ kind: "unreachable" });
+    await flush();
+    useConnect.getState().detect();
+    last("discover_routes").resolve(discovery);
+    await flush();
+    expect(step()).toMatchObject({ kind: "found", selected: null });
+    useConnect.getState().select("dev");
+    useConnect.getState().connect();
+    expect(backend.calls.every(({ cmd }) => cmd === "discover_routes")).toBe(true);
+    useConnect.getState().close();
+    await found();
+    expect(step()).toMatchObject({ kind: "found", selected: "dev" });
+  });
+
   it("queries the default address when none was used before", () => {
     useConnect.getState().open();
     expect(step()).toEqual({ kind: "detecting", address: "http://localhost:8090" });

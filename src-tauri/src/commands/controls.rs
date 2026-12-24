@@ -4,7 +4,19 @@ use bh_agent::tools::Action;
 use bh_device::ApkInstaller;
 use serde_json::{json, Value};
 use std::path::Path;
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Listener, Manager};
+
+struct ReportWindow(tokio::sync::watch::Receiver<bool>);
+
+impl ReportWindow {
+    async fn ready(&self) -> Result<(), String> {
+        let mut ready = self.0.clone();
+        tokio::time::timeout(std::time::Duration::from_secs(10), ready.wait_for(|v| *v))
+            .await.map_err(|_| "Lab is still starting. Open Beholder and retry.")?
+            .map_err(|_| "Lab window closed.")?;
+        Ok(())
+    }
+}
 
 const MOCKS_FILE: &str = "mocks.json";
 
@@ -17,6 +29,12 @@ fn change_mocks<T>(app: &tauri::AppHandle, state: &AppState, change: impl FnOnce
 }
 
 pub fn connect(app: &tauri::AppHandle) {
+    let (ready, window) = tokio::sync::watch::channel(false);
+    app.manage(ReportWindow(window));
+    app.listen("agent-lab-ready", move |_| {
+        ready.send_replace(true);
+    });
+    app.manage(lab::catalog::Proposals::default());
     let handle = app.clone();
     let Ok(dir) = app.path().app_local_data_dir() else {
         return;
@@ -34,7 +52,10 @@ pub fn connect(app: &tauri::AppHandle) {
         move |action, args| {
             let result = tauri::async_runtime::block_on(execute(&handle, action, args))?;
             let resource = match action {
-                Action::LabTest
+                Action::LabPropose
+                | Action::LabSuggest
+                | Action::LabRepair
+                | Action::LabTest
                 | Action::LabMatrix
                 | Action::LabRows
                 | Action::LabSuite
@@ -65,6 +86,28 @@ fn apk_path(dir: &Path, name: &str) -> Result<String, String> {
         return Err("APK is missing or is a symbolic link".into());
     }
     Ok(file.display().to_string())
+}
+
+async fn lab_report(app: &tauri::AppHandle, kind: &str, args: Value) -> Result<Value, String> {
+    app.state::<ReportWindow>().ready().await?;
+    let reply = format!("lab-report-{}", bh_agent::generate_token());
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let listener = app.once(reply.clone(), move |e| {
+        let _ = send.send(serde_json::from_str::<Value>(e.payload()).ok());
+    });
+    let result = async {
+        app.emit_to("main", "agent-lab-report", json!({"kind":kind,"args":args,"reply":reply}))
+            .map_err(|_| "Lab is unavailable")?;
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(15), receive)
+            .await.map_err(|_| "Lab report timed out. Open Beholder and retry.")?
+            .ok().flatten().ok_or("Invalid Lab response")?;
+        if let Some(error) = answer["error"].as_str() {
+            return Err(error.to_owned());
+        }
+        answer.get("report").cloned().ok_or_else(|| "No Lab report returned".into())
+    }.await;
+    app.unlisten(listener);
+    result
 }
 
 async fn execute(app: &tauri::AppHandle, op: Action, args: Value) -> Result<Value, String> {
@@ -296,6 +339,25 @@ async fn execute(app: &tauri::AppHandle, op: Action, args: Value) -> Result<Valu
         Action::Doctor => Ok(json!(
             doctor::run_doctor(state, app.clone(), serial.into()).await?
         )),
+        Action::Act => bh_agent::act::execute(store, args),
+        Action::LabCoverage => lab_report(app, "coverage", args).await,
+        Action::LabCompare => lab_report(app, "compare", args).await,
+        Action::LabAudit => lab_report(app, "audit", args).await,
+        Action::LabDiagnose => lab_report(app, "diagnose", args).await,
+        Action::LabImpact => lab_report(app, "impact", args).await,
+        Action::LabRepository => lab_report(app, "repository", args).await,
+        Action::LabRepair => {
+            let root = store.lab_path().ok_or("Configure [lab].dir first")?;
+            let source = lab_report(app, "repair", args).await?;
+            if source["dir"].as_str().map(std::path::Path::new) != Some(&root) || store.lab_path().as_ref() != Some(&root) {
+                return Err("Lab folder changed. Refresh coverage.".into());
+            }
+            app.state::<lab::catalog::Proposals>().handle(&root, op, source)
+        }
+        Action::LabContext | Action::LabValidate | Action::LabPropose | Action::LabDiscover | Action::LabSuggest => {
+            let root = store.lab_path().ok_or("Configure [lab].dir first")?;
+            app.state::<lab::catalog::Proposals>().handle(&root, op, args)
+        }
         Action::LabReady => Ok(json!(
             lab::lab_ready(state, agent, text("environment"), Some(serial.into())).await?
         )),
@@ -336,6 +398,18 @@ async fn execute(app: &tauri::AppHandle, op: Action, args: Value) -> Result<Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn early_reports_wait_for_the_listener_and_late_reports_do_not_miss_readiness() {
+        let (sender, receiver) = tokio::sync::watch::channel(false);
+        let window = ReportWindow(receiver);
+        let early = window.ready();
+        tokio::pin!(early);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(10), &mut early).await.is_err());
+        sender.send_replace(true);
+        early.await.unwrap();
+        window.ready().await.unwrap();
+    }
+
     #[test]
     fn installs_only_regular_apks_inside_the_download_directory() {
         let dir = std::env::temp_dir().join(bh_agent::generate_token());

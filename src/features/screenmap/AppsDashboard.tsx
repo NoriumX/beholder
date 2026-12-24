@@ -146,7 +146,7 @@ function SessionsTable({ sessions, now }: { sessions: SessionRow[]; now: number 
   );
 }
 
-export function AppsDashboard({ onOpen, now = Date.now() }: { onOpen: (app: string) => void; now?: number }) {
+export function AppsDashboard({ onOpen, now = Date.now(), imports }: { onOpen: (app: string) => void; now?: number; imports?: React.ReactNode }) {
   const recording = useRecording().data;
   const query = useScreenMapApps(recording);
   const setView = useTraffic((s) => s.setActiveView);
@@ -157,7 +157,8 @@ export function AppsDashboard({ onOpen, now = Date.now() }: { onOpen: (app: stri
       <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line pl-4 pr-2">
         <h1 className="text-[13px] font-semibold text-txt">Screen map</h1>
         {apps.length > 0 && <span className="min-w-0 truncate text-[12px] text-muted">{appsLabel(apps)}</span>}
-        <Button className="ml-auto" icon={FlaskConical} onClick={() => setView("lab")}>Open Lab</Button>
+        <span className="ml-auto flex shrink-0 items-center gap-2">{imports}</span>
+        <Button icon={FlaskConical} onClick={() => setView("lab")}>Open Lab</Button>
       </div>
       {query.error != null && <ErrorBox message={qError(query.error) ?? ""} className="m-2" />}
       {apps.length === 0 ? (

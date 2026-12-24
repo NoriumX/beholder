@@ -6,6 +6,49 @@ use bh_device::{
 const PEM: &str = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
 const OTHER: &str = "-----BEGIN CERTIFICATE-----\nZZZZ\n-----END CERTIFICATE-----\n";
 
+#[test]
+fn parallel_installs_stream_distinct_certs_with_the_same_filename() {
+    use bh_device::{CommandRunner, DeviceError, Output};
+
+    struct Streams(std::sync::Mutex<Vec<(String, Vec<u8>)>>);
+    impl CommandRunner for Streams {
+        fn run(&self, args: &[&str]) -> Result<Output, DeviceError> {
+            assert_ne!(args[2], "push", "shared host file");
+            Ok(Output {
+                stdout: "ok".into(),
+                stderr: String::new(),
+                success: true,
+            })
+        }
+
+        fn run_with_input(&self, args: &[&str], input: &[u8]) -> Result<Output, DeviceError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((args[1].into(), input.to_vec()));
+            self.run(args)
+        }
+    }
+
+    let runner = &Streams(Default::default());
+    let devices = [("emulator-5554", PEM), ("emulator-5556", OTHER)];
+    std::thread::scope(|scope| {
+        for (serial, pem) in devices {
+            scope.spawn(move || {
+                AdbDevice::new(runner, serial)
+                    .install_system_cert("abc.0", pem)
+                    .unwrap();
+            });
+        }
+    });
+    let mut received = runner.0.lock().unwrap();
+    received.sort();
+    assert_eq!(
+        *received,
+        devices.map(|(s, pem)| (s.into(), pem.as_bytes().to_vec()))
+    );
+}
+
 fn joined(runner: &FakeRunner) -> Vec<String> {
     runner
         .calls
@@ -40,7 +83,7 @@ fn su_mode_wraps_mount_commands() {
     runner.enqueue_fail("no such dir");
     runner.enqueue_ok("");
     runner.enqueue_ok("");
-    runner.enqueue_ok("1 file pushed");
+    runner.enqueue_ok("");
     for _ in 0..6 {
         runner.enqueue_ok("");
     }
@@ -72,7 +115,7 @@ fn su_mode_fails_when_the_apex_store_misses_the_certificate() {
     runner.enqueue_fail("no such dir");
     runner.enqueue_ok("");
     runner.enqueue_ok("");
-    runner.enqueue_ok("1 file pushed");
+    runner.enqueue_ok("");
     for _ in 0..6 {
         runner.enqueue_ok("");
     }
@@ -291,7 +334,7 @@ fn phone_install_as_adb_root_requires_the_apex_entry() {
     runner.enqueue_fail("no such dir");
     runner.enqueue_ok("");
     runner.enqueue_ok("");
-    runner.enqueue_ok("1 file pushed");
+    runner.enqueue_ok("");
     for _ in 0..8 {
         runner.enqueue_ok("");
     }

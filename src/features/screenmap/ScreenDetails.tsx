@@ -4,6 +4,9 @@ import { toast } from "../../components/ui/toast";
 import { useScreenRequests, useScreenshot } from "../../queries/screenmap";
 import { useTraffic } from "../../store/traffic";
 import { ElementMap } from "./ElementMap";
+import type { ScreenChecks } from "./labChecks";
+import type { RouteChecks } from "./navigation";
+import type { NextScreen } from "./testPath";
 import { leadsTo, plural, relativeTime, stepsText, tappedElements } from "./summary";
 import type { Screen, ScreenElement, ScreenMap } from "./types";
 
@@ -83,6 +86,10 @@ async function copySteps(steps: string[]) {
 export function ScreenDetails({
   map,
   screen,
+  evidence,
+  routes,
+  pathCases,
+  onExtend,
   steps,
   now = Date.now(),
   live = false,
@@ -91,12 +98,17 @@ export function ScreenDetails({
 }: {
   map: ScreenMap;
   screen: Screen;
+  evidence?: ScreenChecks;
+  routes?: RouteChecks;
+  pathCases?: string[];
+  onExtend?: (next: NextScreen) => void;
   steps: string[] | undefined;
   now?: number;
   live?: boolean;
   onCreate?: () => void;
   onClose?: () => void;
 }) {
+  const outgoing = [...(routes ?? [])].filter(([edge]) => edge.from === screen.name);
   const requests = useScreenRequests(map.app, screen.name, live).data ?? [];
   const openRequests = useTraffic((s) => s.openScreenRequests);
   const tapped = screen.elements.filter((e) => e.taps > 0).sort((a, b) => b.taps - a.taps || a.id.localeCompare(b.id));
@@ -128,6 +140,49 @@ export function ScreenDetails({
         )}
       </div>
       <div className="anim-view-enter flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-3 py-3">
+        {(pathCases || outgoing.length > 0) && (
+          <section aria-label="Route evidence" className="space-y-2 text-[12px]">
+            <Heading>Route evidence</Heading>
+            {pathCases && (pathCases.length ? (
+              <p className="break-words"><span className="font-medium text-ok">From launch</span> · {pathCases.join(" · ")}</p>
+            ) : <p className="text-warn">No single case verifies the highlighted path from launch.</p>)}
+            {outgoing.map(([edge, cases]) => {
+              const next = map.screens.find((s) => s.name === edge.to);
+              return (
+                <div key={edge.to} className="rounded-lg bg-surface-2 px-2.5 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="break-words font-medium">→ {edge.to}</span>
+                    {cases.size ? <span className="shrink-0 text-ok">Checked</span> : <span className="shrink-0 text-warn">Needs test</span>}
+                  </div>
+                  {[...cases].map(([id, names]) => (
+                    <p key={id} className="mt-1 break-all text-muted"><code className="text-txt">{id}</code> · {[...names].join(" · ")}</p>
+                  ))}
+                  {!cases.size && onExtend && next && (
+                    <Button className="mt-2 w-full" size="sm" icon={FlaskConical}
+                      onClick={() => onExtend({ screen: next, tap: edge.via.length === 1 ? edge.via[0].element : null })}>
+                      Draft test for this transition
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        )}
+        {evidence && (
+          <section aria-label="Lab checks">
+            <Heading>Lab checks</Heading>
+            {evidence.checks.length === 0 && <p className="text-[12px] text-muted">No passing checks match a unique ID here.</p>}
+            {evidence.checks.map(({ id, kind, cases }) => (
+              <div key={kind + id} className="mb-1.5 rounded-lg bg-surface-2 px-2.5 py-2 text-[12px]">
+                <div className="flex items-baseline gap-2">
+                  <span className="font-medium text-accent">{kind}</span>
+                  <code className="break-all">{id}</code>
+                </div>
+                <p className="mt-1 break-words text-muted">{[...cases].join(" · ")}</p>
+              </div>
+            ))}
+          </section>
+        )}
         <div className="flex gap-3">
           <Shot app={map.app} screen={screen} />
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -145,6 +200,18 @@ export function ScreenDetails({
           >
             {requests.length === 0 ? "No requests made here" : `Open ${plural(requests.length, "request")} made here`}
           </Button>
+        )}
+        {!!screen.readOnlyIds?.length && (
+          <section aria-label="Read-only IDs">
+            <Heading>Read-only IDs</Heading>
+            <ul className="flex flex-wrap gap-1.5">
+              {screen.readOnlyIds.map((id) => (
+                <li key={id} title={id} className="max-w-full truncate rounded-full bg-accent/10 px-2 py-0.5 font-mono text-[11px] text-accent">
+                  {id}
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
         <section aria-label="Tapped here">
           <Heading>Tapped here</Heading>

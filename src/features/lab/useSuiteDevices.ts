@@ -7,7 +7,7 @@ import { useRunLab, useRunLabParallel, useStopLab } from "../../queries/lab";
 import { useTraffic } from "../../store/traffic";
 import { useEmulatorBatch } from "../emulators/provision";
 import type { DeviceRow } from "./DeviceList";
-import { planDevices } from "./parallel";
+import { planDevices, suggestSuites } from "./parallel";
 import { useLabSession } from "./setupStore";
 import { isBusyOn, scenarioMs, testName } from "./summary";
 import type { Lab, LabEnvironment, LabSuite } from "./types";
@@ -32,6 +32,7 @@ export function useSuiteDevices(lab: Lab, suite: LabSuite, env: LabEnvironment |
   const configured = avds.data?.find((a) => a.running && a.name === env?.avd);
   const fallback = env?.avd ? configured?.serial : target ?? (devices.length === 1 && devices[0].is_emulator ? devices[0].serial : null);
   const choices: Choices = selection ?? (fallback && !runs.length && devices.some((d) => d.serial === fallback) ? { [fallback]: suite.file } : {});
+  const suggested = suggestSuites(lab, devices, suite);
   const selected = Object.values(choices).filter(Boolean).length;
   const pending = run.isPending || checking || boot.isPending;
   const environment = env?.file ?? "";
@@ -52,7 +53,7 @@ export function useSuiteDevices(lab: Lab, suite: LabSuite, env: LabEnvironment |
     };
   });
   for (const r of runs) {
-    if (r.done && r.suite !== suite.file) continue;
+    if (r.done && !r.suite) continue;
     const serial = r.device || r.serial || "";
     let row = rows.find((d) => d.serial === serial);
     if (!row) {
@@ -119,5 +120,6 @@ export function useSuiteDevices(lab: Lab, suite: LabSuite, env: LabEnvironment |
     deviceError: qError(adb.error), refreshing: adb.isFetching || avds.isFetching, refresh,
     provisioning: batch.busy, launchError: batch.error, stopping: stop.isPending, bootName,
     choose, clear: () => setSelection({}), add, start, startConfigured, stopRuns,
+    suggestedCount: Object.keys(suggested).length, assignSuites: () => setSelection(suggested),
   };
 }

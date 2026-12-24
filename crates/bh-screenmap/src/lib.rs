@@ -8,7 +8,7 @@ pub mod ui;
 use bh_core::types::HttpRequest;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -16,6 +16,8 @@ use thiserror::Error;
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     TestId,
+    #[serde(skip)]
+    ReadOnlyId,
     Desc,
     Text,
 }
@@ -100,6 +102,8 @@ pub struct Screen {
     pub first_seen: u64,
     pub last_seen: u64,
     pub elements: Vec<Element>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub read_only_ids: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unresolved: Vec<[f32; 2]>,
 }
@@ -147,6 +151,7 @@ pub enum Event {
     Screen { time: f64, name: String },
     Tap { time: f64, element: Seen },
     Miss { time: f64, x: f32, y: f32 },
+    Unlocated { time: f64 },
     Snapshot { time: f64, elements: Vec<Seen> },
 }
 
@@ -156,6 +161,7 @@ impl Event {
             Event::Restart { time }
             | Event::Screen { time, .. }
             | Event::Tap { time, .. }
+            | Event::Unlocated { time }
             | Event::Miss { time, .. }
             | Event::Snapshot { time, .. } => *time,
         }
@@ -166,7 +172,7 @@ impl Event {
             Event::Restart { .. } => 0,
             Event::Screen { .. } => 1,
             Event::Snapshot { .. } => 2,
-            Event::Tap { .. } | Event::Miss { .. } => 3,
+            Event::Tap { .. } | Event::Miss { .. } | Event::Unlocated { .. } => 3,
         }
     }
 }
@@ -187,7 +193,7 @@ pub struct Saved {
 const VERSION: u32 = 2;
 const SUFFIX: &str = ".screenmap.json";
 const VIA_WINDOW_MS: f64 = 10_000.0;
-const GAP_MS: f64 = 60_000.0;
+pub const GAP_MS: f64 = 60_000.0;
 const UNRESOLVED_CAP: usize = 20;
 pub const PROVISIONAL: &str = "(no screen view)";
 
@@ -213,12 +219,17 @@ struct ScreenEntry {
     first_seen: u64,
     last_seen: u64,
     elements: BTreeMap<(Kind, String), ElementEntry>,
+    read_only_ids: BTreeSet<String>,
     unresolved: Vec<[f32; 2]>,
 }
 
 impl ScreenEntry {
     fn note(&mut self, elements: &[Seen]) {
         for element in elements {
+            if element.kind == Kind::ReadOnlyId {
+                self.read_only_ids.insert(element.id.clone());
+                continue;
+            }
             let held = self.elements.entry((element.kind, element.id.clone())).or_default();
             held.bounds = Some(element.bounds);
         }
@@ -273,6 +284,7 @@ impl Accumulator {
                 (a, b) => a.min(b),
             };
             entry.last_seen = entry.last_seen.max(screen.last_seen);
+            entry.read_only_ids.extend(screen.read_only_ids);
             for element in screen.elements {
                 let held = entry.elements.entry((element.kind, element.id)).or_default();
                 held.taps = combine(sum, held.taps, element.taps);
@@ -306,6 +318,9 @@ impl Accumulator {
                 visits: entry.visits,
                 first_seen: entry.first_seen,
                 last_seen: entry.last_seen,
+                read_only_ids: entry.read_only_ids.into_iter()
+                    .filter(|id| !entry.elements.contains_key(&(Kind::TestId, id.clone())))
+                    .collect(),
                 elements: entry
                     .elements
                     .into_iter()
@@ -349,14 +364,29 @@ pub fn kept(signals: Vec<(f64, String)>, ignore: &[String]) -> Vec<(f64, String)
     signals.into_iter().filter(|(_, name)| !ignore.iter().any(|ignored| ignored.trim() == name)).collect()
 }
 
+#[derive(Default)]
+pub struct SignalBatch {
+    pub views: Vec<(f64, String)>,
+    pub single_session: Option<i64>,
+}
+
 pub fn signals(request: &HttpRequest, rule: &SignalRule) -> Vec<(f64, String)> {
-    let mut signals = Vec::new();
+    signal_batch(request, rule).map_or_else(Vec::new, |batch| batch.views)
+}
+
+pub fn signal_batch(request: &HttpRequest, rule: &SignalRule) -> Option<SignalBatch> {
     if !is_signal(request, rule) {
-        return signals;
+        return None;
     }
-    let Some(body) = request.body.as_ref() else { return signals };
-    let Ok(body) = serde_json::from_str::<Value>(&body.text) else { return signals };
-    let Some(items) = lookup(&body, &rule.events).and_then(Value::as_array) else { return signals };
+    let mut batch = SignalBatch::default();
+    let Some(body) = request.body.as_ref() else { return Some(batch) };
+    let Ok(data) = serde_json::from_str::<Value>(&body.text) else { return Some(batch) };
+    let Some(items) = lookup(&data, &rule.events).and_then(Value::as_array) else { return Some(batch) };
+    if let [item] = items.as_slice() {
+        if !body.truncated {
+            batch.single_session = lookup(item, &rule.session_field).and_then(Value::as_i64).filter(|id| *id > 0);
+        }
+    }
     for item in items {
         if lookup(item, &rule.type_field).and_then(Value::as_str) != Some(rule.type_value.as_str()) {
             continue;
@@ -365,11 +395,11 @@ pub fn signals(request: &HttpRequest, rule: &SignalRule) -> Vec<(f64, String)> {
         let time = lookup(item, &rule.time_field).and_then(Value::as_f64);
         if let (Some(name), Some(time)) = (name, time) {
             if !name.is_empty() {
-                signals.push((time, name.to_string()));
+                batch.views.push((time, name.to_string()));
             }
         }
     }
-    signals
+    Some(batch)
 }
 
 pub fn app_sessions(request: &HttpRequest, rule: &SignalRule) -> Vec<(f64, i64)> {
@@ -416,24 +446,34 @@ fn belongs(map: &Accumulator, known: Option<&ScreenMap>, current: Option<&str>, 
 }
 
 pub fn recognize(known: &ScreenMap, elements: &[Seen]) -> Option<String> {
+    match best_matches(known, elements).as_slice() {
+        [name] => Some(name.to_string()),
+        _ => None,
+    }
+}
+
+fn best_matches<'a>(known: &'a ScreenMap, elements: &[Seen]) -> Vec<&'a str> {
     let ids = own_ids(elements);
     if ids.len() < 2 {
-        return None;
+        return Vec::new();
     }
-    known
-        .screens
-        .iter()
-        .filter(|screen| screen.name != PROVISIONAL)
-        .map(|screen| {
-            let shared = ids
-                .iter()
-                .filter(|id| screen.elements.iter().any(|element| element.kind == Kind::TestId && element.id == **id))
-                .count();
-            (shared, screen)
-        })
-        .filter(|(shared, _)| *shared >= 2 && *shared as f32 >= ids.len() as f32 * RECOGNIZE_SHARE)
-        .max_by_key(|(shared, _)| *shared)
-        .map(|(_, screen)| screen.name.clone())
+    let mut best = 2;
+    let mut matches = Vec::new();
+    for screen in known.screens.iter().filter(|screen| screen.name != PROVISIONAL) {
+        let shared = ids
+            .iter()
+            .filter(|id| screen.elements.iter().any(|element| element.kind == Kind::TestId && element.id == **id))
+            .count();
+        if shared < best || (shared as f32) < ids.len() as f32 * RECOGNIZE_SHARE {
+            continue;
+        }
+        if shared > best {
+            matches.clear();
+            best = shared;
+        }
+        matches.push(screen.name.as_str());
+    }
+    matches
 }
 
 pub fn latest_screen(request: &HttpRequest, rule: &SignalRule) -> Option<String> {
@@ -472,13 +512,16 @@ fn observe_with(events: &[Event], app: &str, session: &SessionInfo, known: Optio
             Event::Snapshot { time, elements } if *time <= first.time() => Some(elements),
             _ => None,
         })?;
-        known
-            .and_then(|known| recognize(known, shown))
-            .or_else(|| {
+        let matches = known.map(|map| best_matches(map, shown)).unwrap_or_default();
+        let name = match matches.as_slice() {
+            [name] => name.to_string(),
+            [] => {
                 let learned = (learn && named).then(|| observe_with(events, app, session, None, false))?;
-                recognize(&learned, shown)
-            })
-            .map(|name| (first.time(), name))
+                recognize(&learned, shown)?
+            }
+            _ => return None,
+        };
+        Some((first.time(), name))
     });
     if let Some((at, name)) = recognized {
         map.screens.entry(name.clone()).or_default().visits += 1;
@@ -539,6 +582,9 @@ fn observe_with(events: &[Event], app: &str, session: &SessionInfo, known: Optio
                 let entry = screen.elements.entry((element.kind, element.id.clone())).or_default();
                 entry.taps += 1;
                 entry.bounds = Some(element.bounds);
+            }
+            Event::Unlocated { .. } => {
+                last_tap = None;
             }
             Event::Miss { time, x, y } => {
                 settle(&mut map, current.as_deref(), &mut held);

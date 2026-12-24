@@ -60,30 +60,77 @@ pub fn resolve(store: &AgentStore, serial: &str, app: &str, vars: &Value) -> Res
     Ok(Value::Object(out))
 }
 
-pub fn requests_since(store: &AgentStore, from_ms: f64, serial: Option<&str>) -> Vec<(f64, String)> {
-    let query = ReqQuery { status: StatusFilter::All, search: None, host: None, since_id: 0, limit: 2000, serial: serial.map(String::from) };
-    let mut out: Vec<(f64, String)> = store
-        .query_requests(&query)
-        .iter()
-        .filter(|e| e.request.started_at >= from_ms)
-        .map(|e| {
-            let status = e.response.as_ref().map_or_else(|| e.error.clone().unwrap_or_else(|| "pending".into()), |r| r.status.to_string());
-            (e.request.started_at, format!("{} {} {status}", e.request.method, e.request.path))
-        })
-        .collect();
-    out.sort_by(|a, b| a.0.total_cmp(&b.0));
-    out
+pub fn attach_traffic(store: &AgentStore, run: &mut Value, serial: Option<&str>, app: Option<&str>, from_ms: f64, to_ms: f64) {
+    let Some(serial) = serial.filter(|s| !s.is_empty()) else { return };
+    if run["device"].as_str().is_some_and(|device| device != serial) {
+        return;
+    }
+    let query = ReqQuery { status: StatusFilter::All, search: None, host: None, since_id: 0, limit: 2000, serial: Some(serial.into()) };
+    let options = store.screenmap_options();
+    let matching = options.app.is_empty() || Some(options.app.as_str()) == app;
+    let mut requests = Vec::new();
+    let mut screens = Vec::new();
+    let mut previous = None;
+    let mut segment = 0;
+    let scoped = run["device"] == serial && app.is_some_and(|app| !app.is_empty());
+    let mut exchanges = store.query_requests(&query);
+    if exchanges.len() == query.limit && exchanges.iter().all(|e| e.request.started_at >= from_ms) {
+        run["trafficTruncated"] = json!(true);
+    }
+    exchanges.reverse();
+    exchanges.sort_by(|a, b| a.request.started_at.total_cmp(&b.request.started_at));
+    for exchange in exchanges {
+        let request = exchange.request;
+        let at = request.started_at;
+        if !(from_ms..=to_ms).contains(&at) {
+            continue;
+        }
+        let status = exchange.response.map_or_else(|| exchange.error.unwrap_or_else(|| "pending".into()), |r| r.status.to_string());
+        requests.push((at, format!("{} {} {status}", request.method, request.path)));
+        if !matching {
+            continue;
+        }
+        let Some(batch) = bh_screenmap::signal_batch(&request, &options.rule) else { continue };
+        let views = bh_screenmap::kept(batch.views, &options.ignore);
+        let sequence = match (scoped, batch.single_session, views.as_slice()) {
+            (true, Some(session), [(time, _)]) if *time > 0.0 => {
+                if !previous.is_some_and(|(id, last, received)| {
+                    id == session && *time > last && *time - last <= bh_screenmap::GAP_MS && at > received
+                }) {
+                    segment += 1;
+                }
+                previous = Some((session, *time, at));
+                Some(segment)
+            }
+            _ => {
+                previous = None;
+                None
+            }
+        };
+        screens.extend(views.into_iter().map(|(_, name)| (at, (name, sequence))));
+    }
+    attach_requests(run, &requests);
+    for_step(run, &screens, |step, views| {
+        step["screens"] = json!(views.iter().map(|(name, _)| name).collect::<Vec<_>>());
+        if let [(_, Some(segment))] = views {
+            step["screenSegment"] = json!(segment);
+        }
+    });
 }
 
 pub fn attach_requests(run: &mut Value, requests: &[(f64, String)]) {
+    for_step(run, requests, |step, lines| step["requests"] = json!(lines));
+}
+
+fn for_step<T>(run: &mut Value, events: &[(f64, T)], mut attach: impl FnMut(&mut Value, &[&T])) {
     let end = run["startedAt"].as_f64().unwrap_or(0.0) + run["durationMs"].as_f64().unwrap_or(0.0);
     let Some(steps) = run["steps"].as_array_mut() else { return };
     let starts: Vec<f64> = steps.iter().map(|s| s["startedAt"].as_f64().unwrap_or(f64::MAX)).collect();
     for (i, step) in steps.iter_mut().enumerate() {
-        let to = starts.get(i + 1).copied().unwrap_or(end).max(starts[i]);
-        let inside: Vec<&String> = requests.iter().filter(|(at, _)| *at >= starts[i] && (*at < to || (i + 1 == starts.len() && *at <= to))).map(|(_, r)| r).collect();
+        let to = starts.get(i + 1).copied().unwrap_or(end).min(end);
+        let inside: Vec<_> = events.iter().filter(|(at, _)| *at >= starts[i] && (*at < to || (i + 1 == starts.len() && *at <= to))).map(|(_, r)| r).collect();
         if !inside.is_empty() {
-            step["requests"] = json!(inside);
+            attach(step, &inside);
         }
     }
 }
@@ -122,6 +169,69 @@ mod tests {
         assert_eq!(run["steps"][0]["requests"], json!(["GET /a 200"]));
         assert_eq!(run["steps"][1]["requests"], json!(["POST /orders 403", "GET /b 200"]));
         assert_eq!(run["steps"][2]["requests"], json!(["GET /c 200"]));
+    }
+
+    #[test]
+    fn lab_links_screen_signals_by_arrival_on_the_selected_device_only() {
+        let store = store();
+        store.set_screenmap_options(|| bh_screenmap::Options {
+            app: "dev.sample".into(), ignore: vec!["Ignore".into()], ..Default::default()
+        });
+        for (id, serial, at, name) in [(1, "one", 9., "Old"), (2, "two", 13., "Other"), (3, "one", 15., "Review"), (4, "one", 16., "Ignore"), (5, "one", 19., "Late")] {
+            let text = json!({"events":[{"event_type":"screen_viewed","time":4000,"event_properties":{"title":name}}]}).to_string();
+            let request = HttpRequest {
+                method: "POST".into(), host: "api2.amplitude.com".into(), path: "/2/httpapi".into(),
+                url: "https://api2.amplitude.com/2/httpapi?private".into(), headers: vec![], started_at: at, routed: Default::default(),
+                body: Some(BodyCapture { mime: None, size: 0, wire_size: None, truncated: false, text, is_binary: false, data_b64: None }),
+            };
+            store.tag_exchange(id, serial);
+            store.ingest_traffic(&TrafficEvent::ExchangeStarted { id, request });
+        }
+        let report = json!({"device":"one","startedAt":8,"durationMs":12,"steps":[{"startedAt":8},{"startedAt":15}]});
+        let audit = |serial, app| {
+            let mut run = report.clone();
+            attach_traffic(&store, &mut run, serial, Some(app), 10., 18.);
+            run
+        };
+        let run = audit(Some("one"), "dev.sample");
+        assert_eq!(run["steps"][0], report["steps"][0]);
+        assert_eq!(run["steps"][1]["screens"], json!(["Review"]));
+        assert_eq!(run["steps"][1]["requests"], json!(["POST /2/httpapi pending", "POST /2/httpapi pending"]));
+        assert!(audit(Some("one"), "dev.other")["steps"][1]["screens"].is_null());
+        assert_eq!(audit(None, "dev.sample"), report);
+        assert_eq!(audit(Some("two"), "dev.sample"), report);
+    }
+
+    #[test]
+    fn navigation_requires_individual_ordered_signals_in_one_device_session() {
+        let store = store();
+        store.set_screenmap_options(|| bh_screenmap::Options { ignore: vec!["Hidden".into()], ..Default::default() });
+        let view = |name: &str, time: u64, session: i64| json!({
+            "event_type":"screen_viewed", "time":time, "session_id":session, "event_properties":{"title":name}
+        });
+        let events = [
+            vec![view("A", 1, 123456)], vec![view("B", 2, 123456)], vec![view("C", 3, 987654)],
+            vec![view("B", 2, 987654)], vec![view("Hidden", 3, 987654)], vec![view("A", 4, 987654)],
+            vec![view("B", 5, 987654), view("C", 6, 987654)], vec![view("A", 7, 987654)],
+            vec![view("B", 8, -1)], vec![view("C", 9, 987654)], vec![view("A", 70000, 987654)],
+        ];
+        let steps: Vec<_> = (0..events.len()).map(|i| json!({"startedAt":i})).collect();
+        for (i, batch) in events.into_iter().enumerate() {
+            let request = HttpRequest {
+                method: "POST".into(), host: "api2.amplitude.com".into(), path: "/2/httpapi".into(),
+                url: String::new(), headers: vec![], started_at: i as f64, routed: Default::default(),
+                body: Some(BodyCapture::from_bytes(json!({"events":batch}).to_string().as_bytes(), None, 4096)),
+            };
+            store.tag_exchange(i as u64 + 1, "one");
+            store.ingest_traffic(&TrafficEvent::ExchangeStarted { id: i as u64 + 1, request });
+        }
+        let mut run = json!({"device":"one","startedAt":0,"durationMs":12,"steps":steps});
+        attach_traffic(&store, &mut run, Some("one"), Some("dev.sample"), 0., 12.);
+        let segments: Vec<_> = run["steps"].as_array().unwrap().iter().map(|s| &s["screenSegment"]).collect();
+        assert_eq!(json!(segments), json!([1,1,2,3,null,4,null,5,null,6,7]));
+        assert_eq!(run["steps"][6]["screens"], json!(["B","C"]));
+        assert!(!run.to_string().contains("123456"));
+        assert!(!run.to_string().contains("987654"));
     }
 
     #[test]

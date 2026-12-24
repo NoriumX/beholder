@@ -6,6 +6,20 @@ Start a device capture, open **Screen map** (Cmd/Ctrl+9) and select **Start mapp
 
 Mapping continues while you switch views. Use **Stop mapping** in the view or the top bar to finish without interrupting network capture. Stopping or restarting capture ends mapping. While mapping is off, the recorder skips signal parsing, screenshots, touch monitoring and hierarchy reads.
 
+## Import an external crawl
+
+Choose **Import crawl.json** in Screen map and select an existing apksim report. Keep the local `screens` and `sweep` folders alongside the file for image evidence. The report opens in a read-only workspace for the current session. Beholder does not start apksim, execute reproduction commands or merge an imported walk into a recorded Android session.
+
+Select a screen to inspect its actions and findings. Multiple actions that stay on the same screen appear separately. The crawl summary distinguishes planned conditions from recorded checks and shows reported skips. A missing result needs review even when there are zero findings. Missing images and unresolved transitions can limit coverage.
+
+**Partial evidence** flags warnings, missing check counts and unavailable image files. The image count covers unique references across screens and findings. An explicitly interrupted report can open with just its screens. In that case navigation remains unknown. A report without an interruption marker still needs an edges list.
+
+### Android compatibility
+
+Use the Android emulator for interactive Lab tests. The local compatibility check used apksim 0.99.0 with Argent 0.39.0 on a synthetic app. In both loopback and emulator serial modes, the first text check passed, the tap failed and the final check was skipped. The ADB bridge closed reverse forwarding. Timing a partial read cannot establish end-to-end Lab performance.
+
+To qualify a different runtime version, run the same three-step Argent test on an isolated fixture. Verify that the target received a single input and that the expected screen, receipt and SQLite change agree. Keep the result separate from Android. Never retry an uncertain action through another controller.
+
 ## What it records
 
 - **Screens** come from a *signal*: the analytics request that reports screen views
@@ -21,12 +35,35 @@ By default the signal is Amplitude's `POST api2.amplitude.com/2/httpapi`: every 
 - A visit is a change of screen name; a transition is each pair of consecutive different screens
 - A tap belongs to the screen of the last signal before it
 - Restarting the app does not create a transition
+- When a snapshot matches multiple known screens equally well, shared controls cannot identify the stage. Wait for a screen signal or capture a distinguishing control.
 
 The signal rule and `app` used for screenshots are read when Beholder starts: restart it after editing `[screenmap]`.
 
 ## Apps dashboard
 
 The view opens on a dashboard: one card per mapped app with screenshot thumbnails, its screens, transitions, elements tapped and sessions, and a **Recording now** mark on the app being captured. Below it, **Recent sessions** lists when each capture ran, its app and device, and what it added. A card opens the map of that app, and the map has a way back.
+
+## Lab checks
+
+Open a saved app and choose **Lab checks**. The canvas compares the latest result for each case in the configured Lab with visited screens in this app. Select a node to see the matching IDs and cases. Choose **without checks** to find gaps, then use the search arrows to move through them.
+
+- **Value checked** means a passing case verified the value of a unique test ID with an equality assertion.
+- **Visibility only** means a passing case waited for a unique ID to appear.
+- **No checks** means neither matched. Unvisited and unnamed screens stay outside these counts.
+
+Failed, blocked, active and outdated cases do not contribute. **Shared IDs** appear on multiple visited screens. **Unmapped** IDs are absent from named visits. Neither group earns credit. The comparison uses the latest result per case, without a history or build comparison. Enabling this view leaves recording and device state unchanged.
+
+### Transition coverage
+
+**Lab checks** also marks each recorded direction as **Checked** or **Needs test**. Select the source screen to see the control and passing cases. Choose **route gaps** to focus on source screens with missing checks. **Draft test for this transition** opens the existing test editor for review. Creating a draft leaves the device untouched.
+
+A checked transition requires two consecutive screen signals in one eligible [Lab segment](./lab-catalog), exactly one passing tap on a unique source test ID and a passing visibility or value check on a unique destination ID. The check may precede the destination signal when the UI renders first. It must follow the tap and precede the next interaction and any subsequent screen. If the map recorded specific controls for this direction, the tap must match one of them. A batch of multiple screens, missing session ID, restart, skipped action or combined report cannot establish the transition. Declared links without recorded visits stay outside the count. A driver tap can verify a transition without increasing the map's physical touch count.
+
+Select a destination to see which cases verified the highlighted path **From launch**. Each contributing case must have covered the entire ordered path in one run. Individual transitions can pass in different cases while the path still needs a test. **Incomplete paths** lists destinations at least two transitions from launch whose highlighted path lacks a single passing case. When Lab checks are on, the draft editor fills missing taps only when a single verified control is available for that direction. Choose a control for unresolved steps or explicitly mark a transition as automatic. Older reports with screen names alone retain their ID checks. Rerun with capture enabled to collect navigation evidence.
+
+New Android snapshots keep unqualified test IDs from non-clickable views under **Read-only IDs**. The map stores only these identifiers for checks, without their text or bounds. In **Create test from map**, select a read-only ID to fill **Wait until visible**. Enter **Expected text** to verify its value. These IDs do not count toward tap coverage or identify a screen by themselves. If a later snapshot shows the same ID on a clickable control on that screen, the map keeps one interactive entry.
+
+Older maps load without these IDs. Revisit the screen while mapping to collect them. Older readers that reject unknown fields may reject a map containing `readOnlyIds`.
 
 ## The map
 
@@ -93,7 +130,7 @@ The screenshots show whatever was on screen, real data included: keep that folde
 - A tap is never resolved to an element that covers more than half the screen. It is kept as a tap with no element, up to the 20 most recent per screen, and names no transition
 - A snapshot taken within 10 seconds after a tap belongs to the screen that tap opened, when its screen view arrives in that time
 - A snapshot takes a few seconds. A tap that lands before the snapshot of the previous touch is ready counts only when the next snapshot still shows the same element under it; otherwise it is kept as a tap with no element
-- Screen map reads touch events from the emulator. It can see Argent taps but misses taps injected with `adb shell input tap`
+- Screen map reads touch events from the emulator. Gestures injected by a driver or by `adb shell input tap` can bypass `getevent`. A screen signal can still establish a transition without a known tap.
 - Android can omit unchanged coordinates. If capture starts between taps in the same spot, the map may miss the first taps until it has seen both axes. Tap a different point inside the same control to refresh both coordinates. Use Lab's assertions to verify the result
 - A new app session id in the analytics events means the app restarted: the screen before it gets no transition to the screen after it
 - When the content changes and no screen view arrives, Beholder compares the `testID` elements with the ones known for the current screen. If most are new and they match a saved screen, it enters that screen and names the tap that opened it. If they match nothing, it treats them as a dialog or sheet: its elements and taps are not added to the screen below

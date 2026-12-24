@@ -1,6 +1,9 @@
+import { CrawlImport } from "./CrawlImport";
+import { CrawlMap } from "./CrawlMap";
+import type { Crawl } from "./crawl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronLeft, ChevronUp, Save, Search, Trash2, Waypoints } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronUp, FlaskConical, Save, Search, Trash2, Waypoints } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { ErrorBox } from "../../components/ui/ErrorBox";
@@ -10,15 +13,18 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { toast } from "../../components/ui/toast";
 import { invoke, pickScreenMapDestination } from "../../lib/tauri";
 import { qError } from "../../lib/query";
+import { useLab } from "../../queries/lab";
 import { screenmapAppsQueryKey, screenmapQueryKey, useRecording, useScreenMap } from "../../queries/screenmap";
 import { AppsDashboard, LiveDot } from "./AppsDashboard";
+import { launchGaps, routeDraft } from "./navigation";
+import { labChecks } from "./labChecks";
 import { MappingControl } from "./MappingControl";
 import { MapTestDialog } from "./MapTestDialog";
 import { ScreenDetails } from "./ScreenDetails";
 import { ScreenGraph } from "./ScreenGraph";
 import { saveScreenMap } from "./save";
 import { appLabel, countsLabel, mapCounts, matchesFilter, plural } from "./summary";
-import { matchesSearch, testPath, type Draft } from "./testPath";
+import { extendPath, matchesSearch, testPath, type Draft } from "./testPath";
 import type { MapFilter } from "./types";
 
 const FILTERS = [
@@ -55,6 +61,9 @@ export function AppMap({ app, onBack }: { app: string; onBack: () => void }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<MapFilter>("all");
   const [search, setSearch] = useState("");
+  const [showLab, setShowLab] = useState(false);
+  const [gaps, setGaps] = useState<"screens" | "routes" | "paths" | null>(null);
+  const lab = useLab(true, showLab);
   const [draft, setDraft] = useState<Draft | null>(null);
   const closeBuilder = useCallback(() => setDraft(null), []);
   const [saving, setSaving] = useState(false);
@@ -62,13 +71,30 @@ export function AppMap({ app, onBack }: { app: string; onBack: () => void }) {
   const [resetting, setResetting] = useState(false);
   const status = query.data;
   const map = status?.map;
+  const checks = useMemo(() => showLab && !lab.error && lab.data && map?.app === app ? labChecks(map, lab.data) : undefined,
+    [showLab, lab.error, lab.data, map, app]);
   const screens = map?.screens ?? [];
   const current = screens.find((s) => s.name === selected);
   const live = status?.live ?? false;
   const sessionStartedAt = live ? (status?.sessionStartedAt ?? null) : null;
   const path = useMemo(() => (status && selected ? testPath(status, selected) : []), [status, selected]);
-  const matches = screens.filter((s) => matchesFilter(s, filter, sessionStartedAt) && matchesSearch(s, search));
-  const filtering = search.trim() !== "" || filter !== "all";
+  const missingPaths = useMemo(() => status && checks ? launchGaps(status, checks.pathCases) : new Set<string>(), [status, checks]);
+  const gapsOnly = gaps != null && checks != null;
+  const matches = screens.filter((s) => {
+    if (!matchesFilter(s, filter, sessionStartedAt) || !matchesSearch(s, search)) return false;
+    if (!gapsOnly) return true;
+    if (gaps === "paths") return missingPaths.has(s.name);
+    if (gaps === "routes") return checks.gaps.some((edge) => edge.from === s.name);
+    return checks.screens.get(s.name)?.label === "No checks";
+  });
+  function focusGap(kind: "paths" | "routes", first?: string) {
+    if (gaps === kind || !first) return setGaps(null);
+    setSearch("");
+    setFilter("all");
+    setGaps(kind);
+    setSelected(first);
+  }
+  const filtering = search.trim() !== "" || filter !== "all" || gapsOnly;
   const position = matches.findIndex((s) => s.name === selected);
   function jump(delta: number) {
     if (!matches.length) return;
@@ -189,10 +215,41 @@ export function AppMap({ app, onBack }: { app: string; onBack: () => void }) {
               <span className="min-w-0 flex-1 truncate text-[12px] text-muted">Select a screen to build a test.</span>
             )}
             <SegmentedControl className="ml-auto" ariaLabel="Filter screens" options={FILTERS} value={filter} onChange={setFilter} />
+            <Button icon={FlaskConical} variant={showLab ? "primary" : "ghost"} aria-pressed={showLab}
+              onClick={() => { setShowLab(!showLab); setGaps(null); }}>Lab checks</Button>
           </div>
+          {showLab && (
+            <div role="status" className="flex max-h-32 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 overflow-auto border-b border-line bg-surface px-3 py-2 text-[12px] tabular-nums">
+              {checks ? <>
+                <span className="font-medium text-ok">{checks.counts["Value checked"]} value checked</span>
+                <span className="font-medium text-accent">{checks.counts["Visibility only"]} visibility only</span>
+                <Button size="sm" aria-pressed={gaps === "screens"} variant={gaps === "screens" ? "primary" : "ghost"}
+                  disabled={gaps !== "screens" && !checks.counts["No checks"]} onClick={() => setGaps(gaps === "screens" ? null : "screens")}>
+                  {checks.counts["No checks"]} without checks
+                </Button>
+                {checks.shared.length > 0 && <span className="break-all text-warn">Shared IDs · {checks.shared.join(", ")}</span>}
+                {checks.missing.length > 0 && <span className="break-all text-muted">Unmapped · {checks.missing.join(", ")}</span>}
+                <span className="ml-auto font-medium text-txt">
+                  {checks.routes.size ? `${checks.routes.size - checks.gaps.length} of ${checks.routes.size} transitions checked` : "No recorded transitions"}
+                </span>
+                <Button size="sm" icon={Waypoints} aria-pressed={gaps === "routes"} variant={gaps === "routes" ? "primary" : "ghost"}
+                  disabled={gaps !== "routes" && !checks.gaps.length} onClick={() => focusGap("routes", checks.gaps[0]?.from)}>
+                  {plural(checks.gaps.length, "route gap")}
+                </Button>
+                {(missingPaths.size > 0 || gaps === "paths") && (
+                  <Button size="sm" aria-pressed={gaps === "paths"} variant={gaps === "paths" ? "primary" : "ghost"}
+                    onClick={() => focusGap("paths", missingPaths.values().next().value)}>
+                    {plural(missingPaths.size, "incomplete path")}
+                  </Button>
+                )}
+              </> : lab.error ? "Could not read Lab results." : lab.isPending ? "Reading Lab…" : "Choose a Lab folder to see checks."}
+            </div>
+          )}
           <div className="flex min-h-0 flex-1">
             <ScreenGraph
               map={map}
+              checks={checks?.screens}
+              routes={checks?.routes}
               selected={selected}
               matches={new Set(matches.map((s) => s.name))}
               path={path.map((stop) => stop.screen.name)}
@@ -205,9 +262,13 @@ export function AppMap({ app, onBack }: { app: string; onBack: () => void }) {
                   key={current.name}
                   map={map}
                   screen={current}
+                  evidence={checks?.screens.get(current.name)}
+                  routes={checks?.routes}
+                  pathCases={path.length > 1 ? checks?.pathCases(path.map((stop) => stop.screen.name)) : undefined}
+                  onExtend={checks && path.length ? (next) => setDraft({ map, path: routeDraft(extendPath(map, path, next), checks.routes) }) : undefined}
                   steps={status?.steps[current.name]}
                   live={live}
-                  onCreate={path.length ? () => setDraft({ map, path }) : undefined}
+                  onCreate={path.length ? () => setDraft({ map, path: checks ? routeDraft(path, checks.routes) : path }) : undefined}
                   onClose={() => setSelected(null)}
                 />
               </aside>
@@ -223,11 +284,18 @@ export function AppMap({ app, onBack }: { app: string; onBack: () => void }) {
 
 export function ScreenMapView() {
   const [app, setApp] = useState<string | null>(null);
+  const [crawl, setCrawl] = useState<Crawl | null>(null);
+  const [open, setOpen] = useState(false);
+  if (open && crawl) return <CrawlMap crawl={crawl} onBack={() => setOpen(false)} />;
+  const imports = <>
+    {crawl && <Button icon={Waypoints} className="max-w-40" onClick={() => setOpen(true)}><span className="truncate">{crawl.map.app}</span></Button>}
+    <CrawlImport onImport={(value) => { setCrawl(value); setOpen(true); }} />
+  </>;
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <MappingControl />
       <div className="min-h-0 flex-1">
-        {app == null ? <AppsDashboard onOpen={setApp} /> : <AppMap app={app} onBack={() => setApp(null)} />}
+        {app == null ? <AppsDashboard onOpen={setApp} imports={imports} /> : <AppMap app={app} onBack={() => setApp(null)} />}
       </div>
     </div>
   );

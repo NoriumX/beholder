@@ -1,0 +1,15 @@
+name: Update quantity
+mode: regression
+before: {quantity: 1}
+flows:
+  update:
+    - type: "2"
+      into: quantity
+      note: Leave the field without submitting
+      expect: {draft: "2"}
+    - tap: apply
+steps:
+  - tap: dismiss
+    when: {prompt: true}
+  - run: update
+expect: {quantity: 2, total: 100}

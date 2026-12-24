@@ -21,6 +21,7 @@ import {
   Waves,
   Waypoints,
   FlaskConical,
+  LayoutGrid,
   ListTree,
   Smartphone,
 } from "lucide-react";
@@ -63,6 +64,7 @@ const VIEW_COMMANDS: { view: View; label: string; icon: PaletteIcon; shortcut?: 
   { view: "console", label: "Go to Console", icon: SquareTerminal, shortcut: "8" },
   { view: "screenmap", label: "Go to Screen map", icon: Waypoints, shortcut: "9" },
   { view: "lab", label: "Go to Lab", icon: FlaskConical },
+  { view: "canvas", label: "Go to Live devices", icon: LayoutGrid },
   { view: "uitree", label: "Go to UI tree", icon: ListTree },
 ];
 

@@ -102,26 +102,6 @@ pub(crate) async fn ensure_capture(app: &tauri::AppHandle, serial: &str) -> Resu
     start_capture(&state, app, serial, None, None, None).await.map(Some)
 }
 
-pub(super) async fn start_fresh(app: &tauri::AppHandle, serial: &str) -> Result<u16, String> {
-    let state = app.try_state::<AppState>().ok_or("app state is not ready")?;
-    let _capturing = state.capture_lock.lock().await;
-    if state.proxy.lock().await.is_some() {
-        return Err("Stop the current capture before starting a clean emulator.".into());
-    }
-    start_capture(&state, app, serial, None, None, None).await
-}
-
-pub(super) async fn stop_fresh(app: &tauri::AppHandle, serial: &str, port: u16) -> Result<(), String> {
-    let state = app.try_state::<AppState>().ok_or("app state is not ready")?;
-    let _capturing = state.capture_lock.lock().await;
-    let current = state.active_serial.lock().await.clone();
-    let active_port = state.proxy.lock().await.as_ref().map(|handle| handle.port);
-    if current.as_deref() != Some(serial) || active_port != Some(port) {
-        return Err("Capture changed during the run. Check the local environment.".into());
-    }
-    stop_capture(&state, app).await
-}
-
 const COMPANION_RETRY: std::time::Duration = std::time::Duration::from_secs(3);
 
 async fn start_capture(

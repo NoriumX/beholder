@@ -40,6 +40,18 @@ describe("buildMcpSnippets", () => {
     expect(parsed.mcp.beholder.command[0]).toBe(INPUT.command);
   });
 
+  it("passes one scope argument separately from the executable for every client", () => {
+    const command = "Example App/bin/beholder-mcp";
+    for (const [profile, flag] of [["lab", "--lab-only"], ["reports", "--lab-read-only"]] as const) {
+      for (const snippet of buildMcpSnippets({ ...INPUT, command, profile })) {
+        const parsed = JSON.parse(snippet.code);
+        if (snippet.id === "opencode") expect(parsed.mcp.beholder.command).toEqual([command, flag]);
+        else expect(parsed.mcpServers.beholder).toEqual({ command, args: [flag] });
+        expect(snippet.code).not.toContain(INPUT.discoveryPath);
+      }
+    }
+  });
+
   it("emits pretty-printed two-space JSON", () => {
     const generic = buildMcpSnippets(INPUT).find((s) => s.id === "generic");
     expect(generic!.code).toBe(

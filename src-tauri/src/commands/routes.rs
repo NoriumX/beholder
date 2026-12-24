@@ -56,8 +56,9 @@ pub async fn routes_health(
 #[tauri::command]
 pub async fn discover_routes(
     address: String,
+    environment: Option<String>,
 ) -> Result<bh_routes::discovery::DiscoveryResult, bh_routes::discovery::DiscoverFailure> {
-    bh_routes::discovery::discover(&address).await
+    bh_routes::discovery::discover(&address, environment.as_deref()).await
 }
 
 fn config_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, RouteConfigError> {

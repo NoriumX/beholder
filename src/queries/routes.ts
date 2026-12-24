@@ -25,14 +25,19 @@ function useConfiguredPaths(): string[] {
   return useTraffic((s) => s.uiConfig?.routes?.files) ?? NO_PATHS;
 }
 
-export function useRoutesStatus() {
+export function useRouteFiles(enabled = true) {
   const paths = useConfiguredPaths();
-  const query = useQuery({
+  return useQuery({
+    enabled,
     queryKey: routesQueryKey(paths),
     queryFn: () => invoke<RouteFileStatus[]>("list_routes"),
     placeholderData: keepPreviousData,
     retry: 0,
   });
+}
+
+export function useRoutesStatus() {
+  const query = useRouteFiles();
   const files = query.data ?? NO_FILES;
   const enabled = useRoutes((s) => s.enabled);
   const reconcile = useRoutes((s) => s.reconcile);

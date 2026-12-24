@@ -76,6 +76,11 @@ pub fn parse_ranges(output: &str) -> Option<Ranges> {
     parse_all_ranges(output).into_iter().next()
 }
 
+pub enum Contact {
+    Located(Touch),
+    Unlocated,
+}
+
 pub struct Touches {
     parsers: Vec<Parser>,
 }
@@ -88,7 +93,21 @@ impl Touches {
     }
 
     pub fn feed(&mut self, line: &str) -> Option<Touch> {
-        self.parsers.iter_mut().find_map(|parser| parser.feed(line))
+        match self.contact(line)? {
+            Contact::Located(touch) => Some(touch),
+            Contact::Unlocated => None,
+        }
+    }
+
+    pub fn contact(&mut self, line: &str) -> Option<Contact> {
+        self.parsers.iter_mut().find_map(|parser| {
+            let active = parser.active;
+            match parser.feed(line) {
+                Some(touch) => Some(Contact::Located(touch)),
+                None if active && !parser.active => Some(Contact::Unlocated),
+                None => None,
+            }
+        })
     }
 }
 
@@ -367,6 +386,14 @@ mod tests {
         };
         assert!(is_tap(&touch(0.03)));
         assert!(!is_tap(&touch(0.031)));
+    }
+
+    #[test]
+    fn a_release_with_no_axis_values_marks_a_gap_in_a_recording() {
+        let mut touches = Touches::new(&[ranges()]);
+        assert!(touches.contact(&abs("1.00", "ABS_MT_TRACKING_ID", "00000000")).is_none());
+        assert!(matches!(touches.contact(&abs("1.10", "ABS_MT_TRACKING_ID", "ffffffff")), Some(Contact::Unlocated)));
+        assert!(touches.contact(&abs("1.11", "ABS_MT_TRACKING_ID", "ffffffff")).is_none());
     }
 
     #[test]

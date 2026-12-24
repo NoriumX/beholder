@@ -1,6 +1,7 @@
 use bh_config::{self as config, ConfigError, UiConfig};
 use crate::routes::{self, Health};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -68,12 +69,127 @@ pub async fn check_fixture(target: &str, environment: &str, fixture: &str) -> Re
 }
 
 pub async fn check_fixture_reads(target: &str, environment: &str, fixture: &str, reads: &[bh_core::routes::PostRead]) -> Result<(), String> {
+    check_run_fixture(target, environment, fixture, reads, None, None).await
+}
+
+fn check_scope(data: &serde_json::Value, run: Option<&str>) -> Result<(), String> {
+    if let Some(id) = run {
+        if data["version"] != 2 || data["runId"] != id || data["pending"].as_u64() != Some(0) {
+            return Err("Expected this run's version 2 evidence with an empty queue.".into());
+        }
+    } else if data["version"] != 1 {
+        return Err("Expected version 1 evidence for this fixture.".into());
+    }
+    Ok(())
+}
+
+pub async fn check_run_fixture(
+    target: &str,
+    environment: &str,
+    fixture: &str,
+    reads: &[bh_core::routes::PostRead],
+    run: Option<&str>,
+    revisions: Option<&BTreeMap<String, String>>,
+) -> Result<(), String> {
+    inventory(target, environment, fixture, reads, run, revisions).await.map(|_| ())
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct DraftState {
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none", rename = "runId")]
+    pub run_id: Option<String>,
+    pub revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing: Option<DraftRouting>,
+    #[serde(default, rename = "canIsolate", skip_serializing_if = "std::ops::Not::not")]
+    pub can_isolate: bool,
+    orders: u64,
+    outbox: u64,
+    pending: u64,
+    enqueued: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum DraftRouting {
+    OrderEvents,
+    DraftOnly,
+}
+
+impl DraftState {
+    pub async fn isolate(&self, target: &str) -> Result<(), String> {
+        self.require_empty()?;
+        let run = self.run_id.as_deref().filter(|id| !id.is_empty()).ok_or("Missing draft run")?;
+        if self.routing != Some(DraftRouting::OrderEvents) || !self.can_isolate {
+            return Err("The local fixture does not offer isolation for this run.".into());
+        }
+        let base = bh_core::discovery_base(target).ok_or("Expected a loopback fixture provider")?;
+        let body = request_run(reqwest::Method::POST, &format!("{base}/.well-known/beholder-lab/draft-only"), Some(run))
+            .await.map_err(|_| "Could not confirm draft isolation. Check the local fixture before retrying.")?;
+        let reply: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "Invalid isolation receipt")?;
+        if reply["version"] != 2 || reply["runId"] != run || reply["routing"] != "draft-only" {
+            return Err("The fixture did not confirm isolated routing for this run.".into());
+        }
+        Ok(())
+    }
+
+    pub fn require_empty(&self) -> Result<(), String> {
+        let Self { orders, outbox, pending, enqueued, .. } = *self;
+        if [orders, outbox, pending, enqueued] != [0; 4] {
+            return Err(format!("Expected zero draft writes. Found {orders} orders, {outbox} outbox rows, {pending} pending and {enqueued} enqueued."));
+        }
+        Ok(())
+    }
+}
+
+pub async fn read_draft(
+    target: &str,
+    environment: &str,
+    fixture: &str,
+    reads: &[bh_core::routes::PostRead],
+    revision: &str,
+    revisions: Option<&BTreeMap<String, String>>,
+) -> Result<DraftState, String> {
+    read_run_draft(target, environment, fixture, reads, revision, revisions, None).await
+}
+
+pub async fn read_run_draft(
+    target: &str,
+    environment: &str,
+    fixture: &str,
+    reads: &[bh_core::routes::PostRead],
+    revision: &str,
+    revisions: Option<&BTreeMap<String, String>>,
+    run: Option<&str>,
+) -> Result<DraftState, String> {
+    let mut data = inventory(target, environment, fixture, reads, run, revisions).await?;
+    let mut state: DraftState = serde_json::from_value(data["draft"].take())
+        .map_err(|_| "Missing or invalid draft revision or counters.")?;
+    if state.revision != revision || revision.is_empty() {
+        return Err("The draft revision differs from the catalog.".into());
+    }
+    state.run_id = run.map(str::to_owned);
+    Ok(state)
+}
+
+async fn inventory(
+    target: &str,
+    environment: &str,
+    fixture: &str,
+    reads: &[bh_core::routes::PostRead],
+    run: Option<&str>,
+    revisions: Option<&BTreeMap<String, String>>,
+) -> Result<serde_json::Value, String> {
     let base = bh_core::discovery_base(target).ok_or("Expected a loopback fixture provider")?;
-    let body = fetch(&format!("{base}/.well-known/beholder-lab")).await
+    let body = fetch_run(&format!("{base}/.well-known/beholder-lab"), run).await
         .map_err(|_| "Local data is unavailable or has changed. Check the Lab environment before running.")?;
     let data: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "Invalid Lab inventory")?;
-    if data["version"] != 1 || data["environment"] != environment || data["fixture"] != fixture || data["ready"] != true {
+    check_scope(&data, run)?;
+    if data["environment"] != environment || data["fixture"] != fixture || data["ready"] != true {
         return Err(format!("Expected a ready {fixture} fixture in {environment}"));
+    }
+    if revisions.is_some_and(|pins| data["serviceRevisions"] != serde_json::json!(pins)) {
+        return Err("Missing or mismatched service revisions. Check the local fixture and catalog.".into());
     }
     for read in reads {
         let expected = serde_json::json!(read);
@@ -81,7 +197,7 @@ pub async fn check_fixture_reads(target: &str, environment: &str, fixture: &str,
             return Err(format!("The fixture does not declare POST {} on {} as a read", read.path, read.service));
         }
     }
-    Ok(())
+    Ok(data)
 }
 
 pub async fn simulation_count(
@@ -90,21 +206,99 @@ pub async fn simulation_count(
     fixture: &str,
     endpoint: &bh_core::routes::PostEndpoint,
 ) -> Result<u64, String> {
+    run_receipts(target, environment, fixture, endpoint, None, None).await
+}
+
+pub async fn run_receipts(
+    target: &str,
+    environment: &str,
+    fixture: &str,
+    endpoint: &bh_core::routes::PostEndpoint,
+    run: Option<&str>,
+    receipt: Option<&str>,
+) -> Result<u64, String> {
+    let expected = receipt.map_or(ReceiptCheck::Reserve, ReceiptCheck::Match);
+    Ok(check_receiver(target, environment, fixture, endpoint, run, expected).await?.accepted)
+}
+
+pub enum ReceiptCheck<'a> {
+    Reserve,
+    Match(&'a str),
+    Cancel,
+    Cancelled,
+}
+
+pub struct ReceiverState {
+    pub accepted: u64,
+    pub can_cancel: bool,
+}
+
+pub async fn check_receiver(
+    target: &str,
+    environment: &str,
+    fixture: &str,
+    endpoint: &bh_core::routes::PostEndpoint,
+    run: Option<&str>,
+    expected: ReceiptCheck<'_>,
+) -> Result<ReceiverState, String> {
     let base = bh_core::discovery_base(target).ok_or("Expected a loopback simulation receiver")?;
-    let body = fetch(&format!("{base}{}", bh_core::routes::SIMULATION_PATH)).await
+    let url = format!("{base}{}", bh_core::routes::SIMULATION_PATH);
+    let cancelling = matches!(expected, ReceiptCheck::Cancel | ReceiptCheck::Cancelled);
+    if matches!(expected, ReceiptCheck::Cancel) {
+        let id = run.filter(|id| crate::share::is_uuid(id)).ok_or("Missing simulation run ID")?;
+        let body = request_run(reqwest::Method::POST, &format!("{url}/cancel"), Some(id)).await
+            .map_err(|_| "The receiver did not confirm cancellation. Check for an accepted submission.")?;
+        let reply: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "Invalid cancellation response")?;
+        if reply["runId"] != id || reply["cancelled"] != true {
+            return Err("Cancellation did not match the selected run.".into());
+        }
+    }
+    let body = fetch_run(&url, run).await
         .map_err(|_| "Local simulation receiver unavailable")?;
     let data: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "Invalid simulation response")?;
-    if data["version"] != 1 || data["ready"] != true || data["environment"] != environment ||
+    check_scope(&data, run)?;
+    if data["ready"] != true || data["environment"] != environment ||
         data["fixture"] != fixture || data["service"] != endpoint.service || data["path"] != endpoint.path {
         return Err("The local simulation receiver does not match this fixture and POST path".into());
     }
-    data["accepted"].as_u64().ok_or_else(|| "Missing simulation receipt count".into())
+    let count = data["accepted"].as_u64().ok_or("Missing simulation receipt count")?;
+    if run.is_some() {
+        let valid = match expected {
+            ReceiptCheck::Match(id) => count == 1 && crate::share::is_uuid(id) && data["receiptId"] == id,
+            ReceiptCheck::Reserve | ReceiptCheck::Cancel | ReceiptCheck::Cancelled => count == 0 && data.get("receiptId").is_some_and(serde_json::Value::is_null),
+        };
+        let correct_state = data.get("cancelled").map_or(!cancelling, |v| v == cancelling);
+        if !valid || !correct_state {
+            return Err("Simulation receipt does not match this run's intercepted response.".into());
+        }
+    }
+    Ok(ReceiverState { accepted: count, can_cancel: run.is_some() && data["canCancel"] == true && data["cancelled"] == false })
 }
 
-pub async fn discover(address: &str) -> Result<DiscoveryResult, DiscoverFailure> {
+pub async fn read_delivery(
+    target: &str, environment: &str, fixture: &str, endpoint: &bh_core::routes::PostEndpoint, run: &str,
+) -> Result<serde_json::Value, String> {
+    let base = bh_core::discovery_base(target).ok_or("Expected a loopback delivery probe")?;
+    if !crate::share::is_uuid(run) {
+        return Err("Invalid delivery run ID".into());
+    }
+    let url = format!("{base}{}/delivery", bh_core::routes::SIMULATION_PATH);
+    let body = fetch_run(&url, Some(run)).await.map_err(|_| "Delivery probe unavailable")?;
+    let mut data: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "Invalid delivery evidence")?;
+    if data["version"] != 2 || data["ready"] != true || data["runId"] != run || data["environment"] != environment
+        || data["fixture"] != fixture || data["service"] != endpoint.service || data["path"] != endpoint.path || !data["delivery"].is_object() {
+        return Err("Delivery evidence does not match this run, fixture and endpoint".into());
+    }
+    Ok(data["delivery"].take())
+}
+
+pub async fn discover(address: &str, environment: Option<&str>) -> Result<DiscoveryResult, DiscoverFailure> {
     let (base, document) = document(address).await?;
     let mut files = Vec::with_capacity(document.files.len());
     for file in document.files {
+        if environment.is_some_and(|id| id != file.id) {
+            continue;
+        }
         let loaded = routes::load_file(&file.path).await;
         let up = routes::probe_all(&loaded.routes)
             .await
@@ -135,13 +329,25 @@ fn unreachable(error: impl std::fmt::Display) -> DiscoverFailure {
 }
 
 async fn fetch(url: &str) -> Result<Vec<u8>, DiscoverFailure> {
+    fetch_run(url, None).await
+}
+
+async fn fetch_run(url: &str, run: Option<&str>) -> Result<Vec<u8>, DiscoverFailure> {
+    request_run(reqwest::Method::GET, url, run).await
+}
+
+async fn request_run(method: reqwest::Method, url: &str, run: Option<&str>) -> Result<Vec<u8>, DiscoverFailure> {
     let client = reqwest::Client::builder()
         .timeout(DISCOVERY_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .build()
         .map_err(unreachable)?;
-    let mut response = client.get(url).send().await.map_err(unreachable)?;
+    let mut request = client.request(method, url);
+    if let Some(id) = run {
+        request = request.header(bh_proxy::guard::LAB_RUN, id);
+    }
+    let mut response = request.send().await.map_err(unreachable)?;
     if response.status() != reqwest::StatusCode::OK {
         return Err(unreachable(response.status()));
     }
@@ -275,6 +481,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn delivery_is_read_only_and_bound_to_one_receiver_run() {
+        let endpoint = bh_core::routes::PostEndpoint { service: "cart".into(), path: "/submit".into() };
+        let id = crate::share::new_uuid();
+        let data = serde_json::json!({
+            "version":2, "ready":true, "environment":"local", "fixture":"draft",
+            "runId":id, "service":"cart", "path":"/submit", "delivery":{"database":{}}
+        });
+        let server = serve(ok(&data.to_string())).await;
+        let read = |id| read_delivery(&server.address, "local", "draft", &endpoint, id);
+        assert_eq!(read(&id).await.unwrap(), data["delivery"]);
+        assert!(read(&crate::share::new_uuid()).await.is_err());
+        let calls = server.requests.lock().unwrap();
+        assert!(calls[0].starts_with("GET /.well-known/beholder-lab/simulate/delivery "));
+        assert!(calls[0].contains(&format!("x-beholder-lab-run: {id}")));
+    }
+
+    #[tokio::test]
+    async fn cancellation_rechecks_the_same_empty_queue_and_rejects_a_receipt() {
+        let endpoint = bh_core::routes::PostEndpoint { service: "cart".into(), path: "/cart/submit".into() };
+        let id = crate::share::new_uuid();
+        let mut data = serde_json::json!({
+            "version":2, "environment":"demo", "fixture":"draft", "service":"cart", "path":endpoint.path,
+            "ready":true, "runId":id, "pending":0, "accepted":0, "receiptId":null, "canCancel":true, "cancelled":false
+        });
+        let initial = serve(ok(&data.to_string())).await;
+        let check = |target, expected| check_receiver(target, "demo", "draft", &endpoint, Some(&id), expected);
+        assert!(check(&initial.address, ReceiptCheck::Reserve).await.unwrap().can_cancel);
+        assert!(check(&initial.address, ReceiptCheck::Cancel).await.is_err());
+        data["cancelled"] = serde_json::json!(true);
+        let done = serve(ok(&data.to_string())).await;
+        assert!(check(&done.address, ReceiptCheck::Cancel).await.is_ok());
+        {
+            let requests = done.requests.lock().unwrap();
+            assert!(requests[0].starts_with("POST /.well-known/beholder-lab/simulate/cancel "));
+            assert!(requests[1].starts_with("GET /.well-known/beholder-lab/simulate "));
+            assert!(requests.iter().all(|r| r.contains(&format!("x-beholder-lab-run: {id}"))));
+        }
+        assert!(check(&done.address, ReceiptCheck::Reserve).await.is_err());
+        for (key, value) in [
+            ("pending", serde_json::json!(1)), ("accepted", serde_json::json!(1)),
+            ("receiptId", serde_json::json!(crate::share::new_uuid())), ("runId", serde_json::json!(crate::share::new_uuid())),
+        ] {
+            let mut bad = data.clone();
+            bad[key] = value;
+            let server = serve(ok(&bad.to_string())).await;
+            assert!(check_receiver(&server.address, "demo", "draft", &endpoint, Some(&id), ReceiptCheck::Cancel).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn scoped_evidence_requires_a_clean_queue_and_the_exact_intercepted_receipt() {
+        let endpoint = bh_core::routes::PostEndpoint { service: "cart".into(), path: "/cart/submit".into() };
+        let run = crate::share::new_uuid();
+        let receipt = crate::share::new_uuid();
+        let mut data = serde_json::json!({
+            "version":2, "environment":"demo", "fixture":"draft", "service":"cart", "path":endpoint.path,
+            "ready":true, "runId":run, "pending":0, "accepted":0, "receiptId":null
+        });
+        let server = serve(ok(&data.to_string())).await;
+        let initial = run_receipts(&server.address, "demo", "draft", &endpoint, Some(&run), None).await;
+        assert_eq!(initial.unwrap(), 0);
+        assert!(server.requests.lock().unwrap()[0].contains(&format!("x-beholder-lab-run: {run}")));
+        data["receiptId"] = serde_json::json!(receipt);
+        data["accepted"] = serde_json::json!(1);
+        let complete = serve(ok(&data.to_string())).await;
+        assert!(run_receipts(&complete.address, "demo", "draft", &endpoint, Some(&run), None).await.is_err());
+        assert_eq!(run_receipts(&complete.address, "demo", "draft", &endpoint, Some(&run), Some(&receipt)).await.unwrap(), 1);
+        for (field, value) in [
+            ("version", serde_json::json!(1)), ("pending", serde_json::json!(1)),
+            ("runId", serde_json::json!(crate::share::new_uuid())), ("pending", serde_json::Value::Null),
+            ("receiptId", serde_json::json!(crate::share::new_uuid())), ("accepted", serde_json::json!(2)),
+        ] {
+            let mut invalid = data.clone();
+            invalid[field] = value;
+            let server = serve(ok(&invalid.to_string())).await;
+            assert!(run_receipts(&server.address, "demo", "draft", &endpoint, Some(&run), Some(&receipt)).await.is_err());
+            if matches!(field, "version" | "pending" | "runId") {
+                assert!(check_run_fixture(&server.address, "demo", "draft", &[], Some(&run), None).await.is_err());
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn simulation_requires_a_matching_local_receiver_and_receipt_count() {
         let server = serve(ok(r#"{"version":1,"ready":true,"environment":"demo","fixture":"v1","service":"shop","path":"/shop/submit","accepted":2}"#)).await;
         let mut endpoint = bh_core::routes::PostEndpoint { service: "shop".into(), path: "/shop/submit".into() };
@@ -286,12 +575,100 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pinned_services_require_an_exact_inventory_without_echoing_the_response() {
+        let pins = BTreeMap::from([("cart".into(), "r1".into())]);
+        let mut data = serde_json::json!({"version":1,"ready":true,"environment":"shop","fixture":"draft"});
+        for services in [serde_json::Value::Null, serde_json::json!({"cart":1}), serde_json::json!({"cart":"r1","other":"r2"})] {
+            data["serviceRevisions"] = services;
+            let server = serve(ok(&data.to_string())).await;
+            let error = check_run_fixture(&server.address, "shop", "draft", &[], None, Some(&pins)).await.unwrap_err();
+            assert!(error.contains("service revisions"));
+            assert!(!error.contains("other"));
+        }
+    }
+
+    #[tokio::test]
     async fn post_reads_must_be_advertised_by_the_live_fixture() {
         let server = serve(ok(r#"{"version":1,"environment":"demo","fixture":"v1","ready":true,"postReads":[{"service":"catalog","path":"/query"}]}"#)).await;
         let mut read = bh_core::routes::PostRead { service: "catalog".into(), path: "/query".into() };
         assert!(check_fixture_reads(&server.address, "demo", "v1", &[read.clone()]).await.is_ok());
         read.service = "orders".into();
         assert!(check_fixture_reads(&server.address, "demo", "v1", &[read]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn draft_evidence_requires_the_pinned_revision_and_all_four_zero_counts() {
+        let data = serde_json::json!({
+            "version":1, "environment":"lab", "fixture":"cart", "ready":true,
+            "draft":{"revision":"v2", "orders":0, "outbox":0, "pending":0, "enqueued":0, "other":"omit"}
+        });
+        let server = serve(ok(&data.to_string())).await;
+        let state = read_draft(&server.address, "lab", "cart", &[], "v2", None).await.unwrap();
+        state.require_empty().unwrap();
+        assert_eq!(serde_json::to_value(state).unwrap(), serde_json::json!({
+            "revision":"v2", "orders":0, "outbox":0, "pending":0, "enqueued":0
+        }));
+        assert!(read_draft(&server.address, "lab", "cart", &[], "v1", None).await.is_err());
+        let read = bh_core::routes::PostRead { service:"cart".into(), path:"/lookup".into() };
+        assert!(read_draft(&server.address, "lab", "cart", &[read], "v2", None).await.is_err());
+        for field in ["orders", "outbox", "pending", "enqueued"] {
+            for value in [serde_json::json!(1), serde_json::json!("0"), serde_json::Value::Null] {
+                let mut dirty = data.clone();
+                dirty["draft"][field] = value;
+                let server = serve(ok(&dirty.to_string())).await;
+                let error = read_draft(&server.address, "lab", "cart", &[], "v2", None).await
+                    .and_then(|s| s.require_empty()).unwrap_err();
+                assert!(!error.contains("omit"));
+            }
+        }
+        let missing = serve(ok(r#"{"version":1,"environment":"lab","fixture":"cart","ready":true}"#)).await;
+        assert!(read_draft(&missing.address, "lab", "cart", &[], "v2", None).await.is_err());
+        assert!(check_fixture(&missing.address, "lab", "cart").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn isolation_requires_an_empty_opted_in_scope_and_a_matching_receipt() {
+        let mut state: DraftState = serde_json::from_value(serde_json::json!({
+            "revision":"v1","orders":0,"outbox":0,"pending":0,"enqueued":0,"routing":"order-events"
+        })).unwrap();
+        let server = serve(ok(r#"{"version":2,"runId":"one","routing":"draft-only"}"#)).await;
+        assert!(state.isolate(&server.address).await.is_err());
+        state.run_id = Some("one".into());
+        assert!(state.isolate(&server.address).await.is_err());
+        state.can_isolate = true;
+        state.enqueued = 1;
+        assert!(state.isolate(&server.address).await.is_err());
+        assert_eq!(server.hits.load(Ordering::SeqCst), 0);
+        state.enqueued = 0;
+        assert!(state.isolate("https://example.invalid").await.is_err());
+        state.isolate(&server.address).await.unwrap();
+        let request = server.requests.lock().unwrap()[0].to_lowercase();
+        assert!(request.starts_with("post /.well-known/beholder-lab/draft-only "));
+        assert!(request.contains("x-beholder-lab-run: one\r\n"));
+        state.run_id = Some("other".into());
+        assert!(state.isolate(&server.address).await.is_err());
+        let redirect = serve(http("307 Redirect", &format!("location: {}\r\n", server.address), "")).await;
+        assert!(state.isolate(&redirect.address).await.is_err());
+        assert_eq!(server.hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn scoped_draft_only_trusts_a_matching_version_two_inventory() {
+        let mut data = serde_json::json!({
+            "version":2, "environment":"lab", "fixture":"cart", "ready":true, "runId":"one", "pending":0,
+            "draft":{"revision":"v2", "orders":0, "outbox":0, "pending":0, "enqueued":1, "runId":"foreign"}
+        });
+        let server = serve(ok(&data.to_string())).await;
+        let state = read_run_draft(&server.address, "lab", "cart", &[], "v2", None, Some("one")).await.unwrap();
+        assert!(server.requests.lock().unwrap()[0].to_lowercase().contains("x-beholder-lab-run: one\r\n"));
+        assert_eq!(state.run_id.as_deref(), Some("one"));
+        assert!(state.require_empty().is_err());
+        for (field, value) in [("version", serde_json::json!(1)), ("runId", serde_json::json!("two")), ("pending", serde_json::json!(1))] {
+            let old = std::mem::replace(&mut data[field], value);
+            let server = serve(ok(&data.to_string())).await;
+            assert!(read_run_draft(&server.address, "lab", "cart", &[], "v2", None, Some("one")).await.is_err());
+            data[field] = old;
+        }
     }
 
     #[tokio::test]
@@ -388,7 +765,12 @@ mod tests {
         ]))))
         .await;
 
-        let found = discover(&format!("{}/", server.address)).await.unwrap();
+        let scoped = discover(&server.address, Some("staging")).await.unwrap();
+        assert_eq!(scoped.files.len(), 1);
+        assert_eq!(scoped.files[0].id, "staging");
+        assert!(discover(&server.address, Some("absent")).await.unwrap().files.is_empty());
+        assert_eq!(answering.hits.load(Ordering::SeqCst), 0);
+        let found = discover(&format!("{}/", server.address), None).await.unwrap();
 
         assert_eq!(found.name, "local stack");
         assert_eq!(found.address, server.address);
@@ -424,7 +806,7 @@ mod tests {
         for address in ["http://example.com:80", "https://localhost:8090", "nope"] {
             assert!(
                 matches!(
-                    discover(address).await,
+                    discover(address, None).await,
                     Err(DiscoverFailure::InvalidAddress { .. })
                 ),
                 "{address}"
@@ -446,7 +828,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    discover(&address).await,
+                    discover(&address, None).await,
                     Err(DiscoverFailure::Unreachable { .. })
                 ),
                 "{address}"
@@ -463,7 +845,7 @@ mod tests {
         );
         let server = serve(http("302 Found", &location, "")).await;
         assert!(matches!(
-            discover(&server.address).await,
+            discover(&server.address, None).await,
             Err(DiscoverFailure::Unreachable { .. })
         ));
         assert_eq!(server.hits.load(Ordering::SeqCst), 1);
@@ -481,7 +863,7 @@ mod tests {
             }
         });
         let started = Instant::now();
-        let result = discover(&address).await;
+        let result = discover(&address, None).await;
         let elapsed = started.elapsed();
         held.abort();
         assert!(matches!(result, Err(DiscoverFailure::Unreachable { .. })));
@@ -496,7 +878,7 @@ mod tests {
             format!("{body}{}", " ".repeat(size - body.len()))
         };
         let exact = serve(ok(&padded(64 * 1024))).await;
-        assert!(discover(&exact.address).await.is_ok());
+        assert!(discover(&exact.address, None).await.is_ok());
 
         let sized = serve(ok(&padded(64 * 1024 + 1))).await;
         let unsized_body = format!(
@@ -506,7 +888,7 @@ mod tests {
         let streamed = serve(unsized_body.into_bytes()).await;
         for address in [sized.address.clone(), streamed.address.clone()] {
             assert_eq!(
-                discover(&address).await,
+                discover(&address, None).await,
                 Err(DiscoverFailure::InvalidResponse {
                     message: "discovery document is larger than 64 KiB".into()
                 })
@@ -518,7 +900,7 @@ mod tests {
     async fn reports_an_invalid_document_with_its_message() {
         let server = serve(ok(r#"{"version":2}"#)).await;
         assert_eq!(
-            discover(&server.address).await,
+            discover(&server.address, None).await,
             Err(DiscoverFailure::InvalidResponse {
                 message: "unsupported discovery version 2 (supported: 1)".into()
             })

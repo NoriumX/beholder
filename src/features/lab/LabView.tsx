@@ -1,27 +1,39 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Copy, ExternalLink, FileText, FlaskConical, FolderOpen, Layers, LogIn, Play, Plus, Search, ShieldX, Square, Trash2, Wand2, Waypoints } from "lucide-react";
+import { ChartNoAxesCombined, Copy, ExternalLink, FileText, FlaskConical, FolderOpen, Layers, LogIn, Play, Plus, Search, ShieldX, Square, Trash2, Wand2, Waypoints } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 import { Input } from "../../components/ui/Input";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { EmptyState } from "../../components/ui/primitives";
 import { toast } from "../../components/ui/toast";
-import { invoke, pickFolder } from "../../lib/tauri";
+import { invoke, isTauri, pickFolder } from "../../lib/tauri";
 import { qError } from "../../lib/query";
-import { labQueryKey, useLab, useLabCommand, useRunLab, useStopLab } from "../../queries/lab";
+import { labQueryKey, stopTarget, useLab, useLabCommand, useRunLab, useStopLab } from "../../queries/lab";
 import { useTraffic } from "../../store/traffic";
 import { ConfirmDialog, NewEnvironmentDialog, NewSuiteDialog, NewTestDialog } from "./LabDialogs";
 import { SuitePanel, suiteName, suiteSummary } from "./SuitePanel";
 import { EnvironmentPanel } from "./EnvironmentPanel";
 import { BeforeEachTest, RunInPicker } from "./BeforeEach";
+import { ParallelCheckout } from "./ParallelCheckout";
+import { PreviewButton } from "./PreviewCanvas";
+import { RestoreButton } from "./RestoreCanvas";
+import { ReplayTrace } from "./ReplayTrace";
+import { RepositoryAudit } from "./RepositoryAudit";
+import { CaseEditor } from "./CaseEditor";
+import { LabOverview, type OverviewState, type OverviewTarget } from "./LabOverview";
+import { CoveragePanel } from "./CoveragePanel";
+import { RunAudit, RunBaseline } from "./RunBaseline";
 import { LabSetup } from "./LabSetup";
 import { useLabSession, useLabSetup, useRunEnvironment } from "./setupStore";
 import { environmentTitle, missingSecrets, recordPrompt, scenarioName, suiteEnvironment, toRecipe } from "./environment";
 import { RowsTable } from "./RowsTable";
 import { ValuesPanel } from "./ValuesPanel";
 import { StartingState, TestPlan } from "./TestPlan";
+import { ProposalList } from "./ProposalList";
+import { ScenarioAssistant } from "./ScenarioAssistant";
+import { proposalBusy, proposalView, type Proposal } from "./proposals";
 import { CatalogPanel } from "./CatalogPanel";
 import { NewModule } from "./CatalogEditors";
 import { resolveApk, useRemoteBuilds } from "./RunSettings";
@@ -60,7 +72,7 @@ const STATE_DOT: Record<RowState, string> = {
   never: "bg-line",
 };
 
-type Selection = { kind: "test" | "environment" | "suite" | "catalog"; id: string } | null;
+type Selection = OverviewTarget | { kind: "overview" } | { kind: "environment"; id: string } | null;
 
 type Dialog =
   | { kind: "newEnvironment" }
@@ -145,6 +157,11 @@ function StepList({ steps, failedIndex, marked }: { steps: LabStep[]; failedInde
             {step.durationMs != null && step.kind !== "echo" && <span className="font-mono text-[11px] text-muted">{seconds(step.durationMs)}</span>}
           </span>
           {(step.status === "fail" || step.status === "error") && step.reason && <span className="ml-[54px] mt-0.5 text-[11px] text-danger">{step.reason}</span>}
+          {step.screens?.length ? (
+            <span className="ml-[54px] mt-0.5 break-words text-[11px] text-accent">
+              Screen signals · {step.screens.join(" → ")}
+            </span>
+          ) : null}
           {step.requests?.length ? (
             <span className="ml-[54px] mt-0.5 flex flex-col">
               {step.requests.slice(0, 6).map((r, i) => (
@@ -200,6 +217,8 @@ function StepsCard({ title, last, empty, marked }: { title: string; last: LabRun
   const broken = failedStep(last);
   return (
     <Card title={title} hint={last ? `last run ${when(last.startedAt)}` : "not run yet"}>
+      {last && <RunAudit run={last} />}
+      {last && <RunBaseline run={last} />}
       {last?.guard?.length ? (
         <div className="mx-3.5 mt-3 rounded-[8px] bg-warn/10 px-3 py-2 text-[12px] text-warn ring-1 ring-warn/30" role="alert">
           {last.guard.map((line) => (
@@ -272,14 +291,15 @@ function Verdict({ stats, last }: { stats: ReturnType<typeof matrixStats>; last:
 function RunLine({ running, many }: { running: LabRunning; many: boolean }) {
   const stop = useStopLab();
   const what = running.catalog ? running.row : running.matrix ? `${matrixName(running.matrix)}, variant ${running.row}${running.test ? `, ${testName(running.test)}` : ""}` : testName(running.test ?? running.row);
-  const where = running.serial ?? running.device;
+  const where = [running.profile, running.serial || running.device].filter(Boolean).join(" · ");
+  const target = stopTarget(running);
   if (running.done) {
     if (!running.stopped && !running.error) return null;
     return (
       <div className="flex items-center gap-2 rounded-[10px] bg-surface px-3.5 py-2.5 text-[12px] ring-1 ring-line">
         <Square size={12} className={running.error ? "text-danger" : "text-muted"} />
         <span className="font-semibold">{running.stopped ? "Run stopped" : "Run failed"}</span>
-        {many && where && <span className="font-mono text-muted">{where}</span>}
+        {(many || running.profile) && where && <span className="font-mono text-muted">{where}</span>}
         <span className="truncate text-muted">{what}</span>
       </div>
     );
@@ -289,17 +309,18 @@ function RunLine({ running, many }: { running: LabRunning; many: boolean }) {
   return (
     <div className="flex items-center gap-3 rounded-[10px] bg-accent/[0.08] px-3.5 py-2.5 text-[12px] ring-1 ring-accent/40" role="status">
       <span className="h-2 w-2 rounded-full bg-accent live-pulse" aria-hidden="true" />
-      {many && where && <span className="font-mono font-semibold">{where}</span>}
+      {(many || running.profile) && where && <span className="font-mono font-semibold">{where}</span>}
       <span className="font-semibold">{running.phase ?? "Running"}</span>
       <span className="min-w-0 flex-1 truncate text-muted">
         {what}
         {total > 1 && ` (${position} of ${total})`}
         {running.step > 0 && `, step ${running.step}`}
         {running.target ? `: ${running.target}` : ""}
-        {!many && where ? `, on ${where}` : ""}
+        {!many && !running.profile && where ? `, on ${where}` : ""}
       </span>
       <span className="font-mono text-muted">{seconds(Date.now() - running.startedAt)}</span>
-      <Button variant="danger" icon={Square} disabled={running.stopped || stop.isPending} onClick={() => stop.mutate({ serial: where ?? undefined }, { onError: fail("Could not stop the run") })}>
+      <Button variant="danger" icon={Square} aria-label={running.profile ? `Stop ${running.profile}` : undefined}
+        disabled={!target || running.stopped || running.finishing || stop.isPending} onClick={() => target && stop.mutate(target, { onError: fail("Could not stop the run") })}>
         {running.stopped ? "Stopping" : "Stop"}
       </Button>
     </div>
@@ -313,7 +334,7 @@ function RunBar({ runs }: { runs: LabRunning[] }) {
   return (
     <div className="mb-4 flex flex-col gap-2">
       {runs.map((run) => (
-        <RunLine key={run.serial ?? run.device ?? "default"} running={run} many={runs.length > 1} />
+        <RunLine key={run.runId ?? run.serial ?? run.device ?? "default"} running={run} many={runs.length > 1} />
       ))}
       {active.length > 1 && (
         <div>
@@ -376,7 +397,7 @@ function RecordCard({ dir, test, env }: { dir: string; test: string; env?: LabEn
     <Card title="No steps yet" hint="record them once, then run them as often as you like">
       <div className="flex flex-col gap-2 px-3.5 py-3 text-[12px]">
         <p className="text-muted">
-          Beholder runs tests but does not record them. Start the emulator, then ask your AI agent with Argent to record it:
+          Use Case editor for experimental tap plans. For this Argent test, start the emulator and ask your agent to record it:
         </p>
         <pre className="whitespace-pre-wrap rounded-[8px] bg-surface-2 px-3 py-2 font-mono text-[12px] text-txt ring-1 ring-line">{prompt}</pre>
         <div>
@@ -453,6 +474,8 @@ function VariantsCard({ test, matrix, states, running, busy, selected, onSelect,
 }
 
 function TestPanel({
+  initialVariant,
+  matrixFile,
   test,
   lab,
   env,
@@ -462,6 +485,8 @@ function TestPanel({
   onDeleted,
   onEditEnvironment,
 }: {
+  initialVariant?: string;
+  matrixFile?: string;
   test: LabTest;
   lab: Lab;
   env?: LabEnvironment;
@@ -476,10 +501,10 @@ function TestPanel({
   const remove = useLabCommand<{ test: string }>("lab_delete_test");
   const removeMatrix = useLabCommand<{ file: string }>("lab_delete_matrix");
   const open = useLabCommand<{ path: string }>("lab_open");
-  const matrix = lab.matrices.find((m) => m.test === test.path);
+  const matrix = lab.matrices.find((m) => matrixFile ? m.file === matrixFile : m.test === test.path);
   const running = pickRun(lab, matrix?.file, test.path);
   const rows = matrix?.rows ?? [];
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialVariant ?? null);
   const [value, setValue] = useState<string | null>(null);
   const make = useMakeValue(test, matrix);
   const stats = matrix ? matrixStats(matrix, running) : null;
@@ -657,15 +682,20 @@ function FolderCard({ dir }: { dir?: string }) {
 export function LabView() {
   const lab = useLab(true);
   const serial = useTraffic((s) => s.targetSerial);
-  const [selection, setSelection] = useState<Selection>(() => {
-    const id = useLabSession.getState().pendingTest;
-    return id ? { kind: "test", id } : null;
-  });
+  const impact = useTraffic((s) => s.uiConfig?.lab?.impact);
+  const [selection, setSelection] = useState<Selection>({ kind: "overview" });
   const [search, setSearch] = useState("");
   const [newModule, setNewModule] = useState(false);
+  const [overview, setOverview] = useState<OverviewState>({});
   const [filter, setFilter] = useState<"all" | "fail" | "never">("all");
   const setView = useTraffic((s) => s.setActiveView);
-  useEffect(() => { useLabSession.getState().selectTest(null); }, []);
+  useEffect(() => {
+    const { pendingTest, selectTest } = useLabSession.getState();
+    if (pendingTest) {
+      setSelection({ kind: "test", id: pendingTest });
+      selectTest(null);
+    }
+  }, []);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const createTest = useLabCommand<{ name: string; app: string | null }, string>("lab_create_test");
@@ -676,6 +706,11 @@ export function LabView() {
   const removeEnv = useLabCommand<{ file: string }>("lab_delete_environment");
   const showSetup = useLabSetup((s) => s.show);
   const data = lab.data;
+  const proposals = useQuery({
+    queryKey: [...labQueryKey, "proposals", data?.dir],
+    queryFn: () => invoke<Proposal[]>("lab_proposals", { dir: data?.dir }),
+    enabled: isTauri && !!data, retry: false,
+  });
   const noLab = lab.isSuccess && !lab.data;
   useEffect(() => {
     if (noLab) showSetup();
@@ -696,6 +731,15 @@ export function LabView() {
         <div className="w-[320px]">
           <FolderCard />
         </div>
+        <ReplayTrace />
+        <details className="w-[320px] space-y-2 text-[13px]">
+          <summary className="focus-ring cursor-pointer rounded text-center">More testing tools</summary>
+          <ParallelCheckout />
+          <PreviewButton from="lab" />
+          <RestoreButton from="lab" />
+          <CaseEditor />
+          <RepositoryAudit />
+        </details>
         <LabSetup />
       </div>
     );
@@ -703,6 +747,9 @@ export function LabView() {
 
   const running = data.running;
   const modules = data.catalog ?? [];
+  const { pending, showCoverage } = proposalView(selection, proposals.data);
+  const owner = modules.find((m) => m.file === pending?.draft.file);
+  const compose = selection?.kind === "compose" ? modules.find((m) => m.file === selection.id) : undefined;
   const catalog = selection?.kind === "catalog" ? modules.find((m) => m.file === selection.id) : undefined;
   const environments = data.environments ?? [];
   const suites = data.suites ?? [];
@@ -734,15 +781,45 @@ export function LabView() {
   const testEnv = testEnvFile ? environments.find((e) => e.file === testEnvFile) : runEnv;
   const editEnvironment = (env = runEnv) => env && setSelection({ kind: "environment", id: env.file });
 
+  const home = () => setSelection({ kind: "overview" });
+  if (selection?.kind === "overview") return (
+    <div className="flex h-full min-h-0 flex-col">
+      <RunBar runs={data.runs ?? []} />
+      <LabOverview key={data.dir} lab={data} serial={serial} proposals={proposals.data ?? []}
+        state={overview.dir === data.dir ? overview : {}} update={(next) => setOverview({ ...next, dir: data.dir })}
+        proposalError={proposals.isError} open={setSelection} view={setView}
+        library={clear} setup={showSetup} createModule={() => setNewModule(true)} />
+      {newModule && <NewModule modules={modules} onClose={() => setNewModule(false)} onCreated={(id) => { setNewModule(false); setSelection({ kind: "catalog", id }); }} />}
+      <LabSetup />
+    </div>
+  );
+
   return (
     <div className="flex h-full min-h-0">
-      <aside className="w-[260px] shrink-0 overflow-auto border-r border-line px-3 py-4">
+      {!compose && <aside className="w-[260px] shrink-0 overflow-auto border-r border-line px-3 py-4">
+        <Button icon={FlaskConical} className="mb-2 w-full" onClick={home}>Lab overview</Button>
         <SectionTitle>Lab folder</SectionTitle>
         <FolderCard dir={data.dir} />
         <button type="button" onClick={showSetup} className="focus-ring mt-1 flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[12px] text-muted hover:bg-surface-2">
           <Wand2 size={13} /> Set up Lab
         </button>
 
+        <ReplayTrace />
+        <ParallelCheckout />
+        <PreviewButton from="lab" sidebar />
+        <RestoreButton from="lab" />
+        <CaseEditor />
+        <RepositoryAudit />
+
+        <button type="button" aria-current={showCoverage ? "page" : undefined}
+          onClick={() => setSelection({ kind: "coverage" })}
+          className={clsx("focus-ring mt-2 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium hover:bg-surface-2",
+            showCoverage && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]")}>
+          <ChartNoAxesCombined size={14} className="text-accent" /> Coverage &amp; performance
+        </button>
+        {proposals.error != null && <p role="alert" className="text-danger">{qError(proposals.error)}</p>}
+        <ProposalList items={proposals.data ?? []} modules={modules} selected={pending?.id}
+          open={(id) => setSelection({ kind: "proposal", id })} />
         <SectionTitle onAdd={() => setDialog({ kind: "newSuite" })} addLabel="New suite">
           Suites
         </SectionTitle>
@@ -883,11 +960,28 @@ export function LabView() {
             {p.file}: {p.error.includes("[run]") ? "has old run settings" : "has a syntax error"}
           </p>
         ))}
-      </aside>
+      </aside>}
 
       {newModule && <NewModule modules={modules} onClose={() => setNewModule(false)} onCreated={(id) => { setNewModule(false); setSelection({ kind: "catalog", id }); }} />}
-      {catalog ? (
-        <CatalogPanel key={catalog.file} module={catalog} serial={serial} running={running} runBar={<RunBar runs={data.runs ?? []} />}
+      {compose && selection?.kind === "compose" ? (
+        <ScenarioAssistant key={compose.file} module={compose} serial={serial} busy={proposalBusy(data)}
+          templateId={selection.template} suggestion={selection.suggestion} backLabel="Back to Lab" onClose={home}
+          onSaved={(scenario) => {
+            setOverview({ ...overview, dir: data.dir, file: compose.file, scenario, page: "canvas" });
+            setSelection({ kind: "catalog", id: compose.file, scenario });
+          }} />
+      ) : pending && owner && owner.revision === pending.draft.revision ? (
+        <ScenarioAssistant key={pending.id + pending.draft.revision} module={owner} serial={serial}
+          proposal={pending} busy={proposalBusy(data)}
+          onClose={() => setSelection({ kind: "catalog", id: owner.file })}
+          onSaved={(scenario) => setSelection(pending.draft.serviceRepair
+            ? { kind: "coverage" } : { kind: "catalog", id: owner.file, scenario })} />
+      ) : pending ? (
+        <p role="status" className="m-auto max-w-xs text-muted">The catalog changed. Revalidate the proposal in the sidebar or dismiss it.</p>
+      ) : showCoverage ? (
+        <div className="flex min-w-0 flex-1 flex-col"><RunBar runs={data.runs ?? []} /><CoveragePanel key={data.dir} lab={data} impact={impact} onOpen={setSelection} /></div>
+      ) : catalog ? (
+        <CatalogPanel key={catalog.file} initialScenario={selection?.kind === "catalog" ? selection.scenario : undefined} module={catalog} serial={serial} runs={data.runs ?? (running ? [running] : [])} runBar={<RunBar runs={data.runs ?? []} />}
           renderResult={(last) => <StepsCard title="Run evidence" last={last} empty="Run a scenario to see the results." marked={[]} />} />
       ) : suite ? (
         <SuitePanel
@@ -926,7 +1020,8 @@ export function LabView() {
           }
         />
       ) : test ? (
-        <TestPanel key={test.path} test={test} lab={data} env={testEnv} suiteEnv={testEnvFile} serial={serial} openDialog={setDialog} onDeleted={clear} onEditEnvironment={() => editEnvironment(testEnv)} />
+        <TestPanel key={test.path} initialVariant={selection?.kind === "test" ? selection.variant : undefined}
+          matrixFile={selection?.kind === "test" ? selection.matrix : undefined} test={test} lab={data} env={testEnv} suiteEnv={testEnvFile} serial={serial} openDialog={setDialog} onDeleted={clear} onEditEnvironment={() => editEnvironment(testEnv)} />
       ) : (
         <div className="min-w-0 flex-1 px-6 py-5">
           <RunBar runs={data.runs ?? []} />

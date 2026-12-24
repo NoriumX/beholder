@@ -25,9 +25,9 @@ const discovery: DiscoveryResult = {
   ],
 };
 
-function render(step: ConnectStep, address = "http://localhost:8090") {
-  useConnect.setState({ step, address });
-  Object.assign(useConnect.getInitialState(), { step, address });
+function render(step: ConnectStep, address = "http://localhost:8090", labEnvironment: string | null = null) {
+  useConnect.setState({ step, address, labEnvironment });
+  Object.assign(useConnect.getInitialState(), { step, address, labEnvironment });
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
       <ConnectWizard />
@@ -49,6 +49,15 @@ beforeEach(() => {
 });
 
 describe("ConnectWizard", () => {
+  it("explains an absent Lab environment without suggesting a different stack", () => {
+    const html = render(found(null, { ...discovery, files: [] }), undefined, "preview");
+    expect(html).toContain("Lab requires preview");
+    expect(html).toContain("not advertised");
+    expect(html).not.toContain("From a teammate");
+    expect(html).not.toContain("Choose one environment");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Connect</);
+  });
+
   it("renders nothing while closed", () => {
     expect(render({ kind: "closed" })).toBe("");
   });

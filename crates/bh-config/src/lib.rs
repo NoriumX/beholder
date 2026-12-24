@@ -81,6 +81,47 @@ pub struct EmulatorConfig {
 pub struct LabConfig {
     #[serde(default)]
     pub dir: Option<String>,
+    #[serde(default)]
+    pub canvas_taps: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_panels: Vec<LabPanel>,
+    pub preview: Option<LabPreview>,
+    pub sqlite: Option<LabSqlite>,
+    pub comparison: Option<LabComparison>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub impact: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LabPanel {
+    Scenarios,
+    Setup,
+    Agent,
+    Tools,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LabPreview {
+    pub fleet: String,
+    pub adb_port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LabComparison {
+    pub app: String,
+    pub target: String,
+    pub environment: String,
+    pub fixture: String,
+    pub service_revisions: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LabSqlite {
+    pub app: String,
+    pub database: String,
+    pub table: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -594,6 +635,74 @@ fn replace_file(path: &Path, body: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lab_comparison_requires_pins_and_keeps_path_mappings() {
+        let raw = r#"
+            [lab.impact]
+            "src/cart/" = ["suites/cart.toml"]
+            [lab.comparison]
+            app = "dev.sample"
+            target = "http://127.0.0.1:9090"
+            environment = "demo"
+            fixture = "cart-v2"
+        "#;
+        assert!(parse(raw).is_err());
+        let config = parse(&format!("{raw}\nservice_revisions = {{ cart = '2' }}")).unwrap();
+        assert_eq!(config.lab.impact["src/cart/"], ["suites/cart.toml"]);
+        assert_eq!(config.lab.comparison.unwrap().service_revisions["cart"], "2");
+    }
+
+    #[test]
+    fn lab_sqlite_requires_an_explicit_app_database_and_table() {
+        assert!(parse("[lab]").unwrap().lab.sqlite.is_none());
+        let config = "[lab.sqlite]\napp = 'dev.sample'\ndatabase = 'draft.db'\n";
+        assert!(parse(config).is_err());
+        let original = format!("{config}table = 'stages'");
+        let parsed = parse(&original).unwrap();
+        let saved = parse(&edit(&original, &parsed).unwrap()).unwrap();
+        assert_eq!(saved.lab.sqlite.unwrap().table, "stages");
+    }
+
+    #[test]
+    fn lab_panels_round_trip_and_reset_without_changing_setup() {
+        let raw = "[lab]\ndir = 'lab'\nhidden_panels = ['agent', 'tools']\n";
+        let mut config = parse(raw).unwrap();
+        assert_eq!(config.lab.hidden_panels, [LabPanel::Agent, LabPanel::Tools]);
+        config.lab.hidden_panels = vec![LabPanel::Scenarios, LabPanel::Setup];
+        let saved = edit(raw, &config).unwrap();
+        assert_eq!(parse(&saved).unwrap().lab, config.lab);
+        config.lab.hidden_panels.clear();
+        let reset = parse(&edit(&saved, &config).unwrap()).unwrap();
+        assert_eq!(reset.lab, config.lab);
+        assert!(parse("[lab]\nhidden_panels = ['unknown']").is_err());
+    }
+
+    #[test]
+    fn private_preview_requires_both_settings_and_survives_edits() {
+        assert!(parse("").unwrap().lab.preview.is_none());
+        let header = "[lab.preview]\nfleet = '/tmp/lab/pair.json'\n";
+        assert!(parse(header).is_err());
+        let raw = format!("{header}adb_port = 41234\n");
+        let mut config = parse(&raw).unwrap();
+        config.lab.canvas_taps = true;
+        let saved = parse(&edit(&raw, &config).unwrap()).unwrap();
+        assert_eq!(saved.lab.preview, config.lab.preview);
+        assert!(parse(&format!("{raw}port = 5037")).is_err());
+    }
+
+    #[test]
+    fn canvas_taps_require_an_explicit_lab_opt_in() {
+        assert!(!parse("").unwrap().lab.canvas_taps);
+        let original = "[lab]\ndir = 'lab'\n";
+        let mut config = parse(original).unwrap();
+        assert!(!config.lab.canvas_taps);
+        config.lab.canvas_taps = true;
+        let saved = parse(&edit(original, &config).unwrap()).unwrap();
+        assert!(saved.lab.canvas_taps);
+        assert_eq!(saved.lab.dir.as_deref(), Some("lab"));
+        assert!(parse("[lab]\ncanvas_taps = 'true'").is_err());
+    }
 
     #[test]
     fn tint_defaults_to_none_and_roundtrips() {

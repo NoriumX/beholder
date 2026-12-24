@@ -3,6 +3,7 @@ mod batch;
 mod commands;
 mod console;
 mod metro;
+pub mod profile;
 mod route_lease;
 mod sessions;
 mod screenshots;
@@ -43,6 +44,8 @@ pub fn run_guardian(args: impl IntoIterator<Item = String>) -> i32 {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .manage(commands::canvas::video::Streams::default())
+        .manage(commands::canvas::control::Controls::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -295,14 +298,45 @@ pub fn run() {
             commands::share::share_status,
             commands::export::format_curl,
             commands::agent::screenmap_apps,
+            commands::crawl::screenmap_import_crawl,
             commands::lab::lab_read,
+            commands::lab_history::lab_history,
+            commands::lab::replay::lab_replay_trace,
+            commands::checkout::lab_checkout_fleet,
+            commands::checkout::lab_checkout_run,
+            commands::checkout::lab_checkout_stop,
+            commands::restore::lab_saved_states,
+            commands::restore::lab_restore_state,
+            commands::restore::lab_restore_stop,
+            commands::lab::replay::lab_trace_yaml,
+            commands::lab::replay::lab_case_recording,
+            commands::lab::replay::lab_case_document,
+            commands::lab::replay::lab_case_run,
+            commands::lab::replay::lab_case_replay,
+            commands::lab::replay::lab_case_stop,
+            commands::lab::replay::lab_case_export,
+            commands::lab::replay::lab_review_export,
+            commands::lab::replay::lab_retry_fixture,
+            commands::lab::replay::lab_retry_export,
             commands::lab::lab_progress,
             commands::lab::catalog::lab_catalog_check,
             commands::lab::catalog::lab_catalog_create,
             commands::lab::catalog::lab_catalog_save,
+            commands::lab::catalog::proposals::lab_discover,
+            commands::lab::catalog::proposals::lab_proposals,
+            commands::lab::catalog::proposals::lab_proposal_review,
             commands::lab::catalog::lab_catalog_run,
             commands::lab::lab_run,
             commands::lab::lab_run_parallel,
+            commands::canvas::canvas_devices,
+            commands::canvas::canvas_frame,
+            commands::canvas::canvas_observe,
+            commands::canvas::canvas_stop_run,
+            commands::canvas::control::canvas_preview_tap,
+            commands::canvas::control::canvas_confirm_tap,
+            commands::canvas::control::canvas_cancel_tap,
+            commands::canvas::video::canvas_video,
+            commands::canvas::video::canvas_video_feedback,
             commands::uitree::ui_tree,
             commands::lab::lab_stop,
             commands::lab::lab_set_dir,
@@ -336,6 +370,7 @@ pub fn run() {
             commands::export::export_bruno_folder,
             commands::config::get_config,
             commands::config::set_config,
+            commands::config::set_lab_panels,
             commands::config::set_accent_color,
             commands::config::reveal_config,
             commands::console::console_start,

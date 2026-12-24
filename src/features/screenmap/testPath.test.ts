@@ -3,6 +3,17 @@ import { element, map, status } from "./fixtures";
 import { addCheck, checkError, extendPath, matchesSearch, nextScreens, suggestedName, testError, testPath, trimPath } from "./testPath";
 
 describe("screen map tests", () => {
+  it("offers read-only IDs for checks and search without inferring a tap", () => {
+    const screen = { ...map.screens[0], elements: [], readOnlyIds: ["order_status"] };
+    const path = testPath({ ...status, map: { ...map, screens: [screen] } }, "HOME");
+    expect(path[0].check).toEqual({ visible: "order_status", tap: null, equals: "" });
+    expect(matchesSearch(screen, "STATUS")).toBe(true);
+    expect(addCheck(path, "recheck")[0].check.tap).toBe("");
+    expect(checkError({ ...path[0].check, tap: "order_status" }, false, screen)).toContain("read-only");
+    const other = { ...map.screens[1], elements: [element("order_status", 1)] };
+    expect(testPath({ ...status, map: { ...map, screens: [screen, other] } }, "HOME")[0].check.visible).toBe("");
+  });
+
   it("rechecks a button's text before another tap on the same screen", () => {
     const home = testPath(status, "HOME");
     home[0].check.equals = "View offers";

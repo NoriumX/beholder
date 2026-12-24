@@ -14,6 +14,7 @@ export interface Screen {
   firstSeen: number;
   lastSeen: number;
   elements: ScreenElement[];
+  readOnlyIds?: string[];
   unresolved?: [number, number][];
 }
 

@@ -18,6 +18,8 @@ describe("routes mock", () => {
       [false, true],
     ]);
     const [dev, staging] = found.files;
+    const scoped = await mock.invoke("discover_routes", { address: found.address, environment: staging.id }) as DiscoveryResult;
+    expect(scoped.files).toEqual([staging]);
     await mock.invoke("connect_route_file", { path: dev.path, replaces: [] });
     const update = (await mock.invoke("connect_route_file", {
       path: staging.path,

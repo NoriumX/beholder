@@ -3,7 +3,7 @@ import { downloadPct, filterApks, formatBytes, type ApkEntry } from "./apksForma
 
 function entry(partial: Partial<ApkEntry>): ApkEntry {
   return {
-    name: "advisor-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk",
+    name: "shop-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk",
     url: "https://example.dev/a.apk",
     version: "0.0.4",
     env: "QA",
@@ -41,9 +41,9 @@ describe("formatBytes", () => {
 
 describe("filterApks", () => {
   const list = [
-    entry({ name: "advisor-v0.0.4-QA-build-4-release.apk", env: "QA" }),
-    entry({ name: "advisor-v0.0.5-PROD-build-5-release.apk", env: "PROD" }),
-    entry({ name: "advisor-v2.0.12-QA-build-2012-automation.apk", env: "QA", version: "2.0.12" }),
+    entry({ name: "shop-v0.0.4-QA-build-4-release.apk", env: "QA" }),
+    entry({ name: "shop-v0.0.5-PROD-build-5-release.apk", env: "PROD" }),
+    entry({ name: "shop-v1.2.14-QA-build-1214-automation.apk", env: "QA", version: "1.2.14" }),
   ];
 
   it("filters by env", () => {
@@ -53,14 +53,14 @@ describe("filterApks", () => {
   });
 
   it("filters by query on name", () => {
-    expect(filterApks(list, "2.0.12", "all")).toHaveLength(1);
+    expect(filterApks(list, "1.2.14", "all")).toHaveLength(1);
     expect(filterApks(list, "PROD", "all")).toHaveLength(1);
     expect(filterApks(list, "nope", "all")).toHaveLength(0);
   });
 
   it("combines query and env", () => {
-    expect(filterApks(list, "advisor", "QA")).toHaveLength(2);
-    expect(filterApks(list, "2.0.12", "PROD")).toHaveLength(0);
+    expect(filterApks(list, "shop", "QA")).toHaveLength(2);
+    expect(filterApks(list, "1.2.14", "PROD")).toHaveLength(0);
   });
 
   it("keeps entries without env when filter is all", () => {

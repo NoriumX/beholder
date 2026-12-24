@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ScreenMapStatus } from "./types";
 import { AppMap } from "./ScreenMapView";
+import { ScreenGraph } from "./ScreenGraph";
+import { labChecks } from "./labChecks";
 import { ScreenDetails } from "./ScreenDetails";
 import { screenmapQueryKey, screenshotQueryKey } from "../../queries/screenmap";
 import { defaultFileName, saveScreenMap } from "./save";
@@ -33,6 +35,55 @@ function details(screenName: string, steps: string[] | undefined, shot?: string)
 }
 
 describe("AppMap", () => {
+  it("keeps checks optional and names the matching evidence in the graph and details", () => {
+    expect(render(status)).toContain("Lab checks");
+    expect(render(status)).not.toContain("Visibility only");
+    const checks = labChecks(map, {
+      dir: "lab", problems: [], matrices: [], running: null,
+      tests: [{ path: "home.yaml", app: map.app, last: {
+        ok: true, passed: 1, failed: 0, errored: 0, skipped: 0, startedAt: 1, durationMs: 1, revisionMatches: true,
+        steps: [{ index: 0, kind: "await", status: "pass", target: "visible id=btn_next" }],
+      } }],
+    });
+    const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
+      <ScreenGraph map={map} selected="HOME" checks={checks.screens} matches={new Set(["HOME"])}
+        path={[]} sessionStartedAt={null} onSelect={vi.fn()} />
+      <ScreenDetails map={map} screen={map.screens[0]} steps={[]} evidence={checks.screens.get("HOME")} />
+    </QueryClientProvider>);
+    expect(html).toContain('aria-label="HOME, 2 visits, Visibility only"');
+    expect(html).toContain('aria-label="DETAIL, 1 visit, No checks"');
+    expect(html).toContain('aria-label="SETTINGS, not visited"');
+    expect(html).toContain('<code class="break-all">btn_next</code>');
+    expect(html).toContain(">home<");
+  });
+
+  it("distinguishes the two directions and offers a draft only for the unchecked transition", () => {
+    const back = { from: "DETAIL", to: "HOME", count: 1, via: [], declared: false };
+    const data = { ...map, transitions: [...map.transitions, back] };
+    const routes = new Map([[map.transitions[0], new Map([["btn_next", new Set(["journey"])]])], [back, new Map()]]);
+    const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
+      <ScreenGraph map={data} selected={null} routes={routes} matches={new Set()} path={[]} sessionStartedAt={null} onSelect={vi.fn()} />
+      <ScreenDetails map={data} screen={data.screens[0]} steps={[]} routes={routes} onExtend={vi.fn()} />
+      <ScreenDetails map={data} screen={data.screens[1]} steps={[]} routes={routes} pathCases={["journey"]} onExtend={vi.fn()} />
+    </QueryClientProvider>);
+    expect(html).toContain("HOME → DETAIL · Checked");
+    expect(html).toContain("DETAIL → HOME · Needs test");
+    expect(html).not.toContain("HOME → SETTINGS · Needs test");
+    expect(html).toContain("From launch");
+    expect(html).toContain("journey");
+    expect(html.match(/Draft test for this transition/g)).toHaveLength(1);
+  });
+
+  it("keeps the selected screen's outgoing gap visible beyond the launch path", () => {
+    const gap = { from: "DETAIL", to: "SETTINGS", count: 1, via: [], declared: false };
+    const data = { ...map, transitions: [map.transitions[0], gap] };
+    const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
+      <ScreenGraph map={data} selected="DETAIL" routes={new Map([[gap, new Map()]])}
+        matches={new Set(["DETAIL"])} path={["HOME", "DETAIL"]} sessionStartedAt={null} onSelect={vi.fn()} />
+    </QueryClientProvider>);
+    expect(html).toMatch(/aria-label="DETAIL → SETTINGS · Needs test[^>]+opacity:1"/);
+  });
+
   it("offers search, zoom and a map of element bounds when the screenshot is missing", () => {
     const html = render(status);
     expect(html).toContain('aria-label="Find screen or element"');

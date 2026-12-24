@@ -4,7 +4,8 @@ import { Copy } from "lucide-react";
 import { toast } from "../../components/ui/toast";
 import { Button } from "../../components/ui/Button";
 import { bridgeDetailsLine, type AgentBridgeStatus } from "./agentBridge";
-import { buildMcpSnippets, tokenHandlingNote } from "./agentSnippets";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { buildMcpSnippets, tokenHandlingNote, type ClientProfile } from "./agentSnippets";
 import { JsonCode } from "./JsonCode";
 import {
   lastSnippetTab,
@@ -23,6 +24,7 @@ const TAB_NAV_KEYS = new Set([
 ]);
 
 export function AgentClientSetup({ status }: { status: AgentBridgeStatus }) {
+  const [profile, setProfile] = useState<ClientProfile>("full");
   const [activeTab, setActiveTab] = useState<SnippetTabId>(
     () => lastSnippetTab() ?? "generic",
   );
@@ -48,6 +50,7 @@ export function AgentClientSetup({ status }: { status: AgentBridgeStatus }) {
   }
 
   const snippets = buildMcpSnippets({
+    profile,
     command: status.mcp_command,
     discoveryPath: status.discovery_path,
   });
@@ -55,6 +58,14 @@ export function AgentClientSetup({ status }: { status: AgentBridgeStatus }) {
 
   return (
     <section id="agent-client-setup" className="border-t border-line px-4 pb-4">
+      <SegmentedControl<ClientProfile> className="mt-3" ariaLabel="Client tool scope" value={profile} onChange={setProfile}
+        options={[{ value: "full", label: "Full bridge" }, { value: "lab", label: "Lab proposals" }, { value: "reports", label: "Lab read only" }]} />
+      <p className="mt-1 text-[11px] text-muted">
+        {profile === "full" ? "Includes sensitive inspection tools. Connect trusted clients only."
+          : profile === "lab" ? "Review proposals in Lab. This client cannot save cases or control devices."
+          : "Plan and review reports without sending proposals or controlling devices."}
+        {" "}Changing this snippet leaves desktop permissions unchanged.
+      </p>
       <div
         role="tablist"
         aria-label="Client formats"

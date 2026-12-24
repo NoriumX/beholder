@@ -48,7 +48,7 @@ describe("lab summary", () => {
 
   it("counts results and takes the median duration of rows that ran", () => {
     expect(matrixStats(matrix, null)).toMatchObject({ rows: 3, passing: 1, failing: 1, never: 1, medianMs: 10000 });
-    expect(matrixName("matrices/advisor-oe-plp.toml")).toBe("advisor-oe-plp");
+    expect(matrixName("matrices/shop-catalog.toml")).toBe("shop-catalog");
   });
 
   it("groups tests by folder and tracks a test run on its own", () => {
@@ -107,8 +107,8 @@ describe("lab summary", () => {
 
 describe("valueName", () => {
   it("names a value after the text it replaces and avoids names in use", () => {
-    expect(valueName("txt_country_item_label_1", [])).toBe("country_item_label_1");
-    expect(valueName("Conoce a tus clientes", [])).toBe("conoce_a_tus_clientes");
+    expect(valueName("txt_category_label_1", [])).toBe("category_label_1");
+    expect(valueName("Browse the catalog", [])).toBe("browse_the_catalog");
     expect(valueName("123", [])).toBe("value_123");
     expect(valueName("!!", [])).toBe("value");
     expect(valueName("Client", ["client", "client_2"])).toBe("client_3");
@@ -125,6 +125,18 @@ describe("stepNumber", () => {
 });
 
 describe("visibleSteps", () => {
+  it("preserves screen signals during idle steps without changing the report", () => {
+    const steps = [
+      { index: 0, kind: "launch", status: "pass", screens: ["Start"] },
+      { index: 1, kind: "idle", status: "pass", screens: ["Review"] },
+      { index: 2, kind: "idle", status: "pass", requests: ["GET /a 200"] },
+    ];
+    const [shown] = visibleSteps(steps);
+    expect(shown.screens).toEqual(["Start", "Review"]);
+    expect(shown.requests).toEqual(["GET /a 200"]);
+    expect(steps[0].screens).toEqual(["Start"]);
+  });
+
   it("hides waits and keeps their requests on the step before", () => {
     const steps = [
       { index: 0, kind: "tap", status: "pass", requests: ["GET /a 200"] },
@@ -229,6 +241,7 @@ describe("concurrent runs", () => {
 
   it("is busy everywhere while an exclusive run is active", () => {
     expect(isBusyOn({ running: null, runs: [{ ...base, serial: "emulator-5554", exclusive: true }] }, "emulator-5560")).toBe(true);
+    expect(isBusyOn({ running: null, runs: [{ ...base, serial: "emulator-5554", profile: "Lab" }] }, "emulator-5560")).toBe(true);
   });
 
   it("picks the run that is executing the test, whatever device it is on", () => {

@@ -37,6 +37,25 @@ describe("suite controls", () => {
     expect(html).not.toMatch(/Stopped_AVD|Single device|Parallel|Run mode|Run selected/);
   });
 
+  it("offers a preview for separate suites without running them", () => {
+    const html = render([emulator, { ...emulator, serial: "emulator-5556" }], {
+      ...lab, suites: [suite, { file: "suites/shipping.toml", scenarios: ["delivery.yaml"] }],
+      tests: [...lab.tests, { path: "delivery.yaml", steps: 2, last: null }],
+    });
+    expect(html).toContain("Assign 2 suites");
+    expect(html).not.toContain("Run on 2 devices");
+  });
+
+  it("keeps the other suite result visible when both devices finish", () => {
+    const second = { file: "suites/shipping.toml", scenarios: ["delivery.yaml"] };
+    const html = render([emulator, { ...emulator, serial: "emulator-5556" }], {
+      ...lab, suites: [suite, second],
+      runs: [{ ...running, suite: second.file, serial: "emulator-5556", done: true, error: "Delivery failed" }],
+    });
+    expect(html).toContain("Delivery failed");
+    expect(html).toContain("shipping");
+  });
+
   it("uses the same list and selects the only online emulator", () => {
     const html = render([emulator]);
     expect(html).toContain("Device status");

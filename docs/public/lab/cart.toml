@@ -1,0 +1,48 @@
+version = 1
+name = "Cart review"
+app = "com.example.shop"
+inspect_only = ["submit_order"]
+block = ["/orders*"]
+local = { environment = "demo", services = ["cart"] }
+
+[[actions]]
+id = "open"
+name = "Open cart"
+from = "Catalog"
+to = "Cart"
+steps = [
+  { visible = "open_cart", equals = "Cart", tap = true },
+  { visible = "cart_title", equals = "Cart" },
+]
+
+[[actions]]
+id = "total"
+name = "Check total"
+from = "Cart"
+to = "Cart"
+steps = [
+  { visible = "cart_total", equals_var = "amount" },
+  { visible = "submit_order" },
+]
+
+[[scenarios]]
+id = "read-total"
+name = "Verify a prepared cart"
+feature = "Cart"
+requires = "Cart is open with two sample items at $25.00 each and no fees."
+mode = "inspect"
+actions = ["total"]
+values = { amount = "$50.00" }
+
+[[scenarios]]
+id = "open-cart"
+name = "Open and verify the cart"
+feature = "Cart"
+requires = "Catalog is open with two sample items selected at $25.00 each and no fees."
+mode = "navigate"
+actions = ["open", "total"]
+values = { amount = "$50.00" }
+
+[scenarios.expect]
+within_ms = 15000
+requests = [{ method = "GET", path = "/cart", status = 200, count = 1 }]

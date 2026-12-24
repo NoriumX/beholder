@@ -78,6 +78,7 @@ function Detecting({ step }: { step: StepOf<"detecting"> }) {
 }
 
 function Found({ step }: { step: StepOf<"found"> }) {
+  const lab = useConnect((s) => s.labEnvironment);
   const select = useConnect((s) => s.select);
   const connect = useConnect((s) => s.connect);
   const back = useConnect((s) => s.back);
@@ -99,7 +100,10 @@ function Found({ step }: { step: StepOf<"found"> }) {
           <span className="ml-auto truncate font-mono text-[11px] text-muted">{discovery.address}</span>
         </div>
         <p id={`${group}-help`} className="text-[12px] text-muted">
-          Choose one environment. Environments can share the same paths, so connect one at a time.
+          {lab ? discovery.files.length
+            ? "Connecting this environment keeps your other route files."
+            : "This environment was not advertised. Go back and check the discovery address."
+            : "Choose one environment. Environments can share the same paths, so connect one at a time."}
         </p>
         <div
           role="radiogroup"
@@ -201,6 +205,7 @@ function isCommandHint(hint: string) {
 }
 
 function Address({ step }: { step: StepOf<"address"> }) {
+  const lab = useConnect((s) => s.labEnvironment);
   const address = useConnect((s) => s.address);
   const setAddress = useConnect((s) => s.setAddress);
   const detect = useConnect((s) => s.detect);
@@ -242,12 +247,12 @@ function Address({ step }: { step: StepOf<"address"> }) {
           </p>
         )}
       </form>
-      <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
+      {!lab && <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
         <span className="text-[12px] text-muted">Already have a route file?</span>
         <Button size="sm" icon={FileCode2} onClick={chooseFile}>
           Choose file…
         </Button>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -292,6 +297,7 @@ function StepBody({ step }: { step: OpenStep }) {
 
 export function ConnectWizard() {
   const step = useConnect((s) => s.step);
+  const lab = useConnect((s) => s.labEnvironment);
   const close = useConnect((s) => s.close);
   const open = useConnect((s) => s.open);
   const openTeammate = useConnect((s) => s.openTeammate);
@@ -319,7 +325,7 @@ export function ConnectWizard() {
             <h2 className="flex-1 text-[13px] font-semibold text-txt">Connect services</h2>
             <Button size="icon" icon={X} aria-label="Close" onClick={close} />
           </div>
-          <SegmentedControl
+          {lab ? <p className="break-all text-[12px] text-muted">{`Lab requires ${lab}`}</p> : <SegmentedControl
             ariaLabel="Source"
             className="self-start"
             value={tab}
@@ -329,7 +335,7 @@ export function ConnectWizard() {
               if (value === "teammate") openTeammate();
               else open();
             }}
-          />
+          />}
           {step.kind !== "teammate" && <Steps active={activeStep(step)} />}
         </header>
         <StepBody step={step} />

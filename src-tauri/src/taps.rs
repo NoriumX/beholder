@@ -145,7 +145,7 @@ pub struct Recorder<'a> {
     touched: Option<f64>,
     pending: Vec<Pending>,
     due: Option<f64>,
-    retry_helper: Option<f64>,
+    retry_helper: Option<(f64, u8)>,
     last_flush: f64,
     idle: bool,
     setup_error: Option<String>,
@@ -245,11 +245,14 @@ impl<'a> Recorder<'a> {
         self.retry_helper = None;
         let result = if let Some(dump) = self.helper_dump() {
             Ok(dump)
+        } else if self.store.device_busy(&self.serial) {
+            self.retry_helper = Some(((self.clock)() + SETTLE_MS, 3));
+            Err("Screen Map is waiting for the Lab driver to share the UI tree".into())
         } else {
             self.uiautomator()
         };
         if self.helper.is_some() && result.as_ref().is_err_and(|error| error == "Killed" || error.ends_with(": Killed")) {
-            self.retry_helper = Some((self.clock)() + SETTLE_MS);
+            self.retry_helper = Some(((self.clock)() + SETTLE_MS, 1));
         }
         self.record(started_at, result);
     }
@@ -313,15 +316,20 @@ impl<'a> Recorder<'a> {
     }
 
     pub fn feed_line(&mut self, arrival: f64, line: &str) {
-        let Some(touch) = self.touches.as_mut().and_then(|touches| touches.feed(line)) else {
+        let Some(contact) = self.touches.as_mut().and_then(|touches| touches.contact(line)) else {
             return;
         };
         self.due = Some(arrival + SETTLE_MS);
         let previous = self.touched.replace(arrival);
+        let touch::Contact::Located(touch) = contact else {
+            self.store.screenmap_push(Event::Unlocated { time: arrival + self.offset });
+            return;
+        };
         if !touch::is_tap(&touch) {
             return;
         }
         let Some(index) = self.history.iter().rposition(|shot| shot.finished_at <= arrival) else {
+            self.store.screenmap_push(Event::Unlocated { time: arrival + self.offset });
             return;
         };
         let shot = &self.history[index];
@@ -379,10 +387,12 @@ impl<'a> Recorder<'a> {
         if self.due.is_some_and(|due| due <= now) {
             self.due = None;
             self.snapshot();
-        } else if self.due.is_none() && self.retry_helper.is_some_and(|due| due <= now) {
+        } else if let Some((_, remaining)) = self.retry_helper.filter(|(due, _)| self.due.is_none() && *due <= now) {
             self.retry_helper = None;
             if let Some(dump) = self.helper_dump() {
                 self.record(now, Ok(dump));
+            } else if remaining > 1 && self.store.device_busy(&self.serial) {
+                self.retry_helper = Some((now + SETTLE_MS, remaining - 1));
             }
         }
         if now - self.last_flush >= FLUSH_MS {
@@ -563,7 +573,7 @@ mod tests {
 
     fn dump(package: &str) -> String {
         format!(
-            r#"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="{package}" content-desc="" clickable="false" bounds="[0,0][1280,2856]"><node index="0" text="Pick" resource-id="txt_select_title" class="android.widget.TextView" package="{package}" content-desc="" clickable="false" bounds="[316,1121][963,1227]" /><node index="2" text="" resource-id="btn_select_next" class="android.view.ViewGroup" package="{package}" content-desc="" clickable="true" bounds="[502,1879][779,2023]" /></node></hierarchy>UI hierchary dumped to: /dev/tty"#
+            r#"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="{package}" content-desc="" clickable="false" bounds="[0,0][1280,2856]"><node index="0" text="Catalog" resource-id="txt_catalog_title" class="android.widget.TextView" package="{package}" content-desc="" clickable="false" bounds="[316,1121][963,1227]" /><node index="2" text="" resource-id="btn_catalog_next" class="android.view.ViewGroup" package="{package}" content-desc="" clickable="true" bounds="[502,1879][779,2023]" /></node></hierarchy>UI hierchary dumped to: /dev/tty"#
         )
     }
 
@@ -710,8 +720,8 @@ mod tests {
             1_700_000_001_000.0,
             &touch("5.000000", "00003fe5", "0000349d", "5.050000"),
         );
-        assert_eq!(element_taps(&store, "HOME", "txt_select_title"), 1);
-        assert!(element_known(&store, "HOME", "btn_select_next"));
+        assert_eq!(element_taps(&store, "HOME", "txt_catalog_title"), 1);
+        assert!(element_known(&store, "HOME", "btn_catalog_next"));
     }
 
     fn unresolved(store: &Arc<AgentStore>, screen: &str) -> usize {
@@ -736,11 +746,11 @@ mod tests {
             &touch("5.000000", "00001000", "00001000", "5.050000"),
         );
         assert_eq!(unresolved(&store, "HOME"), 1);
-        assert_eq!(element_taps(&store, "HOME", "txt_select_title"), 0);
+        assert_eq!(element_taps(&store, "HOME", "txt_catalog_title"), 0);
     }
 
     fn other_dump() -> String {
-        dump("com.app").replace("txt_select_title", "txt_other_title")
+        dump("com.app").replace("txt_catalog_title", "txt_other_title")
     }
 
     #[test]
@@ -752,11 +762,11 @@ mod tests {
         open_screen(&store, 1_700_000_000_500.0);
         feed(&mut recorder, 1_700_000_001_000.0, &touch("5.000000", "00003fe5", "0000349d", "5.050000"));
         feed(&mut recorder, 1_700_000_001_300.0, &touch("5.300000", "00003fe5", "0000349d", "5.350000"));
-        assert_eq!(element_taps(&store, "HOME", "txt_select_title"), 1);
+        assert_eq!(element_taps(&store, "HOME", "txt_catalog_title"), 1);
         runner.enqueue_ok(&dump("com.app"));
         clock.set(1_700_000_002_000.0);
         recorder.snapshot();
-        assert_eq!(element_taps(&store, "HOME", "txt_select_title"), 2);
+        assert_eq!(element_taps(&store, "HOME", "txt_catalog_title"), 2);
         assert_eq!(unresolved(&store, "HOME"), 0);
     }
 
@@ -772,7 +782,7 @@ mod tests {
         runner.enqueue_ok(&other_dump());
         clock.set(1_700_000_002_000.0);
         recorder.snapshot();
-        assert_eq!(element_taps(&store, "HOME", "txt_select_title"), 1);
+        assert_eq!(element_taps(&store, "HOME", "txt_catalog_title"), 1);
         assert_eq!(unresolved(&store, "HOME"), 1);
     }
 
@@ -785,7 +795,7 @@ mod tests {
         feed(&mut recorder, 1_700_000_001_000.0, &touch("5.000000", "00003fe5", "0000349d", "5.050000"));
         feed(&mut recorder, 1_700_000_001_300.0, &touch("5.300000", "00003fe5", "0000349d", "5.350000"));
         recorder.finish();
-        assert_eq!(element_taps(&store, "HOME", "txt_select_title"), 1);
+        assert_eq!(element_taps(&store, "HOME", "txt_catalog_title"), 1);
         assert_eq!(unresolved(&store, "HOME"), 1);
     }
 
@@ -804,7 +814,7 @@ mod tests {
             1_700_000_001_000.0,
             &touch("5.000000", "00003fe5", "0000349d", "5.050000"),
         );
-        assert_eq!(element_taps(&store, "HOME", "txt_select_title"), 0);
+        assert_eq!(element_taps(&store, "HOME", "txt_catalog_title"), 0);
         assert_eq!(unresolved(&store, "HOME"), 0);
     }
 
@@ -821,7 +831,7 @@ mod tests {
         );
         let status = store.screenmap_status(None);
         assert_eq!(status.map.app, "com.app");
-        assert_eq!(element_taps(&store, bh_screenmap::PROVISIONAL, "txt_select_title"), 1);
+        assert_eq!(element_taps(&store, bh_screenmap::PROVISIONAL, "txt_catalog_title"), 1);
         assert_eq!(status.signal_warning, None);
         runner.enqueue_ok(&dump("com.app"));
         clock.set(1_700_000_002_000.0);
@@ -845,7 +855,7 @@ mod tests {
             1_700_000_001_000.0,
             &touch("5.000000", "00003fe5", "0000349d", "5.050000"),
         );
-        assert!(element_known(&store, bh_screenmap::PROVISIONAL, "btn_select_next"));
+        assert!(element_known(&store, bh_screenmap::PROVISIONAL, "btn_catalog_next"));
     }
 
     #[test]
@@ -860,7 +870,7 @@ mod tests {
             1_700_000_001_000.0,
             &touch("5.000000", "00001000", "00001000", "5.050000"),
         );
-        assert!(element_known(&store, bh_screenmap::PROVISIONAL, "btn_select_next"));
+        assert!(element_known(&store, bh_screenmap::PROVISIONAL, "btn_catalog_next"));
     }
 
     #[test]
@@ -883,7 +893,7 @@ mod tests {
             1_700_000_001_000.0,
             &touch("5.000000", "00003fe5", "0000349d", "5.050000"),
         );
-        assert_eq!(element_taps(&store, "HOME", "txt_select_title"), 1);
+        assert_eq!(element_taps(&store, "HOME", "txt_catalog_title"), 1);
         assert_eq!(store.screenmap_status(None).tap_error, None);
     }
 
@@ -942,7 +952,7 @@ mod tests {
             1_700_000_001_000.0,
             &touch("5.000000", "00003fe5", "0000349d", "5.050000"),
         );
-        assert_eq!(element_taps(&store, "HOME", "txt_select_title"), 0);
+        assert_eq!(element_taps(&store, "HOME", "txt_catalog_title"), 0);
     }
 
     #[test]
@@ -957,7 +967,7 @@ mod tests {
             1_700_000_001_000.0,
             &touch("5.000000", "00003fe5", "0000349d", "5.050000"),
         );
-        assert_eq!(element_taps(&store, "HOME", "txt_select_title"), 0);
+        assert_eq!(element_taps(&store, "HOME", "txt_catalog_title"), 0);
     }
 
     #[test]
@@ -980,7 +990,7 @@ mod tests {
             1_700_000_003_000.0,
             &touch("9.000000", "00003fe5", "0000349d", "9.050000"),
         );
-        assert_eq!(element_taps(&store, "HOME", "txt_select_title"), 1);
+        assert_eq!(element_taps(&store, "HOME", "txt_catalog_title"), 1);
         runner.enqueue_ok(&dump("com.app"));
         recorder.snapshot();
         assert_eq!(store.screenmap_status(None).tap_error, None);
@@ -1007,10 +1017,10 @@ mod tests {
         });
         open_screen(&store, 1.0);
         recorder.snapshot();
-        assert!(!element_known(&store, "HOME", "btn_select_next"));
+        assert!(!element_known(&store, "HOME", "btn_catalog_next"));
         runner.enqueue_ok(&dump("com.app"));
         recorder.snapshot();
-        assert!(element_known(&store, "HOME", "btn_select_next"));
+        assert!(element_known(&store, "HOME", "btn_catalog_next"));
     }
 
     #[test]
@@ -1035,7 +1045,7 @@ mod tests {
         let before = runner.calls.lock().unwrap().len();
         open_screen(&store, 1_700_000_000_500.0);
         feed(&mut recorder, 1_700_000_001_000.0, &swipe());
-        assert_eq!(element_taps(&store, "HOME", "txt_select_title"), 0);
+        assert_eq!(element_taps(&store, "HOME", "txt_catalog_title"), 0);
         recorder.tick(1_700_000_001_300.0);
         assert_eq!(runner.calls.lock().unwrap().len(), before);
         runner.enqueue_ok(&dump("com.app"));
@@ -1065,6 +1075,55 @@ mod tests {
         recorder.poke(1_700_000_003_000.0);
         recorder.tick(1_700_000_003_000.0);
         assert_eq!(runner.calls.lock().unwrap().len(), before + 2);
+    }
+
+    #[test]
+    fn a_lab_device_waits_for_argent_without_competing_for_ui_automation() {
+        let runner = FakeRunner::new();
+        runner.enqueue_ok(&dump("com.app"));
+        let store = store("com.app");
+        store.try_start_lab_run(Some("emulator-5554"), serde_json::json!({})).unwrap();
+        let attempts = Cell::new(0);
+        let mut recorder = Recorder::new(&runner, store.clone(), "emulator-5554", || 0.0)
+            .with_helper(|| {
+                attempts.set(attempts.get() + 1);
+                (attempts.get() == 2).then(|| dump("com.app"))
+            });
+        recorder.snapshot();
+        assert!(runner.calls.lock().unwrap().is_empty());
+        recorder.tick(SETTLE_MS);
+        assert_eq!(recorder.history.len(), 1);
+        assert_eq!(store.screenmap_status(None).tap_error, None);
+        let mut other = Recorder::new(&runner, store.clone(), "emulator-5556", || 0.0).with_helper(|| None);
+        other.snapshot();
+        assert_eq!(other.history.len(), 1);
+        assert_eq!(runner.calls.lock().unwrap()[0][1], "emulator-5556");
+        store.finish_lab_run("emulator-5554");
+        runner.enqueue_ok(&dump("com.app"));
+        recorder.snapshot();
+        assert_eq!(runner.calls.lock().unwrap()[1][1], "emulator-5554");
+    }
+
+    #[test]
+    fn a_cold_lab_helper_has_a_bounded_startup_window() {
+        for ready_at in [Some(3), None] {
+            let runner = FakeRunner::new();
+            let store = store("com.app");
+            store.try_start_lab_run(Some("emulator-5554"), serde_json::json!({})).unwrap();
+            let attempts = Cell::new(0);
+            let mut recorder = Recorder::new(&runner, store.clone(), "emulator-5554", || 0.0)
+                .with_helper(|| {
+                    attempts.set(attempts.get() + 1);
+                    (Some(attempts.get()) == ready_at).then(|| dump("com.app"))
+                });
+            recorder.snapshot();
+            for i in 1..=6 {
+                recorder.tick(SETTLE_MS * i as f64);
+            }
+            assert_eq!(attempts.get(), ready_at.unwrap_or(4));
+            assert_eq!(recorder.history.len(), usize::from(ready_at.is_some()));
+            assert!(runner.calls.lock().unwrap().is_empty());
+        }
     }
 
     #[test]

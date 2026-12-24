@@ -131,13 +131,13 @@ function mockLab() {
     shutdown,
   });
   const steps = [
-    step(0, "await", "visible id=btn_nav_to_shopping_cart_home_360", 1900),
-    step(2, "tap", "id=btn_nav_to_shopping_cart_home_360", 3500),
-    { ...step(6, "tap", "id=txt_Ver productos", 400), requests: ["GET /v1/catalog/categories 200"] },
-    { ...step(10, "tap", "id=category_1_image_category", 600), requests: ["GET /v1/catalog/products?category=1 200", "GET /v1/stock 200"] },
-    { ...step(15, "tap", "id=btn_order_entry_product_0_counter_counter_initial", 900), requests: ["POST /orders/draft 403"] },
-    step(16, "await", "visible id=btn_order_entry_product_0_counter_counter_solid", 5000),
-    step(23, "tap", "id=txt_shopping_cart_product_0_delete_text", 600, true),
+    step(0, "await", "visible id=btn_open_cart", 1900),
+    step(2, "tap", "id=btn_open_cart", 3500),
+    { ...step(6, "tap", "id=txt_view_products", 400), requests: ["GET /v1/catalog/categories 200"] },
+    { ...step(10, "tap", "id=category_1_thumbnail", 600), requests: ["GET /v1/catalog/products?category=1 200", "GET /v1/stock 200"] },
+    { ...step(15, "tap", "id=btn_product_0_add", 900), requests: ["POST /orders/draft 403"] },
+    step(16, "await", "visible id=btn_product_0_quantity", 5000),
+    step(23, "tap", "id=txt_remove_item_0", 600, true),
   ];
   const run = (durationMs: number, vars: Record<string, string>) => ({
     ok: true, passed: 23, failed: 0, errored: 0, skipped: 0, startedAt: Date.now() - 600_000, durationMs, device: "emulator-5554", steps, vars,
@@ -158,7 +158,7 @@ function mockLab() {
       ] },
       { path: ".argent/e2e/shop/open-app.yaml", last: null, vars: [], app: "com.example.shop", steps: 6, values: [
         { name: "MX", kind: "text", default: "", moving: false, uses: [{ step: 1, role: "typed" }] },
-        { name: "Conoce a tus clientes", kind: "text", default: "", moving: false, uses: [{ step: 3, role: "checked" }, { step: 4, role: "picked" }] },
+        { name: "Browse the catalog", kind: "text", default: "", moving: false, uses: [{ step: 3, role: "checked" }, { step: 4, role: "picked" }] },
       ] },
     ],
     problems: [],
@@ -171,7 +171,7 @@ function mockLab() {
       {
         file: "environments/shop-qa-mx.toml",
         app: "com.example.shop",
-        apk: "/apks/shop-v2.0.59-QA.apk",
+        apk: "/apks/shop-v1.3.20-QA.apk",
         role: "preseller",
         vars: { country: "MX" },
         sign_in: ".argent/e2e/shop/auth/sign-in.yaml",
@@ -304,7 +304,7 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       return [
         { id: "argent", title: "Test robot", ok: true, detail: "Argent 0.38.0" },
         { id: "device", title: "Device", ok: true, detail: "emulator-5554 is online" },
-        { id: "app", title: "App", ok: true, detail: "shop-v2.0.59-QA.apk is installed when the run starts" },
+        { id: "app", title: "App", ok: true, detail: "shop-v1.3.20-QA.apk is installed when the run starts" },
         { id: "account", title: "Test account", ok: false, detail: "Missing SHOP_QA_MX_PASSWORD" },
         { id: "sign_in", title: "Starts signed in", ok: true, detail: "shop/auth/sign-in" },
         { id: "clock", title: "Device clock", ok: true, detail: "In sync" },
@@ -362,16 +362,16 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       return ["export ANDROID_HOME=\"$HOME/Library/Android/sdk\""] as T;
     case "list_apks":
       return [
-        { name: "advisor-v2.0.12-QA-build-2012-release-RN-from-10-07-2026.apk", url: "https://example.dev/advisor-v2.0.12.apk", version: "2.0.12", env: "QA", build: 2012, flavor: "release", date: "10-07-2026", size_bytes: 85689296, last_modified: "Fri, 10 Jul 2026 09:12:44 GMT" },
-        { name: "advisor-v0.0.5-PROD-build-5-release-RN-from-07-07-2026.apk", url: "https://example.dev/advisor-v0.0.5-PROD.apk", version: "0.0.5", env: "PROD", build: 5, flavor: "release", date: "07-07-2026", size_bytes: 220145971, last_modified: "Tue, 07 Jul 2026 10:30:00 GMT" },
-        { name: "advisor-v0.0.0.1-QA-build-1-automation-RN-from-17-07-2026.apk", url: "https://example.dev/advisor-v0.0.0.1.apk", version: "0.0.0.1", env: "QA", build: 1, flavor: "automation", date: "17-07-2026", size_bytes: 91245184, last_modified: "Fri, 17 Jul 2026 08:00:00 GMT" },
-        { name: "advisor-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk", url: "https://example.dev/advisor-v0.0.4.apk", version: "0.0.4", env: "QA", build: 4, flavor: "release", date: "07-07-2026", size_bytes: 85404672, last_modified: "Mon, 07 Jul 2026 09:12:44 GMT" },
-        { name: "advisor-v0.0.0-jdv-QA-build-1-release-RN-from-20-04-2026.apk", url: "https://example.dev/advisor-v0.0.0-jdv.apk", version: "0.0.0", env: "QA", build: 1, flavor: "release", date: "20-04-2026", size_bytes: 83856384, last_modified: "Mon, 20 Apr 2026 16:45:12 GMT" },
+        { name: "shop-v1.2.14-QA-build-1214-release-RN-from-10-07-2026.apk", url: "https://example.dev/shop-v1.2.14.apk", version: "1.2.14", env: "QA", build: 1214, flavor: "release", date: "10-07-2026", size_bytes: 85689296, last_modified: "Fri, 10 Jul 2026 09:12:44 GMT" },
+        { name: "shop-v0.0.5-PROD-build-5-release-RN-from-07-07-2026.apk", url: "https://example.dev/shop-v0.0.5-PROD.apk", version: "0.0.5", env: "PROD", build: 5, flavor: "release", date: "07-07-2026", size_bytes: 220145971, last_modified: "Tue, 07 Jul 2026 10:30:00 GMT" },
+        { name: "shop-v0.0.0.1-QA-build-1-automation-RN-from-17-07-2026.apk", url: "https://example.dev/shop-v0.0.0.1.apk", version: "0.0.0.1", env: "QA", build: 1, flavor: "automation", date: "17-07-2026", size_bytes: 91245184, last_modified: "Fri, 17 Jul 2026 08:00:00 GMT" },
+        { name: "shop-v0.0.4-QA-build-4-release-RN-from-07-07-2026.apk", url: "https://example.dev/shop-v0.0.4.apk", version: "0.0.4", env: "QA", build: 4, flavor: "release", date: "07-07-2026", size_bytes: 85404672, last_modified: "Mon, 07 Jul 2026 09:12:44 GMT" },
+        { name: "shop-v0.0.0-demo-QA-build-1-release-RN-from-20-04-2026.apk", url: "https://example.dev/shop-v0.0.0-demo.apk", version: "0.0.0", env: "QA", build: 1, flavor: "release", date: "20-04-2026", size_bytes: 83856384, last_modified: "Mon, 20 Apr 2026 16:45:12 GMT" },
       ] as T;
     case "apks_download_dir":
       return { dir: "~/Downloads/beholder-apks" } as T;
     case "list_local_apks":
-      return ["2.0.6-QA-build-2006-release-RN-from-17-07-2026", "2.0.59-QA-build-2059-release-RN-from-26-11-2026", "2.0.57-PROD-build-2057-release-RN-from-24-11-2026", "2.0.57-QA-build-2057-release-RN-from-21-11-2026", "2.0.40-QA-build-2040-release-RN-from-14-10-2026"].map((v) => ({ name: `shop-v${v}.apk`, path: `/apks/shop-v${v}.apk`, size_bytes: 90_000_000 })) as T;
+      return ["1.3.7-QA-build-1307-release-RN-from-17-07-2026", "1.3.20-QA-build-1320-release-RN-from-26-11-2026", "1.3.18-PROD-build-1318-release-RN-from-24-11-2026", "1.3.18-QA-build-1318-release-RN-from-21-11-2026", "1.3.10-QA-build-1310-release-RN-from-14-10-2026"].map((v) => ({ name: `shop-v${v}.apk`, path: `/apks/shop-v${v}.apk`, size_bytes: 90_000_000 })) as T;
     case "list_routes":
       return [{ path: "/stack/routes.json", name: "local stack", error: null, routes: [
         { key: "/stack/routes.json::orders", id: "orders", path_prefix: "/v1/orders", host: null, target: "http://127.0.0.1:4000", enabled: false },

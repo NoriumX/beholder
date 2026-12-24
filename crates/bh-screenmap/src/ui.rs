@@ -265,12 +265,17 @@ pub fn resolve(dump: &Dump, x: f32, y: f32) -> Option<Seen> {
 
 pub fn seen(dump: &Dump) -> Vec<Seen> {
     let mut out: Vec<Seen> = Vec::new();
-    for element in dump.elements.iter().filter(|element| element.clickable) {
-        if !out
-            .iter()
-            .any(|known| known.kind == element.kind && known.id == element.id)
-        {
-            out.push(as_seen(element));
+    let mut ids = std::collections::BTreeSet::new();
+    for element in &dump.elements {
+        let kind = if element.clickable {
+            element.kind
+        } else if element.kind == Kind::TestId && !element.id.contains(':') && !element.id.contains(char::is_whitespace) {
+            Kind::ReadOnlyId
+        } else {
+            continue;
+        };
+        if ids.insert((kind, &element.id)) {
+            out.push(Seen { kind, ..as_seen(element) });
         }
     }
     out
@@ -280,7 +285,7 @@ pub fn seen(dump: &Dump) -> Vec<Seen> {
 mod tests {
     use super::*;
 
-    const DUMP: &str = r#"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.sfa.advisor" content-desc="" clickable="false" bounds="[0,0][1280,2856]"><node index="0" text="" resource-id="android:id/content" class="android.widget.FrameLayout" package="com.sfa.advisor" content-desc="" clickable="false" bounds="[0,0][1280,2856]"><node index="0" text="Pick" resource-id="txt_select_title" class="android.widget.TextView" package="com.sfa.advisor" content-desc="" clickable="false" bounds="[316,1121][963,1227]" /><node index="1" text="" resource-id="btn_country_item_0" class="android.view.ViewGroup" package="com.sfa.advisor" content-desc="" clickable="true" bounds="[48,1300][1232,1445]"><node index="0" text="Spain" resource-id="txt_country_item_label_0" class="android.widget.TextView" package="com.sfa.advisor" content-desc="" clickable="false" bounds="[84,1336][1196,1406]" /></node><node index="2" text="" resource-id="btn_select_next" class="android.view.ViewGroup" package="com.sfa.advisor" content-desc="" clickable="true" bounds="[502,1879][779,2023]" /></node></node></hierarchy>UI hierchary dumped to: /dev/tty"#;
+    const DUMP: &str = r#"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.example.shop" content-desc="" clickable="false" bounds="[0,0][1280,2856]"><node index="0" text="" resource-id="android:id/content" class="android.widget.FrameLayout" package="com.example.shop" content-desc="" clickable="false" bounds="[0,0][1280,2856]"><node index="0" text="Catalog" resource-id="txt_catalog_title" class="android.widget.TextView" package="com.example.shop" content-desc="" clickable="false" bounds="[316,1121][963,1227]" /><node index="1" text="" resource-id="btn_category_0" class="android.view.ViewGroup" package="com.example.shop" content-desc="" clickable="true" bounds="[48,1300][1232,1445]"><node index="0" text="Books" resource-id="txt_category_label_0" class="android.widget.TextView" package="com.example.shop" content-desc="" clickable="false" bounds="[84,1336][1196,1406]" /></node><node index="2" text="" resource-id="btn_catalog_next" class="android.view.ViewGroup" package="com.example.shop" content-desc="" clickable="true" bounds="[502,1879][779,2023]" /></node></node></hierarchy>UI hierchary dumped to: /dev/tty"#;
 
     fn node(attrs: &str) -> String {
         format!(
@@ -303,7 +308,7 @@ mod tests {
     #[test]
     fn package_and_trailing_text() {
         let dump = parse_dump(DUMP).unwrap();
-        assert_eq!(dump.package, "com.sfa.advisor");
+        assert_eq!(dump.package, "com.example.shop");
     }
 
     #[test]
@@ -313,10 +318,10 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "txt_select_title",
-                "btn_country_item_0",
-                "txt_country_item_label_0",
-                "btn_select_next"
+                "txt_catalog_title",
+                "btn_category_0",
+                "txt_category_label_0",
+                "btn_catalog_next"
             ]
         );
         assert!(dump.elements.iter().all(|e| e.kind == Kind::TestId));
@@ -328,7 +333,7 @@ mod tests {
         let next = dump
             .elements
             .iter()
-            .find(|e| e.id == "btn_select_next")
+            .find(|e| e.id == "btn_catalog_next")
             .unwrap();
         assert!(next.clickable);
         let [x, y, w, h] = next.bounds;
@@ -418,7 +423,7 @@ mod tests {
     fn resolve_finds_the_title_at_the_pinned_point() {
         let dump = parse_dump(DUMP).unwrap();
         let hit = resolve(&dump, 0.4992, 0.4110).unwrap();
-        assert_eq!(hit.id, "txt_select_title");
+        assert_eq!(hit.id, "txt_catalog_title");
         assert_eq!(hit.kind, Kind::TestId);
     }
 
@@ -426,7 +431,7 @@ mod tests {
     fn resolve_prefers_clickable_over_smaller_label() {
         let dump = parse_dump(DUMP).unwrap();
         let hit = resolve(&dump, 640.0 / 1280.0, 1370.0 / 2856.0).unwrap();
-        assert_eq!(hit.id, "btn_country_item_0");
+        assert_eq!(hit.id, "btn_category_0");
     }
 
     #[test]
@@ -448,7 +453,7 @@ mod tests {
     }
 
     #[test]
-    fn seen_lists_clickables_deduplicated_in_order() {
+    fn seen_keeps_read_only_ids_separate_from_clickable_controls() {
         let xml = node(
             &[
                 leaf("", "b", "", true, "[0,0][10,10]"),
@@ -459,8 +464,9 @@ mod tests {
             .concat(),
         );
         let dump = parse_dump(&xml).unwrap();
-        let ids: Vec<String> = seen(&dump).into_iter().map(|s| s.id).collect();
-        assert_eq!(ids, ["b", "a"]);
+        let shown = seen(&dump);
+        let ids: Vec<_> = shown.iter().map(|s| (s.id.as_str(), s.kind)).collect();
+        assert_eq!(ids, [("b", Kind::TestId), ("a", Kind::TestId), ("c", Kind::ReadOnlyId)]);
     }
 
     #[test]

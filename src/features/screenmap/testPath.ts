@@ -37,8 +37,7 @@ function sharedIds(map: ScreenMap) {
   const seen = new Set<string>();
   const shared = new Set<string>();
   for (const screen of map.screens) {
-    for (const { id, kind } of screen.elements) {
-      if (kind !== "testId") continue;
+    for (const id of [...testIds(screen).map((e) => e.id), ...(screen.readOnlyIds ?? [])]) {
       if (seen.has(id)) shared.add(id);
       seen.add(id);
     }
@@ -49,7 +48,8 @@ function sharedIds(map: ScreenMap) {
 function suggestStop(shared: Set<string>, screen: Screen, recordedTap: string | null): Stop {
   const tap = recordedId(screen, recordedTap);
   const unique = testIds(screen).filter((e) => !shared.has(e.id));
-  const visible = (unique.find((e) => e.id === tap) ?? unique[0])?.id ?? "";
+  const visible = (unique.find((e) => e.id === tap) ?? unique[0])?.id
+    ?? screen.readOnlyIds?.find((id) => validLiteral(id) && !shared.has(id)) ?? "";
   return { screen, recordedTap, check: { visible, tap, equals: "" } };
 }
 
@@ -79,7 +79,7 @@ export function extendPath(map: ScreenMap, path: Stop[], next: NextScreen) {
 
 export function addCheck(path: Stop[], action: "tap" | "check" | "recheck"): Stop[] {
   const last = path[path.length - 1];
-  const recheck = action === "recheck";
+  const recheck = action === "recheck" && !last.screen.readOnlyIds?.includes(last.check.visible);
   const visible = recheck ? last.check.visible : "";
   return [
     ...path.slice(0, -1),
@@ -94,24 +94,28 @@ export function trimPath(path: Stop[]) {
   return [...path.slice(0, -2), { ...end, recordedTap: null, check: { ...end.check, tap: null } }];
 }
 
-export function testPath(status: ScreenMapStatus, target: string): Stop[] {
-  const { map, steps, arrivals } = status;
+export function pathNames({ steps, arrivals }: ScreenMapStatus, target: string): string[] {
   if (!Array.isArray(steps[target])) return [];
-  const byName = new Map(map.screens.map((screen) => [screen.name, screen]));
-  const shared = sharedIds(map);
-  const path: Stop[] = [];
-  let name = target;
-  let recordedTap: string | null = null;
-  while (true) {
-    const screen = byName.get(name);
-    if (!screen?.visits || path.length >= steps[target].length) return [];
-    path.push(suggestStop(shared, screen, recordedTap));
-    const arrival = arrivals[name];
-    if (!arrival) break;
-    name = arrival.from;
-    recordedTap = arrival.tap;
+  const path = [target];
+  for (let arrival = arrivals[target]; arrival; arrival = arrivals[arrival.from]) {
+    if (path.length >= steps[target].length) return [];
+    path.push(arrival.from);
   }
   return path.length === steps[target].length ? path.reverse() : [];
+}
+
+export function testPath(status: ScreenMapStatus, target: string): Stop[] {
+  const names = pathNames(status, target);
+  const screens = new Map(status.map.screens.map((screen) => [screen.name, screen]));
+  const shared = sharedIds(status.map);
+  const path: Stop[] = [];
+  for (const [i, name] of names.entries()) {
+    const screen = screens.get(name);
+    if (!screen?.visits) return [];
+    const tap = i + 1 < names.length ? status.arrivals[names[i + 1]].tap : null;
+    path.push(suggestStop(shared, screen, tap));
+  }
+  return path;
 }
 
 export function suggestedName(target: string, taken: string[]) {
@@ -131,8 +135,9 @@ function validLiteral(value: string) {
   return value.trim().length > 0 && !value.includes("{{") && !/[\p{Cc}\u2028\u2029]/u.test(value);
 }
 
-export function checkError(check: Checkpoint, requiresText = false) {
+export function checkError(check: Checkpoint, requiresText = false, screen?: Screen) {
   if (!validLiteral(check.visible)) return "Choose a visible testID.";
+  if (typeof check.tap === "string" && screen?.readOnlyIds?.includes(check.tap)) return "Choose a tappable testID. This ID is read-only.";
   if (typeof check.tap === "string" && !validLiteral(check.tap)) return "Enter the testID to tap.";
   if (check.tap && typeof check.tap === "object" && !validLiteral(check.tap.text)) return "Enter fixed text to tap.";
   if (requiresText && !check.equals.trim()) return "Enter the expected text after the tap.";
@@ -155,5 +160,6 @@ export function testError(name: string, app: string, taken: string[]) {
 
 export function matchesSearch(screen: Screen, query: string) {
   const term = query.trim().toLowerCase();
-  return !term || [screen.name, screen.navigator, ...screen.elements.map((e) => e.id)].some((s) => s?.toLowerCase().includes(term));
+  return !term || [screen.name, screen.navigator, ...screen.elements.map((e) => e.id), ...(screen.readOnlyIds ?? [])]
+    .some((s) => s?.toLowerCase().includes(term));
 }

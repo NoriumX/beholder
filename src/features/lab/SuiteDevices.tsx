@@ -78,6 +78,12 @@ export function SuiteDevices({ lab, suite, plan, runnable, onOpen }: {
         <h2 className="text-[13px] font-semibold">Devices</h2>
         <span className="mr-auto text-[12px] text-muted">{plan.loading ? "Checking…" : `${plan.online} online`}</span>
         {active > 1 && <Button variant="danger" size="sm" icon={Square} disabled={plan.stopping} onClick={() => plan.stopRuns()}>Stop all</Button>}
+        {!selected && plan.suggestedCount > 1 && (
+          <Button size="sm" disabled={pending || provisioning} onClick={plan.assignSuites}
+            title="Preview one independent suite per available emulator. Review the assignments before running.">
+            Assign {plan.suggestedCount} suites
+          </Button>
+        )}
         <Button size="icon" icon={RefreshCw} aria-label="Refresh devices" title="Refresh devices" disabled={plan.refreshing} onClick={() => void plan.refresh()} />
         <Button size="sm" icon={Plus} disabled={provisioning || pending} onClick={() => setAdding(true)}>Add emulators</Button>
       </header>

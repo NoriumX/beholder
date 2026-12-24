@@ -11,9 +11,77 @@ export interface LabStep {
   reason?: string;
   artifacts?: { screen?: string };
   requests?: string[];
+  screens?: string[];
+  screenSegment?: number;
+}
+
+export interface RunContext {
+  sqlite?: {
+    database: string;
+    table: string;
+    before: number | "missing" | null;
+    after: number | "missing" | null;
+  };
+  testRevision: string | null;
+  apk: string | null;
+  activeBundle: string | null;
+  appStart?: "warm" | "cold";
+  bundleAfterLaunch?: string;
+  fixture: string | null;
+  layout: { width: number; height: number; densityDpi: number } | null;
+  driver: { name: string; version: string | null };
+}
+
+interface DraftState {
+  runId?: string;
+  routing?: "order-events" | "draft-only";
+  canIsolate?: boolean;
+  revision: string;
+  orders: number;
+  outbox: number;
+  pending: number;
+  enqueued: number;
+}
+
+export interface BusinessCheck {
+  layer: "UI" | "HTTP" | "SQLite" | "Events" | "SQL" | "Queue" | "Recovery";
+  label: string;
+  expected: string;
+  observed: string | null;
+  status: "passed" | "failed" | "missing";
 }
 
 export interface LabRun {
+  resources?: {
+    cpuPercent: number | null;
+    peakRssBytes: number;
+    observedMs: number;
+    samples: number;
+  };
+  businessChecks?: BusinessCheck[];
+  businessIncomplete?: boolean;
+  canIsolateDraft?: boolean;
+  folder?: string;
+  attempt?: {
+    id: string;
+    profile: string;
+    serial: string | null;
+    startedAt: number;
+    finishedAt: number;
+    status: "passed" | "failed" | "stopped";
+    error?: string;
+    connectivity?: {
+      previousNetwork: number | null;
+      network: number;
+      wifi: boolean;
+      http: number;
+      https: number;
+    } | null;
+  };
+  runContext?: RunContext | null;
+  runContexts?: { test: string; runContext: RunContext | null }[];
+  revisionMatches?: boolean;
+  failureClass?: "setup" | "product" | "driver" | "unknown";
   ok: boolean;
   passed: number;
   failed: number;
@@ -23,16 +91,68 @@ export interface LabRun {
   durationMs: number;
   device?: string;
   steps?: LabStep[];
+  trafficTruncated?: boolean;
   vars?: Record<string, string>;
   guard?: string[];
   evidence?: { screen?: string[]; crashes?: string[] };
+  androidOutbox?: {
+    relaunched?: boolean;
+    before: number | null;
+    during: number | null;
+    after: number | null;
+    verified: boolean;
+    error?: string | null;
+  };
+  delivery?: { verified: false; error: string } | {
+    verified: true;
+    before: number;
+    committed: number;
+    afterRetry?: number;
+    afterRecovery?: number;
+    recovery?: {
+      workerExitCode?: number;
+      receiverExitCode?: number;
+      afterAck?: {
+        receiverExitCode: number;
+        rows: number;
+        pending: number;
+        acknowledged: number;
+        interruptedLookups: number;
+      };
+      rowsAtExit: number;
+      pendingAtExit: number;
+      acknowledgedAtExit: number;
+      acknowledgedAfter: number;
+      recoveryWrites: number;
+    };
+    externalQueue: {
+      pending: number;
+      enqueued: number;
+      acknowledged: number;
+      retryWrites: number | null;
+      retryAfterMs: number | null;
+    };
+    blockedAfterMs?: number;
+    observedMs: number;
+  };
   baseline?: {
     environment: string;
     fixture: string;
     versionName: string | null;
     verifiedAfter: boolean;
+    serviceRevisions?: Record<string, string>;
+    draft?: { before: DraftState; after: DraftState | null };
     androidConnectivity?: "simulated";
-    simulation?: { path: string; verified: boolean };
+    simulation?: {
+      path: string;
+      verified: boolean;
+      runId?: string;
+      receiptId?: string | null;
+      viaStatus?: boolean;
+      pending?: number;
+      accepted?: number;
+      cancelled?: boolean;
+    };
   };
 }
 
@@ -96,6 +216,10 @@ export interface LabTest {
 }
 
 export interface LabRunning {
+  runId?: number;
+  regression?: { id?: string };
+  profile?: string;
+  finishing?: boolean;
   catalog?: string;
   matrix: string | null;
   test?: string | null;

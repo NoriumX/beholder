@@ -469,7 +469,7 @@ export function createRoutesMock(search: string, delayMs = 700) {
   const paths = () => files.map((file) => file.path);
   const fail = (kind: string, message: string) => Promise.reject({ kind, message });
 
-  async function discover(address: string) {
+  async function discover(address: string, environment?: unknown) {
     const local = /^http:\/\/(localhost|127\.0\.0\.1):(\d+)\/?$/.exec(address);
     if (!local) return fail("invalidAddress", `\`${address}\` is not a local address`);
     const port = local[2];
@@ -481,7 +481,7 @@ export function createRoutesMock(search: string, delayMs = 700) {
     return {
       name: "local stack",
       address: address.replace(/\/$/, ""),
-      files: MOCK_DISCOVERED.map((file) => {
+      files: MOCK_DISCOVERED.filter((file) => environment == null || file.id === environment).map((file) => {
         const error = file.path.includes("broken") ? MOCK_BROKEN : null;
         const routes = error ? [] : mockFile(file.path).routes;
         const up = routes.filter((r) => mockHealth(r.target) === "up").length;
@@ -511,7 +511,7 @@ export function createRoutesMock(search: string, delayMs = 700) {
       if (cmd.includes("share") || cmd === "cancel_join") return share(cmd, args);
       switch (cmd) {
         case "discover_routes":
-          return discover(String(args.address));
+          return discover(String(args.address), args.environment);
         case "connect_route_file":
           return connect(String(args.path), args.replaces as string[]);
         case "remove_route_file": {

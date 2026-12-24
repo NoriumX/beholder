@@ -24,6 +24,27 @@ const modules: Record<string, Module> = {
     summary: "Run or stop tests across multiple devices.",
     warning: "Test setup can clear app data. Allow all connected agents to start and stop runs?",
   },
+  lab_act: {
+    label: "Single Android actions",
+    summary: "Allow a tap on an emulator and inspect its effects. Requires Lab runs.",
+    warning: "Agents can tap controls in the selected app and pull local order snapshots. A tap can submit real data. Use a dedicated test emulator.",
+  },
+  lab_impact: {
+    label: "Lab change impact",
+    summary: "Map supplied relative paths and model retry behavior from a local source review.",
+  },
+  lab_reports: {
+    label: "Lab reports",
+    summary: "Share coverage totals, check outcomes and performance summaries using session case IDs.",
+  },
+  lab_plan: {
+    label: "Lab planning",
+    summary: "Share action names, states and parameters. Discover missing paths and validate drafts without saving.",
+  },
+  lab_propose: {
+    label: "Lab proposals",
+    summary: "Queue drafts for review, including automatic suggestions with Lab planning. A service repair needs local approval before Lab applies it and runs the case.",
+  },
   lab_edit: {
     label: "Lab files",
     summary: "Create tests and edit data rows and suites.",

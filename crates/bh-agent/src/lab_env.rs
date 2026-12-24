@@ -266,22 +266,42 @@ mod tests {
     use super::*;
 
     fn lab() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("bh-lab-env-{}-{}", std::process::id(), rand_suffix()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("bh-lab-env-{}-{id}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return dir,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create test environment: {e}"),
+            }
+        }
     }
 
-    fn rand_suffix() -> u128 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    #[test]
+    fn parallel_tests_use_distinct_lab_directories() {
+        let start = std::sync::Barrier::new(8);
+        let dirs = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8).map(|_| scope.spawn(|| {
+                start.wait();
+                lab()
+            })).collect();
+            workers.into_iter().map(|w| w.join().unwrap()).collect::<std::collections::HashSet<_>>()
+        });
+        assert_eq!(dirs.len(), 8);
+        for dir in dirs {
+            std::fs::remove_dir(dir).unwrap();
+        }
     }
 
     #[test]
     fn an_environment_round_trips_and_drops_empty_values() {
         let dir = lab();
-        let file = create(&dir, "advisor-qa-mx", "com.sfa.advisor").unwrap();
-        assert_eq!(file, "environments/advisor-qa-mx.toml");
+        let file = create(&dir, "shop-qa-mx", "com.example.shop").unwrap();
+        assert_eq!(file, "environments/shop-qa-mx.toml");
         let env = json!({
-            "app": "com.sfa.advisor",
+            "app": "com.example.shop",
             "apk": "",
             "role": "preseller",
             "vars": { "country": "MX" },
@@ -289,13 +309,13 @@ mod tests {
             "guard": { "allow_writes": false, "requests": [{ "method": "POST", "path": "/orders/*" }] },
         });
         save(&dir, &file, &env).unwrap();
-        let loaded = load(&dir, "advisor-qa-mx").unwrap();
+        let loaded = load(&dir, "shop-qa-mx").unwrap();
         assert_eq!(loaded["role"], "preseller");
         assert_eq!(loaded["vars"]["country"], "MX");
         assert_eq!(loaded["guard"]["requests"][0]["path"], "/orders/*");
         assert!(loaded.get("apk").is_none());
         assert_eq!(list(&dir).0.len(), 1);
-        assert!(create(&dir, "advisor-qa-mx", "com.sfa.advisor").is_err());
+        assert!(create(&dir, "shop-qa-mx", "com.example.shop").is_err());
         assert!(save(&dir, &file, &json!({ "app": "bad app" })).is_err());
         assert!(save(&dir, &file, &json!({ "app": "a.b", "guard": { "requests": [{ "method": "POST", "path": "orders" }] } })).is_err());
         assert!(env_path(&dir, "../x").is_err());
@@ -305,16 +325,16 @@ mod tests {
     fn secrets_are_written_without_exposing_values_and_ignored_by_git() {
         let dir = lab();
         std::fs::write(dir.join(".gitignore"), "runs/").unwrap();
-        set_secret(&dir, "ADVISOR_MX_USER", "qa@example.com").unwrap();
-        set_secret(&dir, "ADVISOR_MX_PASSWORD", "one").unwrap();
-        set_secret(&dir, "ADVISOR_MX_PASSWORD", "two").unwrap();
+        set_secret(&dir, "SHOP_MX_USER", "qa@example.com").unwrap();
+        set_secret(&dir, "SHOP_MX_PASSWORD", "one").unwrap();
+        set_secret(&dir, "SHOP_MX_PASSWORD", "two").unwrap();
         let text = std::fs::read_to_string(dir.join(SECRETS)).unwrap();
-        assert_eq!(text, "ADVISOR_MX_USER=qa@example.com\nADVISOR_MX_PASSWORD=two\n");
+        assert_eq!(text, "SHOP_MX_USER=qa@example.com\nSHOP_MX_PASSWORD=two\n");
         assert_eq!(std::fs::read_to_string(dir.join(".gitignore")).unwrap(), "runs/\n.argent/secrets.env\n");
         let set = secrets_set(&dir, None);
-        assert!(set.contains(&"ADVISOR_MX_USER".to_string()) && set.contains(&"ADVISOR_MX_PASSWORD".to_string()));
-        set_secret(&dir, "ADVISOR_MX_USER", "").unwrap();
-        assert!(!secrets_set(&dir, None).contains(&"ADVISOR_MX_USER".to_string()));
+        assert!(set.contains(&"SHOP_MX_USER".to_string()) && set.contains(&"SHOP_MX_PASSWORD".to_string()));
+        set_secret(&dir, "SHOP_MX_USER", "").unwrap();
+        assert!(!secrets_set(&dir, None).contains(&"SHOP_MX_USER".to_string()));
         assert!(set_secret(&dir, "lower", "x").is_err());
         assert!(set_secret(&dir, "A", "x\ny").is_err());
     }

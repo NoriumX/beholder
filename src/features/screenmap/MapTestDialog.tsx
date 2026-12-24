@@ -63,7 +63,7 @@ function LandmarkPicker({ app, screen, value, onPick }: { app: string; screen: S
       ) : (
         <div className="flex max-h-full w-full flex-col gap-2">
           <span className="text-center text-[11px] text-muted">
-            {ids.length ? "Pick a testID to check" : "No screenshot or testIDs recorded"}
+            {ids.length ? "Pick a testID to check" : screen.readOnlyIds?.length ? "Choose a read-only ID in the editor" : "No screenshot or testIDs recorded"}
           </span>
           {ids.map(({ id }) => (
             <button
@@ -95,7 +95,7 @@ export function MapTestDialog({ draft, onClose }: { draft: Draft; onClose: () =>
   const [app, setApp] = useState(draft.map.app);
   const [path, setPath] = useState(draft.path);
   const [index, setIndex] = useState(() => {
-    const missing = draft.path.findIndex((s) => checkError(s.check, s.requiresText));
+    const missing = draft.path.findIndex((s) => checkError(s.check, s.requiresText, s.screen));
     return missing < 0 ? draft.path.length - 1 : missing;
   });
   const saving = create.isPending || setFolder.isPending;
@@ -104,16 +104,17 @@ export function MapTestDialog({ draft, onClose }: { draft: Draft; onClose: () =>
   }, [saving, onClose]);
   const title = name ?? suggestedName(path[path.length - 1].screen.name, taken);
   const { screen, check, recordedTap, requiresText } = path[index];
-  const issue = checkError(check, requiresText);
+  const issue = checkError(check, requiresText, screen);
   const tapByText = check.tap !== null && typeof check.tap === "object";
-  const routes = nextScreens(draft.map, path[path.length - 1].screen.name);
+  const last = path[path.length - 1];
+  const routes = nextScreens(draft.map, last.screen.name);
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
     list.current?.querySelector('[aria-current="step"]')?.scrollIntoView({ block: "nearest" });
   }, [index]);
   const ids = testIds(screen);
   const error = testError(title, app, taken);
-  const missing = path.filter((s) => checkError(s.check, s.requiresText)).length;
+  const missing = path.filter((s) => checkError(s.check, s.requiresText, s.screen)).length;
   const failure = qError(create.error ?? setFolder.error ?? lab.error);
   const canCreate = Boolean(lab.data) && !saving && !error && !missing;
   const update = (patch: Partial<Checkpoint>) => {
@@ -137,6 +138,7 @@ export function MapTestDialog({ draft, onClose }: { draft: Draft; onClose: () =>
       },
       {
         onSuccess: (file) => {
+          onClose();
           useLabSession.getState().selectTest(file);
           useTraffic.getState().setActiveView("lab");
           toast("Test created in Lab");
@@ -184,7 +186,7 @@ export function MapTestDialog({ draft, onClose }: { draft: Draft; onClose: () =>
           <h3 className="mb-2 px-2 text-[12px] font-semibold">{plural(path.length, "step")}</h3>
           <ol ref={list} className="min-h-0 flex-1 overflow-y-auto px-1 py-1 motion-safe:scroll-smooth">
             {path.map(({ screen: s, check: c, requiresText: required }, i) => {
-              const problem = checkError(c, required);
+              const problem = checkError(c, required, s);
               const tap = typeof c.tap === "string" ? c.tap : c.tap?.text;
               const sameScreen = path[i + 1]?.screen.name === s.name;
               return (
@@ -257,7 +259,7 @@ export function MapTestDialog({ draft, onClose }: { draft: Draft; onClose: () =>
               <option value="" disabled>+ Add step</option>
               <optgroup label="Same screen">
                 <option value="tap">Tap, then check</option>
-                <option value="recheck" disabled={!path[path.length - 1].check.visible.trim()}>Tap and check new text</option>
+                <option value="recheck" disabled={!last.check.visible.trim() || last.screen.readOnlyIds?.includes(last.check.visible)}>Tap and check new text</option>
                 <option value="check">Check another element</option>
               </optgroup>
               {routes.length > 0 && (
@@ -298,14 +300,29 @@ export function MapTestDialog({ draft, onClose }: { draft: Draft; onClose: () =>
               <option key={id} value={id} />
             ))}
           </datalist>
+          <datalist id="map-check-ids">
+            {ids.map(({ id }) => <option key={id} value={id} />)}
+            {screen.readOnlyIds?.map((id) => <option key={id} value={id}>Read-only</option>)}
+          </datalist>
           <Input
             label="Wait until visible"
-            list="map-test-ids"
+            list="map-check-ids"
             mono
             placeholder="testID"
             value={check.visible}
             onChange={(e) => update({ visible: e.target.value })}
           />
+          {!!screen.readOnlyIds?.length && (
+            <div role="group" aria-label="Read-only IDs" className="flex max-h-24 shrink-0 flex-wrap items-center gap-1.5 overflow-auto p-0.5">
+              <span className="text-[11px] text-muted">Read-only IDs</span>
+              {screen.readOnlyIds.map((id) => (
+                <Button key={id} size="sm" variant={check.visible === id ? "primary" : "subtle"} disabled={saving}
+                  aria-label={`Check ${id}`} aria-pressed={check.visible === id} onClick={() => update({ visible: id })} className="max-w-full">
+                  <code className="truncate" title={id}>{id}</code>
+                </Button>
+              ))}
+            </div>
+          )}
           <Input
             label={requiresText ? "Expected text after tap" : "Expected text (optional)"}
             required={requiresText}

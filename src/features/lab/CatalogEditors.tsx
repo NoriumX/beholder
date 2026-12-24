@@ -43,7 +43,7 @@ export function NewModule({ modules, onClose, onCreated }: { modules: CatalogMod
       onSave={() => create.mutate({ id, name: name.trim(), package: app.trim() }, { onSuccess: onCreated })}>
       <Input label="Module name" data-autofocus value={name} placeholder="Order entry" onChange={(e) => setName(e.target.value)} />
       <Input label="Android package" mono value={app} placeholder="com.example.shop" onChange={(e) => setApp(e.target.value)} />
-      <p className="text-[12px] text-muted">Start with screen checks. Add Cockpit services and blocked paths in <code>catalog/{id}.toml</code> to enable navigation.</p>
+      <p className="text-[12px] text-muted">Start with screen checks. Add local routes or an external service provider and blocked paths in <code>catalog/{id}.toml</code> to enable navigation.</p>
     </Editor>
   );
 }
@@ -78,7 +78,8 @@ export function NewScenario(props: Props) {
   const params = parameters(path);
   const eligible = compatibleActions(module, path);
   const navigate = !!module.fresh_install || actionMode(path) === "navigate";
-  const missing = navigate && (!module.cockpit || !module.block.length);
+  const services = module.local ?? module.cockpit;
+  const missing = navigate && (!services || !module.block.length);
   return (
     <Editor title="Compose scenario" onClose={onClose} error={error} pending={pending}
       disabled={missing || !path.length || !name.trim() || !feature.trim() || !requires.trim() || params.some((p) => !inputs[p]?.trim())}
@@ -90,10 +91,24 @@ export function NewScenario(props: Props) {
       </div>
       <Input label="Required starting state" value={requires} placeholder="The screen and test data needed for this run" onChange={(e) => setRequires(e.target.value)} />
       <div className="space-y-2">
+        {path.length > 0 && <p className="break-words text-xs text-muted">
+          {module.fresh_install?.avd ?? "Select device before running"} · {services?.fixture?.id ?? "No fixture selected"} · {path.flatMap((a) => a.steps).filter((s) => s.tap || s.type_var).length} inputs
+        </p>}
+      </div>
+      <div className="space-y-2">
         {path.map((a, i) => (
           <div className="anim-view-enter flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-[12px]" key={i}>
             <span className="font-mono text-muted">{i + 1}</span>
-            <span className="min-w-0 flex-1 break-words font-medium">{a.name}</span>
+            <div className="min-w-0 flex-1 break-words font-medium">
+              {a.name}
+              <details className="mt-1 text-muted">
+                <summary className="cursor-pointer">Review {a.steps.length} steps</summary>
+                {a.steps.map((s, index) => <div key={index} className="mt-1 font-mono">
+                  {s.tap ? "Tap" : s.type_var ? "Type" : "Check"} {s.visible}
+                  {s.equals_var ? ` = ${s.equals_var}` : s.equals != null ? ` = ${s.equals}` : ""}
+                </div>)}
+              </details>
+            </div>
             <span className="max-w-[45%] truncate text-muted">{a.from} → {a.to}</span>
           </div>
         ))}
@@ -101,7 +116,7 @@ export function NewScenario(props: Props) {
           <Select label={path.length ? "Next action from " + path[path.length - 1]?.to : "First action"} value="" disabled={!eligible.length}
             onChange={(e) => { const action = eligible.find((a) => a.id === e.target.value); if (action) setPath([...path, action]); }}>
             <option value="" disabled>{eligible.length ? "Choose an action" : "No matching actions"}</option>
-            {eligible.map((a) => <option value={a.id} key={a.id}>{a.name} · {a.from} → {a.to}</option>)}
+            {eligible.map((a) => <option value={a.id} key={a.id}>{a.name} · {a.from} → {a.to} · {a.id}</option>)}
           </Select>
           <Button size="icon" icon={Undo2} aria-label="Remove last action" disabled={!path.length} onClick={() => setPath(path.slice(0, -1))} />
         </div>
@@ -109,7 +124,7 @@ export function NewScenario(props: Props) {
       {params.length > 0 && <div className="grid grid-cols-2 gap-3">
         {params.map((p) => <Input key={p} mono label={p} value={inputs[p] ?? ""} onChange={(e) => setInputs({ ...inputs, [p]: e.target.value })} />)}
       </div>}
-      <p role="status" className="text-[12px] text-muted">{missing ? "Add Cockpit and blocked paths to the module before saving navigation." : navigate ? "Navigation requires local services. Only use non-sensitive test values." : "Read-only checks on the current screen."}</p>
+      <p role="status" className="text-[12px] text-muted">{missing ? "Add services and blocked paths to the module before saving navigation." : navigate ? "Navigation requires local services. Only use non-sensitive test values." : "Read-only checks on the current screen."}</p>
     </Editor>
   );
 }

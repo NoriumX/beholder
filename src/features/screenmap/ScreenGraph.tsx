@@ -4,10 +4,12 @@ import { Maximize, Minus, Plus } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { useScreenshot } from "../../queries/screenmap";
 import { ElementMap } from "./ElementMap";
+import type { ScreenChecks } from "./labChecks";
 import { layoutScreenMap, NODE_HEIGHT, NODE_WIDTH, SHOT_HEIGHT } from "./layout";
 import type { PlacedEdge } from "./layout";
 import { isNewThisSession, plural, tappedElements } from "./summary";
-import type { Screen, ScreenMap } from "./types";
+import type { RouteChecks } from "./navigation";
+import type { Screen, ScreenMap, Transition } from "./types";
 
 const NEUTRAL = "color-mix(in srgb, var(--muted) 55%, var(--line))";
 const GLOW = "drop-shadow(0 0 3px var(--accent))";
@@ -30,6 +32,7 @@ function ScreenNode({
   order,
   dimmed,
   isNew,
+  check,
   onSelect,
 }: {
   app: string;
@@ -40,13 +43,14 @@ function ScreenNode({
   order: number;
   dimmed: boolean;
   isNew: boolean;
+  check?: ScreenChecks["label"];
   onSelect: (name: string) => void;
 }) {
   const shot = useScreenshot(app, screen.name, screen.lastSeen).data;
   return (
     <button
       type="button"
-      aria-label={`${screen.name}, ${visitsLabel(screen)}`}
+      aria-label={`${screen.name}, ${visitsLabel(screen)}${check ? ", " + check : ""}`}
       aria-pressed={selected}
       title={screen.name}
       onClick={() => onSelect(screen.name)}
@@ -60,6 +64,12 @@ function ScreenNode({
     >
       <span className="relative block w-full shrink-0 border-b border-line bg-surface" style={{ height: SHOT_HEIGHT }}>
         {shot != null ? <img src={shot} alt="" className="h-full w-full object-cover object-top" /> : <ElementMap screen={screen} />}
+        {check && (
+          <span className={clsx("absolute bottom-2 left-2 rounded-md bg-surface px-2 py-1 text-[11px] font-semibold shadow-[var(--shadow-2)]",
+            check === "Value checked" ? "text-ok" : check === "Visibility only" ? "text-accent" : "text-warn")}>
+            {check}
+          </span>
+        )}
         {order > 0 && (
           <span
             className="anim-pop-in absolute left-2 top-2 grid size-6 place-items-center rounded-full bg-accent text-[12px] font-semibold text-accent-fg shadow-[var(--shadow-2)]"
@@ -127,25 +137,35 @@ function EdgeLines({ edge, touches, dimmed }: { edge: PlacedEdge; touches: boole
   );
 }
 
-function Pill({ text, x, y, active, dimmed, title }: { text: string; x: number; y: number; active: boolean; dimmed: boolean; title: string }) {
+function Pill({ edge, routes, text, x, y, active, dimmed }: {
+  edge: Transition; routes?: RouteChecks; text: string; x: number; y: number; active: boolean; dimmed: boolean;
+}) {
+  const route = routes?.get(edge);
+  const label = route ? (route.size ? "Checked" : "Needs test") : text;
+  const title = route ? `${edge.from} → ${edge.to} · ${label} · ${text}` : text;
   return (
     <span
       title={title}
+      aria-label={route ? title : undefined}
       className={clsx(
         "pointer-events-none absolute z-10 max-w-[132px] -translate-x-1/2 -translate-y-1/2 truncate rounded-[10px] px-2 py-[2px] font-mono text-[10px] leading-[14px]",
-        active
+        route
+          ? clsx("bg-surface font-semibold shadow-[var(--shadow-2)] ring-1 ring-current/30", route.size ? "text-ok" : "text-warn")
+          : active
           ? "bg-accent font-semibold text-accent-fg shadow-[0_0_0_1px_var(--accent),0_1px_3px_rgb(0_0_0/0.28)]"
           : "bg-surface-2 text-muted shadow-[inset_0_0_0_1px_var(--line),0_1px_3px_rgb(0_0_0/0.28)]",
       )}
       style={{ left: x, top: y, opacity: dimmed ? 0.28 : 1 }}
     >
-      {text}
+      {label}
     </span>
   );
 }
 
 export function ScreenGraph({
   map,
+  checks,
+  routes,
   selected,
   matches,
   path,
@@ -153,6 +173,8 @@ export function ScreenGraph({
   onSelect,
 }: {
   map: ScreenMap;
+  checks?: Map<string, ScreenChecks>;
+  routes?: RouteChecks;
   selected: string | null;
   matches: Set<string>;
   path: string[];
@@ -170,7 +192,9 @@ export function ScreenGraph({
     const forward = start != null && end === start + 1;
     const backward = edge.back != null && end != null && start === end + 1;
     const touches = Boolean(forward || backward || (!path.length && (selected === from || selected === to)));
-    const dimmed = !touches && ((!matches.has(from) && !matches.has(to)) || path.length > 1);
+    const gap = (selected === from && routes?.get(edge.transition)?.size === 0) ||
+      (selected === to && edge.back && routes?.get(edge.back)?.size === 0);
+    const dimmed = !touches && !gap && ((!matches.has(from) && !matches.has(to)) || path.length > 1);
     return { edge, touches, dimmed, forward, backward, key: JSON.stringify([from, to]) };
   });
   useEffect(() => {
@@ -200,6 +224,7 @@ export function ScreenGraph({
               key={screen.name}
               app={map.app}
               screen={screen}
+              check={checks?.get(screen.name)?.label}
               x={x}
               y={y}
               selected={selected === screen.name}
@@ -212,9 +237,9 @@ export function ScreenGraph({
           {edges.map(({ key, edge, dimmed, forward, backward }) => {
             return (
               <div key={key}>
-                <Pill text={edge.label} title={edge.label} x={edge.anchor.x} y={edge.anchor.y} active={forward} dimmed={dimmed} />
-                {edge.backLabel != null && (
-                  <Pill text={edge.backLabel} title={edge.backLabel} x={edge.anchor.x} y={edge.anchor.y + 20} active={backward} dimmed={dimmed} />
+                <Pill edge={edge.transition} routes={routes} text={edge.label} x={edge.anchor.x} y={edge.anchor.y} active={forward} dimmed={dimmed} />
+                {edge.back && edge.backLabel != null && (
+                  <Pill edge={edge.back} routes={routes} text={edge.backLabel} x={edge.anchor.x} y={edge.anchor.y + 20} active={backward} dimmed={dimmed} />
                 )}
               </div>
             );

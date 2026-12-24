@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "plan": {
+    "name": "Submit an order",
+    "mode": "regression",
+    "deadlineMs": 3000,
+    "before": {"screen": "Cart"},
+    "steps": [{
+      "action": {"tap": "submit"},
+      "order": {"app": "dev.example.cart", "path": "/orders", "id": "cart-42", "noise": ["/ping"]}
+    }],
+    "expect": {"screen": "Paid"}
+  },
+  "initial": {"screen": "Cart"},
+  "attempts": [{
+    "atMs": 100,
+    "action": {"tap": "submit"},
+    "ack": "confirmed",
+    "observations": [
+      {"atMs": 220, "facts": {"screen": "Sending"}},
+      {"atMs": 1420, "facts": {"screen": "Paid"}}
+    ],
+    "effects": {
+      "app": "dev.example.cart",
+      "complete": true,
+      "before": {"atMs": 60, "orderId": "cart-42", "rows": 0},
+      "after": {"atMs": 1370, "orderId": "cart-42", "rows": 2},
+      "requests": [
+        {"atMs": 130, "method": "GET", "path": "/ping"},
+        {"atMs": 155, "method": "POST", "path": "/orders", "orderId": "cart-13"},
+        {"atMs": 170, "method": "POST", "path": "/orders", "orderId": "cart-42",
+          "receipt": {"atMs": 1200, "orderId": "cart-42", "id": "accepted-1", "accepted": true}}
+      ]
+    }
+  }],
+  "complete": true
+}

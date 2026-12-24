@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "../lib/tauri";
-import type { Lab, LabArgent, LabReadyCheck, LabRunOptions } from "../features/lab/types";
+import type { Lab, LabArgent, LabReadyCheck, LabRunOptions, LabRunning } from "../features/lab/types";
 
 export const labQueryKey = ["lab"] as const;
 
@@ -13,7 +13,7 @@ export async function readLab(previous?: Lab | null): Promise<Lab | null> {
     if (progress?.dir === previous.dir && progress.runs?.length === runs.length &&
       progress.runs.every((run, i) => {
         const last = runs[i];
-        return run.serial === last.serial && run.startedAt === last.startedAt &&
+        return run.runId === last.runId && run.serial === last.serial && run.startedAt === last.startedAt &&
           run.done === last.done && run.results?.length === last.results?.length;
       })) {
       return { ...previous, running: progress.running, runs: progress.runs };
@@ -22,9 +22,10 @@ export async function readLab(previous?: Lab | null): Promise<Lab | null> {
   return invoke<Lab | null>("lab_read");
 }
 
-export function useLab(live = false) {
+export function useLab(live = false, enabled = true) {
   return useQuery({
     queryKey: labQueryKey,
+    enabled,
     queryFn: ({ client }) => {
       const cached = client.getQueryState<Lab | null>(labQueryKey);
       return readLab(live && !cached?.isInvalidated ? cached?.data : undefined);
@@ -79,7 +80,13 @@ export function useLabCommand<A extends object, R = void>(command: string) {
 }
 
 export const useRunLab = () => useLabCommand<LabRunArgs>("lab_run");
-export const useStopLab = () => useLabCommand<{ serial?: string }>("lab_stop");
+export function stopTarget(run: LabRunning) {
+  if (run.runId != null) return { runId: run.runId };
+  const serial = run.serial || run.device;
+  return serial ? { serial } : null;
+}
+
+export const useStopLab = () => useLabCommand<{ serial?: string } | { runId: number }>("lab_stop");
 
 export interface LabAssignment {
   serial: string;

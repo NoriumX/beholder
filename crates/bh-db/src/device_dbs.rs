@@ -62,6 +62,39 @@ fn ensure_serial(serial: &str) -> Result<(), DbError> {
     }
 }
 
+pub fn read_table_count(
+    runner: &dyn CommandRunner,
+    serial: &str,
+    package: &str,
+    database: &str,
+    table: &str,
+) -> Result<Option<u64>, DbError> {
+    ensure_serial(serial)?;
+    ensure_component("package", package, false)?;
+    ensure_component("database name", database, true)?;
+    ensure_component("table name", table, true)?;
+    let file = format!("databases/{database}");
+    let command = format!(
+        "timeout 3 run-as {package} sh -c 'if [ -f {file} ]; then exec sqlite3 -batch -bail -cmd \".timeout 800\" -readonly {file} \"SELECT count(*) FROM [{table}]\"; else echo missing; fi'"
+    );
+    let out = runner
+        .run(&["-s", serial, "shell", "-T", &command])
+        .map_err(to_db_error)?;
+    if out.success {
+        let text = out.stdout.trim();
+        if text == "missing" {
+            return Ok(None);
+        }
+        if let Ok(rows) = text.parse::<u64>() {
+            return Ok(Some(rows));
+        }
+    }
+    Err(DbError::Other(format!(
+        "adb -s {serial} shell -T {command}: {}{}",
+        out.stdout, out.stderr
+    )))
+}
+
 fn parse_ls_line(line: &str) -> Option<(String, u64)> {
     let tokens: Vec<&str> = line.split_whitespace().collect();
     let perms = *tokens.first()?;
@@ -518,6 +551,44 @@ pub fn delete_snapshot(
 mod tests {
     use super::*;
     use bh_device::FakeRunner;
+
+    #[test]
+    fn reads_one_live_count_without_copying_or_creating_a_database() {
+        let runner = FakeRunner::new();
+        let count = || read_table_count(&runner, "emulator-5556", "com.example", "queue.db", "pending");
+        runner.enqueue_ok("missing\n");
+        runner.enqueue_ok("0\r\n");
+        runner.enqueue_ok("2\n");
+        runner.enqueue_ok("1\n0");
+        runner.enqueue_fail("run-as: package not debuggable");
+        runner.enqueue_fail("Error: in prepare, database is locked (5)");
+        assert_eq!(count().unwrap(), None);
+        assert_eq!(count().unwrap(), Some(0));
+        assert_eq!(count().unwrap(), Some(2));
+        assert!(count().is_err());
+        assert!(count().unwrap_err().to_string().contains("run-as: package not debuggable"));
+        assert!(count().unwrap_err().to_string().contains("database is locked (5)"));
+        let calls = runner.calls.lock().unwrap();
+        assert_eq!(calls.len(), 6);
+        for command in calls.iter() {
+            assert_eq!(command[..4], ["-s", "emulator-5556", "shell", "-T"]);
+            assert!(command[4].contains("run-as com.example"));
+            assert!(command[4].contains(r#"-cmd ".timeout 800" -readonly"#));
+            assert!(command[4].contains("-readonly databases/queue.db"));
+            assert!(command[4].contains("SELECT count(*) FROM [pending]"));
+        }
+    }
+
+    #[test]
+    fn live_counts_reject_untrusted_shell_and_sql_components_before_adb() {
+        let runner = FakeRunner::new();
+        for bad in ["", "..", "../queue.db", "name]", "one;id", "$(id)", "a'b"] {
+            assert!(read_table_count(&runner, "emu", bad, "queue.db", "pending").is_err());
+            assert!(read_table_count(&runner, "emu", "com.example", bad, "pending").is_err());
+            assert!(read_table_count(&runner, "emu", "com.example", "queue.db", bad).is_err());
+        }
+        assert!(runner.calls.lock().unwrap().is_empty());
+    }
 
     const LS_OUTPUT: &str = "total 8\n-rw-rw---- 1 u0_a1 u0_a1 4096 2024-01-02 03:04 app.db\n-rw-rw---- 1 u0_a1 u0_a1 2048 2024-01-02 03:04 app.db-wal\n-rw-rw---- 1 u0_a1 u0_a1 32 2024-01-02 03:04 app.db-shm\ndrwxrwxr-x 2 u0_a1 u0_a1 4096 2024-01-02 03:04 .\nlrwxrwxrwx 1 root root 12 2024-01-02 03:04 link.db\n-rw-rw---- 1 u0_a1 u0_a1 8192 2024-01-02 03:04 other.db\n-rw-rw---- 1 u0_a1 u0_a1 0 2024-01-02 03:04 other.db-journal\n";
 

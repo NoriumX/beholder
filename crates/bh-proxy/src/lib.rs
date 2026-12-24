@@ -158,18 +158,14 @@ pub async fn start_mitm_with_stats(
     let authority = LeafAuthority::new(key_pair, ca_cert);
 
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let (run, routes) = host_stats.guard.capture_routes(routes)?;
+    let mut handler = RecordingHttpHandler::new(sink.clone(), body_cap, metro, host_rules, host_stats, routes);
+    handler.run = run;
     let proxy = Proxy::builder()
         .with_listener(listener)
         .with_ca(authority)
         .with_rustls_client(aws_lc_rs::default_provider())
-        .with_http_handler(RecordingHttpHandler::new(
-            sink.clone(),
-            body_cap,
-            metro,
-            host_rules,
-            host_stats,
-            routes,
-        ))
+        .with_http_handler(handler)
         .with_websocket_handler(RecordingWsHandler::new(sink, body_cap, metro))
         .with_graceful_shutdown(async {
             let _ = rx.await;

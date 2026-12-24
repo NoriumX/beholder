@@ -207,24 +207,24 @@ id: pixel_legacy || device
 }
 
 const BADGING: &str = "\
-package: name='com.example.advisor' versionCode='12' versionName='1.2.3' platformBuildVersionName='14'
+package: name='com.example.shop' versionCode='12' versionName='1.2.3' platformBuildVersionName='14'
 sdkVersion:'26'
 targetSdkVersion:'34'
 uses-permission: name='android.permission.INTERNET'
-application-label:'Advisor'
+application-label:'Shop'
 ";
 
 #[test]
 fn badging_package_line_extracts_name() {
     assert_eq!(
         parse_badging_package(BADGING),
-        Some("com.example.advisor".to_string())
+        Some("com.example.shop".to_string())
     );
 }
 
 #[test]
 fn badging_without_package_line_returns_none() {
-    let out = "sdkVersion:'26'\ntargetSdkVersion:'34'\napplication-label:'Advisor'\n";
+    let out = "sdkVersion:'26'\ntargetSdkVersion:'34'\napplication-label:'Shop'\n";
     assert_eq!(parse_badging_package(out), None);
 }
 

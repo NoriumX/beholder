@@ -242,6 +242,7 @@ struct ScreenSession {
     device: String,
     package: Option<String>,
     events: Vec<bh_screenmap::Event>,
+    case_start: Option<(u64,usize)>,
     base: Option<bh_screenmap::ScreenMap>,
     base_loaded: bool,
     dirty: bool,
@@ -401,18 +402,54 @@ fn start_lab_run(runs: &mut Vec<(String, Value)>, serial: Option<&str>, mut runn
         ));
     }
     let claims: Vec<&str> = running["claims"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let profile = running["profile"].is_string();
+    if profile && runs.iter().filter(|(_, r)| active(r)).count() >= 2 {
+        return Err("Lab can run two clean installs at a time".into());
+    }
     for (k, r) in runs.iter().filter(|(_, r)| active(r)) {
+        if profile != r["profile"].is_string() {
+            return Err("A clean install can overlap only with another eligible local clean install".into());
+        }
         if let Some(claim) = r["claims"].as_array().into_iter().flatten().filter_map(Value::as_str).find(|c| claims.contains(c)) {
             return Err(format!("{claim} is already running on {}", name(k)));
         }
     }
     let others_active = runs.iter().any(|(_, r)| active(r));
+    let schedule = &running["regression"];
+    if let Some(peer) = schedule["peer"].as_str() {
+        let (_, first) = runs.iter_mut().find(|(_, r)| active(r) && r["stopped"] != true && r["finishing"] != true
+            && r["regression"]["id"] == peer && r["regression"]["partner"].is_string()
+            && r["regression"]["partner"] == running["catalog"])
+            .ok_or("The scheduled partner is no longer available.")?;
+        first["regression"]["partner"] = Value::Null;
+    } else if others_active && (schedule.is_object() || runs.iter().any(|(_, r)| active(r) && r["regression"].is_object())) {
+        return Err("Start a regression in an idle Lab and wait for it to finish.".into());
+    }
     runs.retain(|(k, r)| k != key && (others_active || active(r)));
-    if !key.is_empty() {
+    if !key.is_empty() && !profile {
         running["serial"] = Value::from(key);
     }
+    static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
+    running["runId"] = Value::from(NEXT_RUN.fetch_add(1, Ordering::Relaxed));
     runs.push((key.to_string(), running));
     Ok(())
+}
+
+fn lab_observation(run: &Value) -> Value {
+    let mut observation = json!({});
+    for key in ["runId", "serial", "device", "startedAt", "matrix", "test", "suite", "catalog", "row", "phase",
+                "step", "target", "stepFailure", "done", "stopped", "error", "warnings", "results"] {
+        if let Some(value) = run.get(key) {
+            observation[key] = value.clone();
+        }
+    }
+    observation
+}
+
+fn mark_stopping(run: &mut Value) -> Option<u32> {
+    run["stopped"] = Value::Bool(true);
+    run["phase"] = Value::from("Stopping");
+    run["pid"].as_u64().map(|p| p as u32)
 }
 
 pub struct LabSlot {
@@ -427,6 +464,17 @@ impl LabSlot {
 
     pub fn update_lab_run(&self, update: impl FnOnce(&mut Value)) {
         self.store.update_lab_run_at(&self.key, update);
+    }
+
+    pub fn report_step(&self, progress: &Value) {
+        let step = progress["index"].as_u64().map(|i| i + 1).unwrap_or(0);
+        self.update_lab_run(|run| {
+            run["step"] = json!(step);
+            run["target"] = progress["target"].clone();
+            if matches!(progress["status"].as_str(), Some("fail" | "error")) {
+                run["stepFailure"] = json!({ "step": step, "reason": progress["reason"] });
+            }
+        });
     }
 
     pub fn stopped(&self) -> bool {
@@ -460,6 +508,7 @@ pub struct AgentStore {
     ui_tree_reader: Mutex<Option<UiTreeReader>>,
     lab_dir: Mutex<Option<LabDir>>,
     lab_runs: Mutex<Vec<(String, Value)>>,
+    recent_lab_runs: Mutex<VecDeque<Value>>,
     screenmap_source: Mutex<Option<SourceRead>>,
     screenmap_dir: Mutex<Option<PathBuf>>,
     screenmap_state: Mutex<ScreenState>,
@@ -488,6 +537,7 @@ impl AgentStore {
             ui_tree_reader: Mutex::new(None),
             lab_dir: Mutex::new(None),
             lab_runs: Mutex::new(Vec::new()),
+            recent_lab_runs: Mutex::new(VecDeque::new()),
             screenmap_source: Mutex::new(None),
             screenmap_dir: Mutex::new(None),
             screenmap_state: Mutex::new(ScreenState::default()),
@@ -503,6 +553,10 @@ impl AgentStore {
             databases: Mutex::new(Vec::new()),
             connections: Mutex::new(AgentConnections::default()),
         }
+    }
+
+    pub(crate) fn screenmap_options(&self) -> bh_screenmap::Options {
+        (self.screenmap_options.lock().unwrap())()
     }
 
     pub fn set_screenmap_options(
@@ -542,7 +596,7 @@ impl AgentStore {
             .iter()
             .map(|(key, run)| {
                 let mut run = run.clone();
-                run["serial"] = if key.is_empty() { run["device"].clone() } else { Value::from(key.as_str()) };
+                run["serial"] = if key.is_empty() || run["profile"].is_string() { run["device"].clone() } else { Value::from(key.as_str()) };
                 run
             })
             .collect();
@@ -556,6 +610,16 @@ impl AgentStore {
 
     pub fn try_start_lab_run(&self, serial: Option<&str>, running: Value) -> Result<(), String> {
         start_lab_run(&mut self.lab_runs.lock().unwrap_or_else(|e| e.into_inner()), serial, running)
+    }
+
+    pub fn require_exclusive_lab_run(&self, key: &str) -> Result<(), String> {
+        let mut runs = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
+        if runs.iter().any(|(k, r)| k != key && r["done"] != true) {
+            return Err("This receiver cannot cancel individual submissions. Run it separately.".into());
+        }
+        let (_, run) = runs.iter_mut().find(|(k, r)| k == key && r["done"] != true).ok_or("Lab run ended")?;
+        run["exclusive"] = json!(true);
+        Ok(())
     }
 
     pub fn try_start_lab_runs(&self, starts: Vec<(Option<String>, Value)>) -> Result<(), String> {
@@ -596,16 +660,57 @@ impl AgentStore {
         self.lab_runs.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(k, r)| k == key && r["stopped"] == true)
     }
 
+    pub fn observed_lab_run(&self, serial: &str, since_ms: u64) -> Option<Value> {
+        let runs = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
+        let recent = self.recent_lab_runs.lock().unwrap_or_else(|e| e.into_inner());
+        runs.iter().map(|(_, run)| run).chain(recent.iter())
+            .filter(|run| run["serial"].as_str().or_else(|| run["device"].as_str()) == Some(serial))
+            .filter(|run| run["device"].is_null() || run["device"] == serial)
+            .filter(|run| run["startedAt"].as_u64().is_some_and(|at| at > since_ms))
+            .max_by_key(|run| run["startedAt"].as_u64())
+            .map(lab_observation)
+    }
+
     pub fn finish_lab_run(&self, key: &str) {
         let mut runs = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
         let Some(at) = runs.iter().position(|(k, _)| k == key) else { return };
+        if runs[at].1["phase"] == "canvas" {
+            runs.remove(at);
+            return;
+        }
         let run = &mut runs[at].1;
+        if let Some(serial) = run["serial"].as_str().or_else(|| run["device"].as_str()) {
+            let mut recent = self.recent_lab_runs.lock().unwrap_or_else(|e| e.into_inner());
+            let mut observed = lab_observation(run);
+            observed["serial"] = json!(serial);
+            observed["done"] = Value::Bool(true);
+            recent.retain(|r| r["serial"] != serial);
+            recent.push_front(observed);
+            recent.truncate(8);
+        }
         if !run["error"].is_null() || run["stopped"] == true {
             run["done"] = Value::Bool(true);
             run["pid"] = Value::Null;
         } else {
             runs.remove(at);
         }
+    }
+
+    pub fn stop_observed_run(&self, serial: &str, run_id: u64, started_at: u64) -> Result<Option<u32>, String> {
+        self.stop_selected_run(run_id, Some((serial, started_at)))
+    }
+
+    pub fn stop_selected_run(&self, run_id: u64, observed: Option<(&str, u64)>) -> Result<Option<u32>, String> {
+        let mut runs = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
+        let (_, run) = runs.iter_mut().find(|(key, run)| {
+            run["runId"] == run_id && run["done"] != true && run["stopped"] != true && run["finishing"] != true
+                && observed.is_none_or(|(s, started_at)| {
+                    !s.is_empty() && (key == s || (key.is_empty() || run["profile"].is_string()) && run["device"] == s)
+                        && (run["device"].is_null() || run["device"] == s)
+                        && run["startedAt"] == started_at
+                })
+        }).ok_or("The selected Lab run changed or finished. Check the device again.")?;
+        Ok(mark_stopping(run))
     }
 
     pub fn stop_lab_runs(&self, serial: Option<&str>) -> Result<Vec<u32>, String> {
@@ -616,18 +721,16 @@ impl AgentStore {
         let wanted = serial;
         let on = |key: &str, run: &Value, serial: &str| key == serial || run["device"] == serial;
         if let Some(wanted) = wanted {
-            if !runs.iter().any(|(k, r)| r["done"] != true && on(k, r, wanted)) {
+            if !runs.iter().any(|(k, r)| r["done"] != true && r["finishing"] != true && on(k, r, wanted)) {
                 return Err(format!("no lab run is in progress on {wanted}"));
             }
         }
         let mut pids = Vec::new();
         for (key, run) in runs.iter_mut() {
-            if run["done"] == true || wanted.is_some_and(|w| !on(key, run, w)) {
+            if run["done"] == true || run["finishing"] == true || wanted.is_some_and(|w| !on(key, run, w)) {
                 continue;
             }
-            run["stopped"] = Value::Bool(true);
-            run["phase"] = Value::from("Stopping");
-            pids.extend(run["pid"].as_u64().map(|p| p as u32));
+            pids.extend(mark_stopping(run));
         }
         Ok(pids)
     }
@@ -715,16 +818,21 @@ impl AgentStore {
 
     pub fn screenmap_begin(&self, device: &str, package: Option<String>) {
         self.screenmap_end();
+        let package = package.filter(|p| !p.is_empty());
+        let fixed_app = (package.is_none() && device.starts_with("emulator-"))
+            .then(|| self.screenmap_options().app)
+            .filter(|app| !app.trim().is_empty());
         let mut state = self.screenmap_state.lock().unwrap();
         state.session = Some(ScreenSession {
             id: now_ms(),
             device: device.to_string(),
-            package: package.filter(|p| !p.is_empty()),
+            package: package.or_else(|| fixed_app.clone()),
             events: Vec::new(),
+            case_start: None,
             base: None,
             base_loaded: false,
             dirty: false,
-            fixed_app: None,
+            fixed_app,
             unmapped_taps: 0,
             app_session: None,
             version: 0,
@@ -749,6 +857,70 @@ impl AgentStore {
         self.screenmap_state.lock().unwrap().session = None;
     }
 
+    pub fn case_recording(&self, epoch: Option<u64>, since: Option<u64>) -> Result<Value, String> {
+        use bh_screenmap::{Event, Kind};
+        let mut state = self.screenmap_state.lock().unwrap();
+        let current = self.mapping_session().ok_or("Start mapping on a selected app first")?;
+        if epoch.is_some_and(|id| id != current) {
+            return Err("The mapping session changed. Start a new recording.".into());
+        }
+        if let Some(error) = &state.tap_error {
+            return Err(error.clone());
+        }
+        let session = state.session.as_mut().ok_or("No active mapping session")?;
+        let package = session.package.as_deref().filter(|pkg| !pkg.is_empty()).ok_or("Select a single app for capture")?;
+        if since.is_none() {
+            session.case_start = Some((session.version, session.events.len()));
+        }
+        let (first, offset) = session.case_start.filter(|(version,_)| since.is_none_or(|n| n == *version))
+            .ok_or("Recording history changed. Start a new case.")?;
+        let mut taps = Vec::new();
+        let mut tap_candidates = Vec::new();
+        let mut candidates = BTreeSet::new();
+        for (index, event) in session.events[offset..].iter().enumerate() {
+            match event {
+                Event::Tap { element, .. } if element.kind == Kind::TestId => {
+                    taps.push(Some(&element.id));
+                    tap_candidates.push(Vec::new());
+                }
+                Event::Tap { time, .. } | Event::Miss { time, .. } | Event::Unlocated { time } => {
+                    taps.push(None);
+                    let options = match session.events[..offset + index].last() {
+                        Some(Event::Snapshot { time: observed, elements })
+                            if observed <= time && !matches!(event, Event::Unlocated { .. }) => elements.iter()
+                            .filter(|e| e.kind == Kind::TestId)
+                            .take(256).map(|e| &e.id).collect(),
+                        _ => Vec::new(),
+                    };
+                    tap_candidates.push(options);
+                }
+                Event::Snapshot { elements, .. } => {
+                    for element in elements.iter().filter(|e| e.kind == Kind::TestId) {
+                        if candidates.len() < 256 {
+                            candidates.insert(&element.id);
+                        }
+                    }
+                }
+                Event::Restart { .. } => return Err("The app restarted during recording".into()),
+                Event::Screen { .. } => {}
+            }
+            if taps.len() > 128 {
+                return Err("Record up to 128 taps per case".into());
+            }
+        }
+        let mut final_candidates = BTreeSet::new();
+        if let Some(Event::Snapshot { elements, .. }) = session.events[offset..].last().filter(|_| !taps.is_empty()) {
+            for element in elements.iter().filter(|e| matches!(e.kind, Kind::TestId | Kind::ReadOnlyId)) {
+                final_candidates.insert(&element.id);
+                if final_candidates.len() == 256 {
+                    break;
+                }
+            }
+        }
+        Ok(json!({"epoch":current, "since":first, "serial":session.device, "app":package,
+            "taps":taps, "tapCandidates":tap_candidates, "candidates":candidates, "finalCandidates":final_candidates}))
+    }
+
     pub fn screenmap_push(&self, event: bh_screenmap::Event) {
         let mut state = self.screenmap_state.lock().unwrap();
         if let Some(session) = state.session.as_mut() {
@@ -756,6 +928,7 @@ impl AgentStore {
             session.version += 1;
             session.dirty = true;
             if session.events.len() > EVENT_CAP + EVENT_SLACK {
+                session.case_start = None;
                 trim_events(&mut session.events);
             }
         }
@@ -821,6 +994,7 @@ impl AgentStore {
         let before = session.events.len();
         trim_events(&mut session.events);
         if session.events.len() != before {
+            session.case_start = None;
             session.version += 1;
         }
         load_base(session, Some(&dir), &app);
@@ -835,7 +1009,7 @@ impl AgentStore {
     }
 
     pub fn screenmap_status(&self, app: Option<&str>) -> ScreenMapStatus {
-        let options = (self.screenmap_options.lock().unwrap())();
+        let options = self.screenmap_options();
         let focus = self.focus_app();
         let dir = self.screenmap_dir.lock().unwrap().clone();
         let mut state = self.screenmap_state.lock().unwrap();
@@ -895,7 +1069,7 @@ impl AgentStore {
     }
 
     pub fn screenmap_apps(&self) -> (Vec<AppSummary>, Vec<SessionRow>) {
-        let options = (self.screenmap_options.lock().unwrap())();
+        let options = self.screenmap_options();
         let focus = self.focus_app();
         let dir = self.screenmap_dir.lock().unwrap().clone();
         let mut maps = dir.as_deref().map(bh_screenmap::persist::list).unwrap_or_default();
@@ -953,6 +1127,7 @@ impl AgentStore {
         if current == app {
             if let Some(session) = state.session.as_mut() {
                 session.events.clear();
+                session.case_start = None;
                 session.version += 1;
                 session.base = None;
                 session.base_loaded = true;
@@ -1176,7 +1351,7 @@ impl AgentStore {
                 return;
             }
         }
-        let options = (self.screenmap_options.lock().unwrap())();
+        let options = self.screenmap_options();
         let restarts = bh_screenmap::app_sessions(request, &options.rule);
         let signals = bh_screenmap::kept(bh_screenmap::signals(request, &options.rule), &options.ignore);
         if restarts.is_empty() && signals.is_empty() {
@@ -1202,6 +1377,7 @@ impl AgentStore {
             session.dirty = true;
         }
         if session.events.len() > EVENT_CAP + EVENT_SLACK {
+            session.case_start = None;
             trim_events(&mut session.events);
         }
         drop(state);
@@ -1342,6 +1518,28 @@ impl AgentStore {
         out.into_iter().cloned().collect()
     }
 
+    pub fn observed_requests(&self, serial: &str, since_ms: u64, limit: usize) -> Vec<Value> {
+        let serials = self.exchange_serials.lock().unwrap_or_else(|e| e.into_inner());
+        let queue = self.exchanges.lock().unwrap();
+        queue.iter().rev()
+            .filter(|ex| ex.request.started_at > since_ms as f64 && serials.get(&ex.id).is_some_and(|s| s == serial))
+            .take(limit)
+            .map(|ex| {
+                let path = ex.request.path.split(['?', '#']).next().unwrap_or_default();
+                json!({
+                    "id": ex.id,
+                    "startedAt": ex.request.started_at,
+                    "method": ex.request.method,
+                    "host": ex.request.host,
+                    "path": path,
+                    "status": ex.response.as_ref().map(|r| r.status),
+                    "failed": ex.error.is_some(),
+                    "duration": ex.timing.total_ms,
+                })
+            })
+            .collect()
+    }
+
     pub fn request_detail(&self, id: u64) -> Option<HttpExchange> {
         self.exchanges.lock().unwrap().iter().rev().find(|e| e.id == id).cloned()
     }
@@ -1455,6 +1653,92 @@ mod tests {
     }
 
     #[test]
+    fn emulator_recording_requires_an_explicit_app_and_pins_it_for_the_session() {
+        let store = named("");
+        store.set_focus_app(Some("dev.example".into()));
+        store.screenmap_begin("emulator-5554", None);
+        assert!(store.case_recording(None, None).is_err());
+
+        let store = named("dev.example");
+        store.screenmap_begin("emulator-5554", None);
+        let start = store.case_recording(None, None).unwrap();
+        assert_eq!(start["app"], "dev.example");
+        store.set_screenmap_options(|| bh_screenmap::Options { app: "dev.other".into(), ..Default::default() });
+        assert_eq!(store.screenmap_app(), "dev.example");
+        let end = store.case_recording(start["epoch"].as_u64(), start["since"].as_u64()).unwrap();
+        assert_eq!(end["app"], "dev.example");
+        store.screenmap_begin("emulator-5554", None);
+        assert_eq!(store.case_recording(None, None).unwrap()["app"], "dev.other");
+        store.screenmap_begin("phone", None);
+        assert!(store.case_recording(None, None).is_err());
+    }
+
+    #[test]
+    fn a_case_observes_only_new_taps_in_its_original_mapping_session() {
+        use bh_screenmap::{Event, Kind, Seen};
+        let store=AgentStore::new(AgentLimits::default());
+        assert!(store.case_recording(None,None).is_err());
+        store.screenmap_begin("emulator-5554",Some("dev.example".into()));
+        store.screenmap_push(Event::Miss{time:0.,x:0.,y:0.});
+        let start=store.case_recording(None,None).unwrap();
+        let poll=|| store.case_recording(start["epoch"].as_u64(),start["since"].as_u64());
+        let element=Seen{id:"add".into(),kind:Kind::TestId,bounds:[0.;4]};
+        store.screenmap_push(Event::Snapshot{time:1.,elements:vec![element.clone()]});
+        store.screenmap_push(Event::Tap{time:2.,element});
+        store.screenmap_push(Event::Miss{time:3.,x:0.,y:0.});
+        store.screenmap_push(Event::Unlocated { time: 4. });
+        let draft=poll().unwrap();
+        assert_eq!(draft["taps"],json!(["add",null,null]));
+        assert_eq!(draft["candidates"],json!(["add"]));
+        store.screenmap_begin("emulator-5556",Some("dev.example".into()));
+        assert!(poll().is_err());
+    }
+
+    #[test]
+    fn a_missing_target_can_only_use_clickable_ids_from_the_preceding_screen() {
+        use bh_screenmap::{Event, Kind, Seen};
+        let store = AgentStore::new(AgentLimits::default());
+        store.screenmap_begin("emulator-5554", Some("dev.example".into()));
+        let open = Seen { id: "open".into(), kind: Kind::TestId, bounds: [0.; 4] };
+        let title = Seen { id: "title".into(), kind: Kind::ReadOnlyId, bounds: [0.; 4] };
+        let snapshot = |time| Event::Snapshot { time, elements: vec![open.clone(), title.clone()] };
+        let miss = |time| Event::Miss { time, x: 0., y: 0. };
+        store.screenmap_push(snapshot(1.));
+        let start = store.case_recording(None, None).unwrap();
+        store.screenmap_push(miss(2.));
+        store.screenmap_push(miss(3.));
+        store.screenmap_push(snapshot(5.));
+        store.screenmap_push(miss(4.));
+        store.screenmap_push(snapshot(6.));
+        store.screenmap_push(Event::Unlocated { time: 7. });
+        store.screenmap_push(snapshot(8.));
+        store.screenmap_push(Event::Screen { time: 9., name: "New".into() });
+        store.screenmap_push(miss(10.));
+        store.screenmap_push(Event::Snapshot { time: 11., elements: vec![title] });
+        let read = store.case_recording(start["epoch"].as_u64(), start["since"].as_u64()).unwrap();
+        assert_eq!(read["tapCandidates"], json!([["open"], [], [], [], []]));
+        assert_eq!(read["finalCandidates"], json!(["title"]));
+    }
+
+    #[test]
+    fn a_recorded_action_can_only_assert_the_last_screen_after_a_tap() {
+        use bh_screenmap::{Event, Kind, Seen};
+        let store = AgentStore::new(AgentLimits::default());
+        store.screenmap_begin("emulator-5554", Some("dev.example".into()));
+        let start = store.case_recording(None, None).unwrap();
+        let read = || store.case_recording(start["epoch"].as_u64(), start["since"].as_u64()).unwrap();
+        let element = Seen { id: "open".into(), kind: Kind::TestId, bounds: [0.; 4] };
+        store.screenmap_push(Event::Snapshot { time: 1., elements: vec![element.clone()] });
+        store.screenmap_push(Event::Tap { time: 2., element: element.clone() });
+        assert_eq!(read()["finalCandidates"], json!([]));
+        store.screenmap_push(Event::Snapshot { time: 3., elements: vec![Seen { id: "title".into(), ..element }] });
+        assert_eq!(read()["candidates"], json!(["open", "title"]));
+        assert_eq!(read()["finalCandidates"], json!(["title"]));
+        store.screenmap_push(Event::Screen { time: 4., name: "Other".into() });
+        assert_eq!(read()["finalCandidates"], json!([]));
+    }
+
+    #[test]
     fn lab_runs_overlap_only_on_different_serials() {
         let s = AgentStore::new(AgentLimits::default());
         s.try_start_lab_run(Some("emulator-5554"), run(json!({}))).unwrap();
@@ -1512,6 +1796,134 @@ mod tests {
     }
 
     #[test]
+    fn boot_cancellation_survives_assignment_and_rejects_a_replacement() {
+        let store = AgentStore::new(AgentLimits::default());
+        store.set_lab_dir(|| Some("lab".into()));
+        let start = || {
+            store.try_start_lab_run(Some(""), run(json!({"device":"", "startedAt":10}))).unwrap();
+            store.lab_progress().unwrap()["running"]["runId"].as_u64().unwrap()
+        };
+        let first = start();
+        assert!(store.stop_lab_runs(Some("")).is_err());
+        assert_eq!(store.stop_selected_run(first, None), Ok(None));
+        assert!(store.lab_run_stopped(""));
+        store.finish_lab_run("");
+        let second = start();
+        store.update_lab_run_at("", |r| {
+            r["device"] = json!("emulator-5554");
+            r["startedAt"] = json!(20);
+        });
+        assert!(store.stop_selected_run(first, None).is_err());
+        assert!(!store.lab_run_stopped(""));
+        assert_eq!(store.stop_selected_run(second, None), Ok(None));
+        assert!(store.lab_run_stopped(""));
+    }
+
+    #[test]
+    fn a_receiver_without_scoped_cancellation_never_shares_a_live_run() {
+        let store = AgentStore::new(AgentLimits::default());
+        let start = |key| store.try_start_lab_run(Some(key), run(json!({"profile": key})));
+        start("a").unwrap();
+        start("b").unwrap();
+        assert!(store.require_exclusive_lab_run("b").is_err());
+        store.finish_lab_run("b");
+        store.require_exclusive_lab_run("a").unwrap();
+        assert!(start("b").is_err());
+    }
+
+    #[test]
+    fn scheduled_installs_reserve_only_the_selected_live_pair() {
+        let store = AgentStore::new(AgentLimits::default());
+        let start = |key, file, regression: Value| store.try_start_lab_run(Some(key), run(json!({
+            "profile": key, "catalog": file, "claims": [file], "regression": regression,
+        })));
+        let peer = || json!({"peer":"attempt-a"});
+        assert!(start("b", "cart", peer()).is_err());
+        start("a", "shop", json!({"partner":"cart"})).unwrap();
+        assert!(start("b", "cart", peer()).is_err());
+        store.update_lab_run_at("a", |r| r["regression"]["id"] = json!("attempt-a"));
+        assert!(start("b", "cart", Value::Null).is_err());
+        assert!(start("b", "cart", json!({})).is_err());
+        assert!(start("b", "cart", json!({"peer":"stale"})).is_err());
+        assert!(start("b", "other", peer()).is_err());
+        start("b", "cart", peer()).unwrap();
+        store.finish_lab_run("b");
+        assert!(start("b", "cart", peer()).is_err());
+        store.update_lab_run_at("a", |r| r["regression"]["partner"] = json!("cart"));
+        store.update_lab_run_at("a", |r| r["stopped"] = json!(true));
+        assert!(start("b", "cart", peer()).is_err());
+        store.finish_lab_run("a");
+        start("a", "shop", json!({"id":"attempt-a"})).unwrap();
+        assert!(start("b", "cart", peer()).is_err());
+        store.finish_lab_run("a");
+        start("a", "shop", Value::Null).unwrap();
+        assert!(start("b", "cart", json!({})).is_err());
+    }
+
+    #[test]
+    fn clean_installs_reserve_two_profiles_and_stop_only_the_matching_attempt() {
+        let store = AgentStore::new(AgentLimits::default());
+        store.set_lab_dir(|| Some("lab".into()));
+        let start = |key, module| store.try_start_lab_run(Some(key), run(json!({
+            "profile": key, "catalog": module, "claims": [module], "startedAt": 10,
+        })));
+        start("profile:a", "shop").unwrap();
+        assert!(start("profile:a", "cart").is_err());
+        assert!(start("profile:b", "shop").is_err());
+        assert!(store.try_start_lab_run(Some("other"), run(json!({}))).is_err());
+        start("profile:b", "cart").unwrap();
+        assert!(start("profile:c", "browse").is_err());
+        let progress = store.lab_progress().unwrap();
+        assert!(progress["runs"][0]["serial"].is_null());
+        let id = progress["runs"][0]["runId"].as_u64().unwrap();
+        for (key, serial, pid) in [("profile:a", "emulator-5554", 11), ("profile:b", "emulator-5556", 12)] {
+            store.update_lab_run_at(key, |r| {
+                r["device"] = json!(serial);
+                r["pid"] = json!(pid);
+            });
+        }
+        assert_eq!(store.lab_progress().unwrap()["runs"][1]["serial"], "emulator-5556");
+        assert_eq!(store.observed_lab_run("emulator-5554", 1).unwrap()["runId"], id);
+        assert!(store.stop_observed_run("emulator-5556", id, 10).is_err());
+        assert_eq!(store.stop_observed_run("emulator-5554", id, 10), Ok(Some(11)));
+        assert!(start("profile:c", "browse").is_err());
+        store.finish_lab_run("profile:a");
+        start("profile:a", "shop").unwrap();
+        assert!(store.stop_selected_run(id, None).is_err());
+        assert!(!store.lab_run_stopped("profile:b"));
+        assert_eq!(store.active_lab_runs(), 2);
+    }
+
+    #[test]
+    fn stopping_cannot_change_a_report_being_saved() {
+        let store = AgentStore::new(AgentLimits::default());
+        store.try_start_lab_run(Some("a"), run(json!({"startedAt":10, "finishing":true}))).unwrap();
+        let id = store.observed_lab_run("a", 1).unwrap()["runId"].as_u64().unwrap();
+        assert!(store.stop_selected_run(id, None).is_err());
+        assert!(store.stop_lab_runs(Some("a")).is_err());
+        assert!(store.stop_lab_runs(None).unwrap().is_empty());
+        assert!(!store.lab_run_stopped("a"));
+    }
+
+    #[test]
+    fn canvas_stop_only_reaches_the_observed_job_once() {
+        let store = AgentStore::new(AgentLimits::default());
+        let job = || run(json!({"startedAt":10,"pid":11}));
+        store.try_start_lab_run(Some("a"), job()).unwrap();
+        store.try_start_lab_run(Some("b"), job()).unwrap();
+        let id = store.observed_lab_run("a", 1).unwrap()["runId"].as_u64().unwrap();
+        assert!(store.stop_observed_run("b", id, 10).is_err());
+        assert!(store.stop_observed_run("a", id, 9).is_err());
+        assert_eq!(store.stop_observed_run("a", id, 10), Ok(Some(11)));
+        assert!(store.stop_observed_run("a", id, 10).is_err());
+        assert!(store.lab_run_stopped("a") && !store.lab_run_stopped("b"));
+        store.finish_lab_run("a");
+        store.try_start_lab_run(Some("a"), job()).unwrap();
+        assert!(store.stop_observed_run("a", id, 10).is_err());
+        assert!(!store.lab_run_stopped("a"));
+    }
+
+    #[test]
     fn a_batch_start_is_all_or_nothing() {
         let s = AgentStore::new(AgentLimits::default());
         s.try_start_lab_run(Some("b"), run(json!({}))).unwrap();
@@ -1540,6 +1952,55 @@ mod tests {
         let rows = s.query_requests(&only_b);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, 2);
+    }
+
+    #[test]
+    fn observation_survives_lab_completion_without_keeping_a_run_active() {
+        let store = std::sync::Arc::new(AgentStore::new(AgentLimits::default()));
+        let slot = LabSlot::new(store.clone(), Some("a"));
+        store.try_start_lab_run(Some("a"), run(json!({
+            "startedAt": 12, "queue": ["next"], "results": [{"ok": false}]
+        }))).unwrap();
+        slot.report_step(&json!({"index":1, "status":"fail", "target":"price", "reason":"Expected 100"}));
+        assert_eq!(store.observed_lab_run("a", 10).unwrap()["step"], 2);
+        store.finish_lab_run("a");
+        assert!(store.lab_runs.lock().unwrap().is_empty());
+        let done = store.observed_lab_run("a", 10).unwrap();
+        assert_eq!(done["done"], true);
+        assert_eq!(done["results"][0]["ok"], false);
+        assert_eq!(done["stepFailure"], json!({"step": 2, "reason": "Expected 100"}));
+        store.try_start_lab_run(Some("a"), json!({"phase": "canvas"})).unwrap();
+        assert!(store.device_busy("a"));
+        assert!(store.try_start_lab_run(Some("a"), json!({})).is_err());
+        store.finish_lab_run("a");
+        assert_eq!(store.observed_lab_run("a", 10), Some(done.clone()));
+        assert!(done.get("queue").is_none());
+        assert!(store.observed_lab_run("b", 10).is_none());
+        assert!(store.observed_lab_run("a", 12).is_none());
+        store.try_start_lab_run(None, run(json!({"device": "a", "startedAt": 20}))).unwrap();
+        assert_eq!(store.observed_lab_run("a", 10).unwrap()["startedAt"], 20);
+        store.finish_lab_run("");
+        assert_eq!(store.observed_lab_run("a", 12).unwrap()["startedAt"], 20);
+        store.try_start_lab_run(Some("a"), run(json!({"device":"b","startedAt":30}))).unwrap();
+        assert!(store.observed_lab_run("a", 20).is_none());
+    }
+
+    #[test]
+    fn observations_exclude_unassigned_other_and_pre_attachment_traffic() {
+        let store = AgentStore::new(AgentLimits::default());
+        for (id, serial) in [(1, "a"), (2, "b"), (3, "a"), (4, "a")] {
+            store.tag_exchange(id, serial);
+        }
+        for id in 1..=5 {
+            let mut request = req(id, "/price?private=1");
+            request.started_at = id as f64;
+            store.ingest_traffic(&TrafficEvent::ExchangeStarted { id, request });
+        }
+        let rows = store.observed_requests("a", 1, 20);
+        assert_eq!(rows.iter().map(|r| r["id"].as_u64().unwrap()).collect::<Vec<_>>(), [4, 3]);
+        assert_eq!(rows[0]["path"], "/price");
+        assert!(rows[0].get("body").is_none());
+        assert_eq!(store.observed_requests("a", 1, 1), rows[..1]);
     }
 
     #[test]

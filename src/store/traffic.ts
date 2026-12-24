@@ -22,6 +22,7 @@ export type View =
   | "database"
   | "screenmap"
   | "lab"
+  | "canvas"
   | "uitree";
 
 export interface MetroStatus {

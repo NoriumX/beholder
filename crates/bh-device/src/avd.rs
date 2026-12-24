@@ -446,18 +446,19 @@ pub fn launch_emulator_detached(runner: &RealSdkRunner, avd_name: &str, gpu: Opt
     Ok(())
 }
 
-fn temporary_args(port: u16) -> [String; 4] {
-    ["-port".into(), port.to_string(), "-read-only".into(), "-no-snapshot".into()]
+fn temporary_args(port: u16, instance: &str) -> [String; 6] {
+    ["-port".into(), port.to_string(), "-read-only".into(), "-no-snapshot".into(), "-id".into(), instance.into()]
 }
 
 pub fn launch_temporary_emulator(
     runner: &RealSdkRunner,
     avd_name: &str,
     port: u16,
+    instance: &str,
     gpu: Option<&str>,
 ) -> Result<std::process::Child, DeviceError> {
     emulator_command(runner, avd_name, gpu)
-        .args(temporary_args(port))
+        .args(temporary_args(port, instance))
         .spawn()
         .map_err(|e| DeviceError::Other(format!("failed to launch emulator: {e}")))
 }
@@ -746,18 +747,18 @@ mod tests {
     #[test]
     fn temporary_instances_keep_the_avd_settings_and_discard_changes() {
         let mut args = emulator_launch_args("Example", None);
-        args.extend(temporary_args(5554));
-        assert_eq!(args, ["-avd", "Example", "-port", "5554", "-read-only", "-no-snapshot"]);
+        args.extend(temporary_args(5554, "run-1"));
+        assert_eq!(args, ["-avd", "Example", "-port", "5554", "-read-only", "-no-snapshot", "-id", "run-1"]);
     }
 
     #[test]
     fn gpu_override_applies_to_regular_and_temporary_launches() {
         let mut args = emulator_launch_args("Example", Some("host"));
         assert_eq!(args, ["-avd", "Example", "-gpu", "host"]);
-        args.extend(temporary_args(5556));
+        args.extend(temporary_args(5556, "run-1"));
         assert_eq!(
             args,
-            ["-avd", "Example", "-gpu", "host", "-port", "5556", "-read-only", "-no-snapshot"]
+            ["-avd", "Example", "-gpu", "host", "-port", "5556", "-read-only", "-no-snapshot", "-id", "run-1"]
         );
     }
 

@@ -12,24 +12,48 @@ fn negotiate(params: Option<&Value>) -> &str {
     }
 }
 
-fn tools_descriptor() -> Value {
-    json!({ "tools": beholder_mcp::catalog() })
+#[derive(Clone, Copy, PartialEq)]
+enum Profile {
+    Full,
+    Lab,
+    Reports,
+}
+
+static PROFILE: std::sync::OnceLock<Profile> = std::sync::OnceLock::new();
+
+impl Profile {
+    fn allows(self, t: &beholder_mcp::Tool) -> bool {
+        self == Self::Full || t.name == "beholder_capabilities"
+            || matches!(t.permission, Some("lab_plan" | "lab_reports" | "lab_impact"))
+            || (self == Self::Lab && t.permission == Some("lab_propose"))
+    }
 }
 
 async fn handle_message(method: &str, params: Option<Value>) -> Result<Value, Value> {
+    respond(*PROFILE.get().unwrap_or(&Profile::Full), method, params).await
+}
+
+async fn respond(profile: Profile, method: &str, params: Option<Value>) -> Result<Value, Value> {
     match method {
         "initialize" => Ok(json!({
             "protocolVersion": negotiate(params.as_ref()),
-            "instructions": "Start with beholder_capabilities, then beholder_devices. A listed tool can require an explicit local grant. Respect blocked modules and select a serial before changing a device.",
+            "instructions": if profile == Profile::Full {
+                "Start with beholder_capabilities, then beholder_devices. Respect blocked modules and select a serial before changing a device."
+            } else {
+                "Start with beholder_capabilities and beholder_lab_context. Respect blocked modules. Discover gaps with beholder_lab_discover. When asked to propose cases, use beholder_lab_suggest for ready paths. Ask for missing synthetic inputs. A proposal is neither saved nor executed."
+            },
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "beholder-mcp", "version": env!("CARGO_PKG_VERSION") }
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(tools_descriptor()),
+        "tools/list" => Ok(json!({"tools":beholder_mcp::catalog().iter().filter(|t| profile.allows(t)).collect::<Vec<_>>()})),
         "tools/call" => {
             let params = params.unwrap_or(Value::Null);
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            if profile != Profile::Full && !beholder_mcp::tool(name).is_some_and(|t| profile.allows(t)) {
+                return Ok(json!({"isError":true,"content":[{"type":"text","text":"Tool unavailable in this Lab profile"}]}));
+            }
             match tool_call(name, &args).await {
                 Ok(text) => Ok(json!({ "content": [{ "type": "text", "text": text }] })),
                 Err(e) => Ok(json!({
@@ -348,6 +372,17 @@ async fn handle_request(msg: &Value) -> Option<Value> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    let mut args = std::env::args().skip(1);
+    let profile = match (args.next().as_deref(), args.next()) {
+        (None, None) => Profile::Full,
+        (Some("--lab-only"), None) => Profile::Lab,
+        (Some("--lab-read-only"), None) => Profile::Reports,
+        _ => {
+            eprintln!("Usage: beholder-mcp [--lab-only | --lab-read-only]");
+            std::process::exit(2);
+        }
+    };
+    let _ = PROFILE.set(profile);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     std::thread::spawn(move || {
         let stdin = std::io::stdin();
@@ -371,6 +406,36 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn scoped_clients_can_neither_list_nor_call_legacy_tools() {
+        for profile in [Profile::Lab, Profile::Reports] {
+            let tools = respond(profile, "tools/list", None).await.unwrap();
+            let listed = |name: &str| tools["tools"].as_array().unwrap().iter().any(|t| t["name"] == name);
+            assert!(listed("beholder_lab_validate"));
+            assert!(listed("beholder_lab_discover"));
+            assert_eq!(listed("beholder_lab_suggest"), profile == Profile::Lab);
+            for name in ["beholder_lab_discover", "beholder_lab_suggest"] {
+                let method = beholder_mcp::tool(name).unwrap();
+                assert!(method.validate(&json!({"file":"a","revision":"b","action":"cart"})).is_ok());
+                assert!(method.validate(&json!({"file":"a"})).is_err());
+                assert!(method.validate(&json!({"file":"a","revision":"b","run":true})).is_err());
+            }
+            assert_eq!(listed("beholder_lab_propose"), profile == Profile::Lab);
+            assert_eq!(listed("beholder_lab_propose_repair"), profile == Profile::Lab);
+            let tool = beholder_mcp::tool("beholder_lab_propose_repair").unwrap();
+            assert!(tool.validate(&json!({"caseId":"case","target":"custom"})).is_err());
+            assert!(tool.validate(&json!({"caseId":"case","values":{}})).is_err());
+            for name in ["beholder_lab", "beholder_requests", "beholder_lab_run", "beholder_db_query", "beholder_locate"] {
+                assert!(!listed(name));
+                let call = respond(profile, "tools/call", Some(json!({"name":name}))).await.unwrap();
+                assert_eq!(call["isError"], true);
+                assert!(call["content"][0]["text"].as_str().unwrap().contains("unavailable"));
+            }
+        }
+        let blocked = respond(Profile::Reports, "tools/call", Some(json!({"name":"beholder_lab_propose"}))).await.unwrap();
+        assert_eq!(blocked["isError"], true);
+    }
 
     #[tokio::test]
     async fn malformed_json_line_gets_parse_error() {

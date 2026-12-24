@@ -1,0 +1,39 @@
+name: Android Lab pilot
+
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: Synthetic scenarios
+        required: true
+        type: choice
+        default: cart
+        options:
+          - cart
+          - reset
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beholder-disposable-android
+  cancel-in-progress: false
+
+jobs:
+  pilot:
+    runs-on: [self-hosted, linux, beholder-android]
+    timeout-minutes: 15
+    env:
+      CARGO_NET_OFFLINE: "true"
+      BEHOLDER_SERIAL: ${{ vars.BEHOLDER_PILOT_SERIAL }}
+      BEHOLDER_APK_SHA256: ${{ vars.BEHOLDER_PILOT_APK_SHA256 }}
+      BEHOLDER_PILOT_SCOPE: ${{ inputs.scope }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo test -p bh-engine --locked --offline
+      - run: cargo build -p bh-engine --locked --offline
+      - run: npm ci --offline --no-audit --no-fund --ignore-scripts
+      - run: npm test -- scripts/lab-pilot/pilot.test.mjs
+      - run: node scripts/lab-pilot/pilot.mjs

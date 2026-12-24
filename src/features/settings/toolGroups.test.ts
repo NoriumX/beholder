@@ -45,6 +45,14 @@ describe("agent permissions", () => {
     expect(match.total).toBe(2);
   });
 
+  it("warns about real input and local order snapshots separately from Lab runs", () => {
+    const tool = { name: "beholder_act", description: "Tap", permission: "lab_act" };
+    const [group] = groupTools([tool], ["lab_runs"]);
+    expect(group.allowed).toBe(false);
+    expect(group.warning).toContain("submit real data");
+    expect(group.summary).toContain("Requires Lab runs");
+  });
+
   it("does not silently drop tools with new permissions", () => {
     const tool = { name: "beholder_export", description: "Export requests", permission: "exports" };
     expect(groupTools([tool], [])[0]).toMatchObject({ permission: "exports", allowed: false, tools: [tool] });

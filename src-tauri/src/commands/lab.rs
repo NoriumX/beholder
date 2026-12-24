@@ -1,4 +1,5 @@
 use crate::state::{AgentState, AppState};
+use bh_agent::lab::{baseline, RunContext};
 use bh_agent::{AgentStore, LabSlot};
 use bh_device::{CommandRunner, DeviceScanner, DeviceState, RealRunner, RealSdkRunner};
 use serde::Deserialize;
@@ -8,7 +9,10 @@ use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
 
 pub mod catalog;
+mod context;
 mod fresh;
+pub mod replay;
+mod resources;
 
 fn argent_program() -> Vec<String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
@@ -55,9 +59,13 @@ pub struct RunOptions {
     #[serde(default)]
     routes: Vec<String>,
     #[serde(skip)]
+    sqlite: Option<bh_config::LabSqlite>,
+    #[serde(skip)]
     baseline: Option<catalog::Baseline>,
     #[serde(skip)]
-    fresh: Option<fresh::Install>,
+    business: Option<bh_agent::lab_catalog::Business>,
+    #[serde(skip)]
+    fresh: Option<(fresh::Install, catalog::Selection)>,
 }
 
 impl RunOptions {
@@ -215,8 +223,17 @@ pub fn lab_artifact(agent: State<'_, AgentState>, path: String) -> Result<String
 }
 
 #[tauri::command]
-pub fn lab_stop(agent: State<'_, AgentState>, serial: Option<String>) -> Result<(), String> {
-    for pid in agent.store.stop_lab_runs(serial.as_deref())? {
+pub fn lab_stop(
+    agent: State<'_, AgentState>,
+    serial: Option<String>,
+    run_id: Option<u64>,
+) -> Result<(), String> {
+    let pids = match (run_id, serial.as_deref()) {
+        (Some(id), None) => agent.store.stop_selected_run(id, None)?.into_iter().collect(),
+        (None, serial) => agent.store.stop_lab_runs(serial)?,
+        _ => return Err("Choose a single stop target.".into()),
+    };
+    for pid in pids {
         bh_agent::lab::stop(pid);
     }
     Ok(())
@@ -336,7 +353,27 @@ fn plan_run(dir: &Path, request: RunRequest) -> Result<Plan, String> {
     Ok(Plan { jobs, base, serial, running })
 }
 
-async fn begin(app: tauri::AppHandle, state: &AppState, store: Arc<AgentStore>, dir: PathBuf, plans: Vec<Plan>) -> Result<(), String> {
+fn configured_lab(app: &tauri::AppHandle) -> Result<bh_config::LabConfig, String> {
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    bh_config::load(&dir).map(|c| c.lab).map_err(|e| e.to_string())
+}
+
+fn configure_job(dir: &Path, job: &mut Job, lab: &bh_config::LabConfig) -> Result<(), String> {
+    job.options.sqlite = lab.sqlite.clone();
+    if let Some(config) = &lab.comparison {
+        let context = context::for_test(dir, &job.test, &job.options, &Value::Null);
+        if context.app.as_ref() == Some(&config.app) {
+            job.options.baseline = Some(catalog::Baseline::comparison(config)?);
+        }
+    }
+    Ok(())
+}
+
+async fn begin(app: tauri::AppHandle, state: &AppState, store: Arc<AgentStore>, dir: PathBuf, mut plans: Vec<Plan>) -> Result<(), String> {
+    let lab = configured_lab(&app)?;
+    for job in plans.iter_mut().flat_map(|p| &mut p.jobs) {
+        configure_job(&dir, job, &lab)?;
+    }
     let runner = state.get_runner().await.ok();
     let held = {
         let mut leases = state.route_leases.lock().unwrap_or_else(|e| e.into_inner());
@@ -531,18 +568,18 @@ fn launch_jobs(
     let exclusive = is_exclusive(&base, &jobs);
     std::thread::spawn(move || {
         let store = LabSlot::new(store, serial.as_deref());
+        let began = now_ms();
+        let mut connectivity = None;
         let outcome = match (&base.fresh, &runner) {
-            (Some(install), Some(adb)) => {
+            (Some((install, selected)), Some(adb)) => {
                 phase(&store, "Booting a temporary emulator".into());
-                install.with_device(&app, adb.as_ref(), || stopped(&store), |target| {
+                install.with_device(&app, adb.as_ref(), &store, |target| {
                     if stopped(&store) {
                         return Ok(());
                     }
-                    store.update_lab_run(|r| r["device"] = json!(target));
                     phase(&store, "Starting local capture".into());
-                    let port = tauri::async_runtime::block_on(super::capture::start_fresh(&app, target))?;
-                    let _ = app.emit("lab-capture-started", json!({ "serial": target, "port": port }));
-                    let result = (|| {
+                    let (proxy, stats) = install.capture(&app, adb.clone(), target, selected, base.guard_rules())?;
+                    let result = guarded(|| {
                         if stopped(&store) {
                             return Ok(());
                         }
@@ -550,17 +587,35 @@ fn launch_jobs(
                         install.install(adb.as_ref(), target)?;
                         if let Some(url) = base.baseline.as_ref().and_then(|b| b.connectivity.as_deref()) {
                             phase(&store, "Verifying simulated Android connectivity".into());
-                            install.simulate_connectivity(adb.as_ref(), target, port, url, || stopped(&store))?;
+                            connectivity = Some(install.simulate_connectivity(
+                                adb.as_ref(), target, proxy.port, url, || stopped(&store),
+                            )?);
                         }
-                        guarded(|| execute(&app, &store, &dir, runner.clone(), &jobs, Some(target.into()), &base))
-                    })();
-                    let cleanup = tauri::async_runtime::block_on(super::capture::stop_fresh(&app, target, port));
-                    result.and(cleanup)
+                        phase(&store, "Waiting for Android configuration to stabilize".into());
+                        install.wait_for_android(adb.as_ref(), target, || stopped(&store))?;
+                        run_jobs(&store, &dir, runner.clone(), Some(target), &jobs, Some(&stats))
+                    });
+                    tauri::async_runtime::block_on(proxy.stop());
+                    result
                 })
             }
             (Some(_), None) => Err("Missing Android tools for fresh install".into()),
             (None, _) => guarded(|| execute(&app, &store, &dir, runner, &jobs, serial, &base)),
         };
+        if let Some((install, _)) = &base.fresh {
+            let mut device = Value::Null;
+            let mut stopped = false;
+            store.update_lab_run(|r| {
+                r["finishing"] = json!(true);
+                device = r["device"].clone();
+                stopped = r["stopped"] == true;
+            });
+            if let Err(error) = install.report(
+                &jobs[0].out, began, device, stopped, outcome.as_ref().err().map(String::as_str), connectivity,
+            ) {
+                store.update_lab_run(|r| r["error"] = json!(error));
+            }
+        }
         if let Some(state) = app.try_state::<AppState>() {
             if routes_held {
                 state.route_leases.lock().unwrap_or_else(|e| e.into_inner()).release(&state.routes);
@@ -568,7 +623,7 @@ fn launch_jobs(
             if let Some(previous) = previous {
                 state.routes.write().unwrap_or_else(|e| e.into_inner()).enabled = previous;
             }
-            if exclusive && (!base.guard.requests.is_empty() || base.wait_updates || state.host_stats.guard.local_only()) {
+            if base.fresh.is_none() && exclusive && (!base.guard.requests.is_empty() || base.wait_updates || state.host_stats.guard.local_only()) {
                 state.host_stats.guard.clear();
             }
         }
@@ -794,6 +849,7 @@ fn run_jobs(
     stats: Option<&bh_proxy::HostStats>,
 ) -> Result<(), String> {
     let program = argent_program();
+    let version = argent_status()["version"].clone();
     let mut prepared = Prepared::default();
     let mut broken: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
     let mut checkpoint: Option<&str> = None;
@@ -802,9 +858,10 @@ fn run_jobs(
         if stopped(store) {
             return Ok(());
         }
+        let mut context = context::for_test(dir, &job.test, &job.options, &version);
         if let Some(why) = job.group.as_deref().and_then(|g| broken.get(g)) {
             let reason = format!("skipped because {why}");
-            write_skipped(&job.out, &reason, now_ms());
+            write_skipped(&job.out, &reason, now_ms(), &context);
             record_skipped(store, job, &reason);
             merge_variant(jobs, index);
             continue;
@@ -827,30 +884,40 @@ fn run_jobs(
             _ => Ok(()),
         };
         at_checkpoint = false;
-        let mut outcome = start.and_then(|()| run_job(store, dir, &program, runner.as_ref(), serial, stats, job, &mut prepared));
-        let lost = if saved && matches!(outcome, Ok(false)) && !stopped(store) { lost_screen(&job.out) } else { None };
+        let mut outcome = start.and_then(|()| run_job(store, dir, &program, runner.as_ref(), serial, stats, job, &mut prepared, &mut context));
+        let lost = if saved && matches!(&outcome, Ok(run) if run["ok"] != true) && !stopped(store) { lost_screen(&job.out) } else { None };
         if let (Some(reason), Some(device), Some(target)) = (lost, &runner, serial) {
             warn(store, format!("{}: {reason}. Ran it again from the starting point.", job.test));
+            context = context::for_test(dir, &job.test, &job.options, &version);
             outcome = go_back(store, &program, device, target)
-                .and_then(|()| run_job(store, dir, &program, runner.as_ref(), serial, stats, job, &mut prepared));
+                .and_then(|()| run_job(store, dir, &program, runner.as_ref(), serial, stats, job, &mut prepared, &mut context));
         }
         if stopped(store) {
             return Ok(());
         }
-        let (ok, error) = match outcome {
-            Ok(ok) => (ok, None),
+        let (report, error) = match outcome {
+            Ok(report) => (report, None),
             Err(JobError::Fatal(error)) => {
                 record(store, job, false, Some(&error));
+                let _ = bh_agent::lab::log_run(dir, &history_entry(job, &Value::Null, serial, began, now_ms(), &context, Some("unknown")));
                 return Err(error);
             }
             Err(JobError::Failed(error)) => {
-                write_unrun(&job.out, &error, began);
-                (false, Some(error))
+                write_unrun(&job.out, &error, began, &context);
+                (Value::Null, Some(error))
             }
         };
+        let ok = report["ok"] == true;
         record(store, job, ok, error.as_deref());
         merge_variant(jobs, index);
-        let _ = bh_agent::lab::log_run(dir, &history_entry(job, ok, serial, began, now_ms()));
+        let failure = if ok {
+            None
+        } else if error.is_some() {
+            Some("setup")
+        } else {
+            baseline::classify(&report).or(Some("unknown"))
+        };
+        let _ = bh_agent::lab::log_run(dir, &history_entry(job, &report, serial, began, now_ms(), &context, failure));
         let Some(group) = job.group.as_deref() else { continue };
         let waiting = tests_prepared(jobs, index);
         if !ok && (waiting > 0 || !job.continue_on_failure) {
@@ -878,8 +945,19 @@ fn tests_prepared(jobs: &[Job], index: usize) -> usize {
     jobs[index + 1..].iter().take_while(same).count()
 }
 
-fn history_entry(job: &Job, ok: bool, serial: Option<&str>, began: u64, ended: u64) -> Value {
-    json!({ "at": began, "ms": ended - began, "ok": ok, "test": job.test, "scenario": job.scenario, "row": job.row, "device": serial })
+fn history_entry(job: &Job, report: &Value, serial: Option<&str>, began: u64, ended: u64, context: &RunContext, failure: Option<&str>) -> Value {
+    let requests = report["steps"].as_array().filter(|_| job.options.capture && report["trafficTruncated"] != true)
+        .map(|steps| steps.iter().filter_map(|s| s["requests"].as_array()).map(Vec::len).sum::<usize>());
+    json!({
+        "at": began, "ms": ended.saturating_sub(began), "ok": report["ok"] == true,
+        "test": job.test, "scenario": job.scenario, "row": job.row, "device": serial, "runContext": context,
+        "failureClass": failure, "incomplete": report["businessIncomplete"] == true,
+        "scenarioAt": report["startedAt"].as_u64(), "scenarioMs": report["durationMs"].as_u64(),
+        "requests": requests, "cleanInstall": job.options.fresh.is_some(), "capture": job.options.capture,
+        "resources": report["resources"],
+        "baselineVerified": report["baseline"]["verifiedAfter"].as_bool(),
+        "serviceProfile": job.options.baseline.as_ref().and_then(catalog::Baseline::service_profile)
+    })
 }
 
 fn merge_variant(jobs: &[Job], index: usize) {
@@ -902,8 +980,9 @@ fn record_skipped(store: &LabSlot, job: &Job, reason: &str) {
     });
 }
 
-fn write_skipped(out: &Path, reason: &str, at: u64) {
-    let run = skipped_report(reason, at as f64);
+fn write_skipped(out: &Path, reason: &str, at: u64, context: &RunContext) {
+    let mut run = skipped_report(reason, at as f64);
+    run["runContext"] = json!(context);
     if std::fs::create_dir_all(out).is_ok() {
         let _ = std::fs::write(out.join("run.json"), serde_json::to_string_pretty(&run).unwrap_or_default());
     }
@@ -952,7 +1031,8 @@ fn run_job(
     stats: Option<&bh_proxy::HostStats>,
     job: &Job,
     prepared: &mut Prepared,
-) -> Result<bool, JobError> {
+    context: &mut RunContext,
+) -> Result<Value, JobError> {
     let options = &job.options;
     let app_id = some(&options.app);
     if let (Some(apk), Some(runner)) = (some(&options.apk), runner) {
@@ -989,15 +1069,16 @@ fn run_job(
         }
     }
     if stopped(store) {
-        return Ok(false);
+        return Ok(Value::Null);
     }
     if let Some(setup) = some(&options.setup) {
         if prepared.signed_in.as_deref() != app_id.or(Some("")) {
             phase(store, "Signing in".into());
             let out = setup_out(dir, setup, serial);
-            let result = argent(store, dir, program, setup, &fixed_vars(&job.vars), &out, serial).map_err(JobError::Fatal)?;
+            let mut setup_context = context::for_test(dir, setup, options, &context.driver["version"]);
+            let result = argent(store, dir, program, setup, &fixed_vars(&job.vars), &out, serial, runner, &mut setup_context, false).map_err(JobError::Fatal)?;
             if stopped(store) {
-                return Ok(false);
+                return Ok(Value::Null);
             }
             if result["ok"] != true {
                 return Err(JobError::Failed(format!("sign-in test {setup} failed; its report is in {}", out.display())));
@@ -1022,35 +1103,72 @@ fn run_job(
     } else {
         job.vars.clone()
     };
+    if let Some(baseline) = &options.baseline {
+        let began = now_ms();
+        let fresh = options.fresh.as_ref().map(|(_, selected)| selected);
+        if fresh.is_some() {
+            phase(store, "Rechecking local services before launch".into());
+        }
+        if let Err(reason) = tauri::async_runtime::block_on(baseline.recheck_before_steps(fresh)) {
+            write_unrun(&job.out, &reason, began, context);
+            return Err(JobError::Fatal(reason));
+        }
+    }
+    let sqlite = context::sqlite(options, context);
+    let rows = |spec| {
+        let Some((adb, target)) = runner.zip(serial) else { return Value::Null };
+        context::rows(spec, adb.as_ref(), target).unwrap_or_else(|error| {
+            warn(store, error);
+            Value::Null
+        })
+    };
+    let before = sqlite.map(rows);
+    if stopped(store) {
+        return Ok(Value::Null);
+    }
     phase(store, "Running".into());
     let started = now_ms() as f64;
-    let result = argent(store, dir, program, &job.test, &vars, &job.out, serial);
+    let mut audit = match (&options.fresh, runner, serial, stats) {
+        (Some((install, _)), Some(adb), Some(target), Some(stats)) => install.outbox(adb.as_ref(), target, &stats.guard),
+        _ => None,
+    };
+    let mut drive = || argent(store, dir, program, &job.test, &vars, &job.out, serial, runner, context, options.fresh.is_some());
+    let result = match &mut audit {
+        Some(audit) => audit.observe(drive),
+        None => drive(),
+    };
     if catalog && !options.capture {
-        return result.map(|report| report["ok"] == true).map_err(JobError::Fatal);
+        return result.map_err(JobError::Fatal);
     }
     let mut result = result.map_err(JobError::Fatal)?;
+    let ended = now_ms() as f64;
+    if let Some(spec) = sqlite {
+        let after = if stopped(store) { Value::Null } else { rows(spec) };
+        result["runContext"]["sqlite"] = json!({
+            "database": spec.database, "table": spec.table, "before": before, "after": after
+        });
+    }
+    bh_agent::lab_data::attach_traffic(store, &mut result, serial, context.app.as_deref(), started, ended);
     let failed_screen = result.as_object_mut().and_then(|r| r.remove("failedScreen"));
     let verification = if let Some(baseline) = &options.baseline {
         phase(store, "Verifying local data".into());
-        tauri::async_runtime::block_on(baseline.check(stats.map(|s| &s.guard)))
+        tauri::async_runtime::block_on(baseline.check(stats.map(|s| &s.guard), || store.stopped()))
     } else {
-        Ok(())
+        Ok(catalog::Verification::Fixture)
     };
+    if let Some(baseline) = options.baseline.as_ref().filter(|b| b.checks_delivery()) {
+        phase(store, "Checking orders, queue and late retries".into());
+        tauri::async_runtime::block_on(baseline.audit_delivery(stats.map(|s| &s.guard), &verification, &mut result));
+    }
     let hits = stats.map(|s| s.guard.take_hits()).unwrap_or_default();
     if catalog && !hits.is_empty() {
         result = catalog::blocked_report(result, &hits);
     }
-    if let Some(baseline) = &options.baseline {
-        baseline.annotate(&mut result, &verification);
+    let verdict = options.baseline.as_ref().map(|b| b.annotate(&mut result, &verification)).transpose();
+    if let Some(audit) = audit {
+        phase(store, "Checking Android outbox".into());
+        audit.finish(&mut result);
     }
-    if catalog && (!hits.is_empty() || options.baseline.is_some()) {
-        std::fs::write(job.out.join("run.json"), result.to_string()).map_err(|e| JobError::Fatal(e.to_string()))?;
-    }
-    if catalog && !hits.is_empty() {
-        return Err(JobError::Fatal(catalog::BLOCKED.into()));
-    }
-    verification.map_err(JobError::Fatal)?;
-    let requests = bh_agent::lab_data::requests_since(store, started, serial);
     let evidence = match (runner, serial) {
         (Some(runner), Some(target)) if !catalog && result["ok"] != true && !stopped(store) => {
             phase(store, "Saving what the screen shows".into());
@@ -1059,8 +1177,23 @@ fn run_job(
         }
         _ => Value::Null,
     };
-    annotate_run(&job.out, &hits, &requests, evidence);
-    Ok(result["ok"] == true)
+    if !hits.is_empty() || (catalog && stats.is_some()) {
+        result["guard"] = json!(hits);
+    }
+    if !evidence.is_null() {
+        result["evidence"] = evidence;
+    }
+    if let Some(business) = &options.business {
+        business.review(&mut result);
+    }
+    baseline::diagnose(&mut result);
+    let report = serde_json::to_vec_pretty(&result).map_err(|e| JobError::Fatal(e.to_string()))?;
+    std::fs::write(job.out.join("run.json"), report).map_err(|e| JobError::Fatal(e.to_string()))?;
+    if catalog && !hits.is_empty() {
+        return Err(JobError::Fatal(catalog::BLOCKED.into()));
+    }
+    verdict.map_err(JobError::Fatal)?;
+    Ok(result)
 }
 
 fn failure_evidence(tree: Result<Value, String>, crashes: Vec<String>) -> Value {
@@ -1216,8 +1349,10 @@ fn fixed_vars(vars: &Value) -> Value {
     }
 }
 
-fn write_unrun(out: &Path, error: &str, began: u64) {
-    let run = unrun_report(error, began as f64, now_ms() as f64);
+fn write_unrun(out: &Path, error: &str, began: u64, context: &RunContext) {
+    let mut run = unrun_report(error, began as f64, now_ms() as f64);
+    baseline::diagnose(&mut run);
+    run["runContext"] = json!(context);
     if std::fs::create_dir_all(out).is_ok() {
         let _ = std::fs::write(out.join("run.json"), serde_json::to_string_pretty(&run).unwrap_or_default());
     }
@@ -1236,23 +1371,6 @@ fn unrun_report(error: &str, began: f64, ended: f64) -> Value {
     })
 }
 
-fn annotate_run(out: &Path, hits: &[String], requests: &[(f64, String)], evidence: Value) {
-    let path = out.join("run.json");
-    let Ok(mut run) = std::fs::read_to_string(&path).map_err(|_| ()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| ())) else {
-        return;
-    };
-    if !hits.is_empty() {
-        run["guard"] = json!(hits);
-    }
-    if !evidence.is_null() {
-        run["evidence"] = evidence;
-    }
-    bh_agent::lab_data::attach_requests(&mut run, requests);
-    if let Ok(text) = serde_json::to_string_pretty(&run) {
-        let _ = std::fs::write(path, text);
-    }
-}
-
 fn sync_clock(runner: &Arc<RealRunner>, serial: &str) -> Result<(), String> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?;
     let skew = bh_device::doctor::clock_skew_secs(runner.as_ref(), serial, now.as_secs() as i64);
@@ -1262,6 +1380,7 @@ fn sync_clock(runner: &Arc<RealRunner>, serial: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn argent(
     store: &LabSlot,
     dir: &Path,
@@ -1270,8 +1389,21 @@ fn argent(
     vars: &Value,
     out: &Path,
     serial: Option<&str>,
+    runner: Option<&Arc<RealRunner>>,
+    context: &mut RunContext,
+    fresh: bool,
 ) -> Result<Value, String> {
+    let device = runner.zip(serial);
+    let mut marker = device.and_then(|(adb, target)| context::observe(context, adb.as_ref(), target));
+    let after_launch = fresh && marker.is_none();
+    let boundary = match device {
+        Some((adb, target)) if after_launch => context::launch_boundary(context, adb.as_ref(), target),
+        _ => context::Boundary::Running,
+    };
     let mut failed_screen = Value::Null;
+    store.update_lab_run(|r| r["stepFailure"] = Value::Null);
+    let began = now_ms();
+    let monitor = device.and_then(|(adb, target)| resources::Monitor::start(adb, target, context.app.as_deref()?));
     let result = bh_agent::lab::run_test(
         dir,
         program,
@@ -1279,12 +1411,12 @@ fn argent(
         vars,
         out,
         serial,
+        context,
         &mut |p| {
-            let step = p["index"].as_u64().map(|i| i + 1).unwrap_or(0);
-            store.update_lab_run(|r| {
-                r["step"] = json!(step);
-                r["target"] = p["target"].clone();
-            });
+            store.report_step(p);
+            if after_launch && marker.is_none() {
+                marker = device.and_then(|(adb, target)| context::first_screen(context, adb.as_ref(), target, p));
+            }
             if failed_screen.is_null() && matches!(p["status"].as_str(), Some("fail" | "error")) {
                 failed_screen = serial.and_then(|serial| store.ui_tree(Some(serial), false).ok()).unwrap_or_default();
             }
@@ -1293,9 +1425,28 @@ fn argent(
     );
     store.update_lab_run(|r| r["pid"] = Value::Null);
     if stopped(store) {
-        return Ok(Value::Null);
+        return Ok(result.unwrap_or_else(|_| {
+            let mut report = skipped_report("Stopped by user", began as f64);
+            report["device"] = json!(serial);
+            report["durationMs"] = json!(now_ms().saturating_sub(began));
+            report["runContext"] = json!(context);
+            report["steps"][0]["kind"] = json!("interrupted");
+            report["steps"][0]["target"] = json!("Test interrupted");
+            report
+        }));
     }
     let mut result = result?;
+    let resources = monitor.and_then(|m| m.finish(&result));
+    if let (Some((adb, target)), Some(before)) = (device, marker) {
+        context::confirm(context, adb.as_ref(), target, before, boundary);
+    }
+    if let Some(resources) = resources {
+        result["resources"] = resources;
+    }
+    if context.active_bundle.is_some() || context.bundle_after_launch.is_some() || result["resources"].is_object() {
+        result["runContext"] = json!(context);
+        std::fs::write(out.join("run.json"), result.to_string()).map_err(|e| e.to_string())?;
+    }
     if !failed_screen.is_null() {
         result["failedScreen"] = failed_screen;
     }
@@ -1676,13 +1827,13 @@ mod tests {
 
     #[test]
     fn a_copy_of_the_environment_emulator_counts_as_that_emulator() {
-        assert!(same_avd("Advisor_QA_E2E", "Advisor_QA_E2E"));
-        assert!(same_avd("Advisor_QA_E2E_2", "Advisor_QA_E2E"));
-        assert!(same_avd("Advisor_QA_E2E_12", "Advisor_QA_E2E"));
-        assert!(!same_avd("Advisor_QA_E2E_", "Advisor_QA_E2E"));
-        assert!(!same_avd("Advisor_QA_E2E_b", "Advisor_QA_E2E"));
-        assert!(!same_avd("Advisor_QA", "Advisor_QA_E2E"));
-        assert!(!same_avd("Pixel_9", "Advisor_QA_E2E"));
+        assert!(same_avd("Shop_QA_E2E", "Shop_QA_E2E"));
+        assert!(same_avd("Shop_QA_E2E_2", "Shop_QA_E2E"));
+        assert!(same_avd("Shop_QA_E2E_12", "Shop_QA_E2E"));
+        assert!(!same_avd("Shop_QA_E2E_", "Shop_QA_E2E"));
+        assert!(!same_avd("Shop_QA_E2E_b", "Shop_QA_E2E"));
+        assert!(!same_avd("Shop_QA", "Shop_QA_E2E"));
+        assert!(!same_avd("Pixel_9", "Shop_QA_E2E"));
     }
 
     #[test]
@@ -1750,10 +1901,14 @@ mod tests {
         std::fs::write(jobs[0].out.join("run.json"), r#"{"ok":true,"passed":1,"steps":[]}"#).unwrap();
         merge_variant(&jobs, 0);
         assert!(!dir.join("runs/flow/one/run.json").exists());
-        write_skipped(&jobs[1].out, "earlier failed", 5);
+        let context = RunContext::new(&dir, &jobs[1].test);
+        write_skipped(&jobs[1].out, "earlier failed", 5, &context);
         merge_variant(&jobs, 1);
         let merged: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("runs/flow/one/run.json")).unwrap()).unwrap();
         assert_eq!((&merged["ok"], &merged["passed"], &merged["skipped"]), (&json!(false), &json!(1), &json!(1)));
+        assert!(merged["runContexts"][0]["runContext"].is_null());
+        assert_eq!(merged["runContexts"][1], json!({ "test": jobs[1].test, "runContext": context }));
+        assert_eq!(history_entry(&jobs[1], &Value::Null, None, 5, 6, &context, None)["runContext"], json!(context));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1814,6 +1969,56 @@ mod tests {
         assert_eq!(failure_evidence(Err("device offline".into()), Vec::new()), json!({ "screen": ["device offline"] }));
     }
 
+    #[test]
+    fn suite_comparison_is_scoped_to_the_configured_app_and_rejects_unpinned_services() {
+        let mut config = bh_config::LabConfig {
+            comparison: Some(bh_config::LabComparison {
+                app: "dev.sample".into(), target: "http://127.0.0.1:9000".into(), environment: "demo".into(),
+                fixture: "cart-v1".into(), service_revisions: [("cart".into(), "v1".into())].into(),
+            }),
+            ..Default::default()
+        };
+        let dir = Path::new(".");
+        let mut job = job_for("case", RunOptions { app: Some("dev.other".into()), ..Default::default() });
+        configure_job(dir, &mut job, &config).unwrap();
+        assert!(job.options.baseline.is_none());
+        job.options.app = Some("dev.sample".into());
+        configure_job(dir, &mut job, &config).unwrap();
+        let context = context::for_test(dir, &job.test, &job.options, &json!("1"));
+        assert_eq!(context.fixture.as_deref(), Some("cart-v1"));
+        let entry = |job: &Job| history_entry(job, &json!({"baseline":{"verifiedAfter":true}}), None, 1, 2, &context, None);
+        let first = entry(&job);
+        assert_eq!(first["baselineVerified"], true);
+        assert!(first["serviceProfile"].is_string());
+        config.comparison.as_mut().unwrap().service_revisions.insert("cart".into(), "v2".into());
+        configure_job(dir, &mut job, &config).unwrap();
+        assert_ne!(entry(&job)["serviceProfile"], first["serviceProfile"]);
+        config.comparison.as_mut().unwrap().target = "https://example.invalid".into();
+        assert!(configure_job(dir, &mut job, &config).is_err());
+        let c = config.comparison.as_mut().unwrap();
+        c.target = "http://127.0.0.1:9000".into();
+        c.service_revisions.clear();
+        assert!(configure_job(dir, &mut job, &config).is_err());
+    }
+
+    #[test]
+    fn history_separates_driver_and_job_time_without_recording_request_details() {
+        let context = RunContext::new(Path::new("."), "missing.yaml");
+        let mut job = job_for("case", RunOptions::default());
+        let mut report = json!({"startedAt": 20, "durationMs": 50, "ok": true,
+            "steps": [{"requests": ["GET /private 200"]}, {"requests": ["POST /private 201"]}]});
+        let entry = |job: &Job, report: &Value| history_entry(job, report, None, 10, 90, &context, None);
+        assert!(entry(&job, &report)["requests"].is_null());
+        job.options.capture = true;
+        let sample = entry(&job, &report);
+        assert_eq!(sample["ms"], 80);
+        assert_eq!(sample["scenarioMs"], 50);
+        assert_eq!(sample["requests"], 2);
+        assert!(!sample.to_string().contains("/private"));
+        report["trafficTruncated"] = json!(true);
+        assert!(entry(&job, &report)["requests"].is_null());
+    }
+
     fn job_for(scenario: &str, options: RunOptions) -> Job {
         Job { scenario: scenario.into(), row: "r".into(), test: "t".into(), vars: Value::Null, out: PathBuf::new(), options, group: None, continue_on_failure: false, variant: None }
     }
@@ -1849,6 +2054,24 @@ mod tests {
         assert!(!needs_capture(&RunOptions::default(), &[]));
         assert!(needs_capture(&RunOptions { capture: true, ..Default::default() }, &[]));
         assert!(needs_capture(&RunOptions { routes: vec!["r".into()], ..Default::default() }, &[]));
+    }
+
+    #[test]
+    fn a_stopped_driver_without_a_verdict_retains_its_traffic() {
+        let store = Arc::new(AgentStore::new(Default::default()));
+        store.try_start_lab_run(Some("a"), json!({"stopped":true})).unwrap();
+        let slot = LabSlot::new(store, Some("a"));
+        let dir = std::env::temp_dir().join(bh_routes::share::new_uuid());
+        let mut context = RunContext::new(&dir, "plan.yaml");
+        let mut run = argent(&slot, &dir, &[], "plan.yaml", &Value::Null, &dir, Some("a"), None, &mut context, false).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(run["skipped"], 1);
+        assert_eq!(run["passed"], 0);
+        assert_eq!(run["device"], "a");
+        let start = run["startedAt"].as_f64().unwrap();
+        bh_agent::lab_data::attach_requests(&mut run, &[(start, "GET /session 200".into())]);
+        assert_eq!(run["steps"][0]["requests"], json!(["GET /session 200"]));
+        assert_eq!(baseline::classify(&run), None);
     }
 
     #[test]
@@ -1899,11 +2122,13 @@ mod tests {
     fn a_data_set_that_cannot_start_reports_why() {
         let out = std::env::temp_dir().join(format!("bh-unrun-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&out);
-        write_unrun(&out, "binary_range (CodePush): no captured response", 1000);
+        let context = RunContext::new(&out, "test.yaml");
+        write_unrun(&out, "binary_range (CodePush): no captured response", 1000, &context);
         let run: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("run.json")).unwrap()).unwrap();
         assert_eq!(run["ok"], false);
         assert_eq!(run["steps"][0]["status"], "error");
         assert_eq!(run["steps"][0]["reason"], "binary_range (CodePush): no captured response");
+        assert_eq!(run["runContext"], json!(context));
         let _ = std::fs::remove_dir_all(&out);
     }
 }

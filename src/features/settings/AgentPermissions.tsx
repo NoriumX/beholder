@@ -1,7 +1,7 @@
 import { useId, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import {
-  Activity, ChevronRight, Database, Eye, FilePenLine, FlaskConical, Globe, KeyRound,
+  Activity, ChevronRight, Database, Eye, FilePenLine, FlaskConical, Globe, Hand, KeyRound,
   Package, Reply, Route, Search, ShieldAlert, Smartphone, SquareTerminal, Stethoscope,
   type LucideIcon,
 } from "lucide-react";
@@ -17,6 +17,11 @@ const icons: Record<string, LucideIcon> = {
   capture: Activity,
   console: SquareTerminal,
   lab_runs: FlaskConical,
+  lab_act: Hand,
+  lab_impact: Activity,
+  lab_reports: Activity,
+  lab_plan: Eye,
+  lab_propose: FilePenLine,
   lab_edit: FilePenLine,
   database: Database,
   apks: Package,
@@ -82,7 +87,7 @@ function PermissionRow({
           {permission ? (
             <Toggle
               checked={allowed}
-              disabled={busy}
+              disabled={busy || (permission === "lab_act" && !status.permissions.includes("lab_runs"))}
               label={`Allow ${label.toLowerCase()}`}
               onChange={(next) => {
                 if (warning && next) setConfirm(!confirm);

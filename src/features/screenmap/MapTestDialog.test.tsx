@@ -19,6 +19,16 @@ function render(target: string, folder = true, shot = false, path = testPath(sta
 }
 
 describe("map test builder", () => {
+  it("offers a read-only value directly without adding a tap suggestion", () => {
+    const path = testPath(status, "DETAIL");
+    path[1].screen = { ...path[1].screen, readOnlyIds: ["delivery_status"] };
+    const html = render("DETAIL", true, false, path);
+    expect(html).toContain('aria-label="Check delivery_status"');
+    expect(html).not.toContain("No screenshot or testIDs recorded");
+    expect(html.match(/<datalist id="map-test-ids">.*?<\/datalist>/)?.[0]).not.toContain("delivery_status");
+    expect(html).toContain('<option value="delivery_status">Read-only</option>');
+  });
+
   it("distinguishes steps that reuse the same button and requires the next label", () => {
     const path = testPath(status, "HOME");
     path[0].check.equals = "View offers";

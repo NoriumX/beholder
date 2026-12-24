@@ -29,12 +29,21 @@ pub fn catalog() -> &'static [ToolSpec] {
 type ReadPermissions = Box<dyn Fn() -> Vec<String> + Send + Sync>;
 type Execute = Box<dyn Fn(Action, Value) -> Result<Value, String> + Send + Sync>;
 
+fn additional_grant(action: Action) -> Option<&'static str> {
+    match action {
+        Action::LabRepair => Some("lab_reports"),
+        Action::LabSuggest => Some("lab_plan"),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub struct Bridge(OnceLock<(ReadPermissions, Execute)>);
 
 pub fn configured_permissions(mut controls: Vec<String>, lab_runs: bool) -> Vec<String> {
     controls.retain(|name| {
         name != "lab_runs"
+            && (name != "lab_act" || lab_runs)
             && catalog()
                 .iter()
                 .any(|t| t.permission == Some(name.as_str()))
@@ -72,7 +81,11 @@ impl Bridge {
             return (400, json!({"error":error}));
         }
         if let Some(module) = tool.permission {
-            if !self.permissions(false).iter().any(|key| key == module) {
+            let allowed = self.permissions(store.lab_runs_allowed());
+            if let Some(required) = additional_grant(action).filter(|grant| !allowed.iter().any(|key| key == grant)) {
+                return (403, json!({"error":format!("This proposal requires {required} and {module}.")}));
+            }
+            if !allowed.iter().any(|key| key == module) {
                 return (
                     403,
                     json!({"error":format!("The user must allow {module} in [agent].controls in config.toml")}),
@@ -82,9 +95,12 @@ impl Bridge {
         let result = match action {
             Action::Capabilities => {
                 let allowed = self.permissions(store.lab_runs_allowed());
-                let blocked: Vec<_> = catalog()
+                let blocked: Vec<_> = beholder_mcp::catalog()
                     .iter()
                     .filter_map(|t| {
+                        if let Some(required) = t.action.and_then(additional_grant).filter(|grant| !allowed.iter().any(|key| key == grant)) {
+                            return Some((t.name, required));
+                        }
                         t.permission
                             .filter(|p| !allowed.iter().any(|key| key == p))
                             .map(|p| (t.name, p))
@@ -151,6 +167,20 @@ mod tests {
     }
 
     #[test]
+    fn live_input_needs_both_grants_and_exact_arguments() {
+        assert!(configured_permissions(vec!["lab_act".into()],false).is_empty());
+        assert_eq!(configured_permissions(vec!["lab_act".into()],true),["lab_act","lab_runs"]);
+        let tool=beholder_mcp::tool("beholder_act").unwrap();
+        let mut args=json!({"serial":"emulator-5554","pkg":"dev.example","tap":"add","field":"total","before":"1","expect":"2"});
+        assert!(tool.validate(&args).is_ok());
+        args["order"]=json!({"db":"test.db","sql":"invalid"});
+        assert!(tool.validate(&args).is_err());
+        args.as_object_mut().unwrap().remove("order");
+        args.as_object_mut().unwrap().remove("before");
+        assert!(tool.validate(&args).is_err());
+    }
+
+    #[test]
     fn each_control_requires_its_own_grant_before_dispatch() {
         use std::sync::{Arc, Mutex};
         let store = crate::AgentStore::new(crate::AgentLimits::default());
@@ -160,6 +190,7 @@ mod tests {
             move || current.lock().unwrap().clone(),
             |action, _| Ok(json!(format!("{action:?}"))),
         );
+        store.set_lab_runner(|| true, |_| Ok(()));
         let controls = [
             (
                 "emulators",
@@ -192,6 +223,19 @@ mod tests {
                 json!({"serial":"a","name":"a.apk"}),
             ),
             ("doctor", Action::Doctor, json!({})),
+            ("lab_act", Action::Act, json!({"serial":"emulator-5554","pkg":"dev.example","tap":"add","field":"total","before":"1","expect":"2"})),
+            ("lab_reports", Action::LabCoverage, json!({})),
+            ("lab_reports", Action::LabCompare, json!({"caseId":"case"})),
+            ("lab_reports", Action::LabAudit, json!({"caseId":"case"})),
+            ("lab_reports", Action::LabDiagnose, json!({"caseId":"case"})),
+            ("lab_impact", Action::LabImpact, json!({"paths":["src/cart.ts"]})),
+            ("lab_impact", Action::LabRepository, json!({"review":{},"clientLine":1,"serviceLine":2,"strategy":"per-id","retryLimit":1})),
+            ("lab_plan", Action::LabContext, json!({})),
+            ("lab_plan", Action::LabDiscover, json!({"file":"a","revision":"b"})),
+            ("lab_propose", Action::LabSuggest, json!({"file":"a","revision":"b"})),
+            ("lab_plan", Action::LabValidate, json!({"file":"a","revision":"b","name":"c","actions":["step"]})),
+            ("lab_propose", Action::LabPropose, json!({"file":"a","revision":"b","name":"c","actions":["step"]})),
+            ("lab_propose", Action::LabRepair, json!({"caseId":"case"})),
             ("lab_edit", Action::LabTest, json!({"name":"a"})),
             (
                 "lab_edit",
@@ -240,6 +284,13 @@ mod tests {
                 .collect();
             assert_eq!(request().0, 403, "{}", tool.name);
             *grants.lock().unwrap() = vec![module.to_string()];
+            if matches!(action, Action::LabRepair | Action::LabSuggest) {
+                let required = if action == Action::LabRepair { "lab_reports" } else { "lab_plan" };
+                assert_eq!(request().0, 403);
+                let caps = store.bridge.call(&store, "beholder_capabilities", json!({})).1;
+                assert_eq!(caps["blocked"][tool.name], required);
+                grants.lock().unwrap().push(required.into());
+            }
             assert_eq!(request(), (200, json!(format!("{action:?}"))));
             grants.lock().unwrap().clear();
             assert_eq!(request().0, 403);

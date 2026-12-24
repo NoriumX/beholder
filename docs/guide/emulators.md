@@ -2,6 +2,28 @@
 
 The Emulators view manages everything Beholder needs on the device side.
 
+## Compare screens in Live devices {#compare-screens-in-canvas}
+
+Choose **Live devices** next to **Lab** in the App group or in the Lab header. Select **Open Lab** to return to your work. Attach up to four running Android emulators before starting a test in Lab. Start capture for each emulator if you need its network evidence. Select a screen to inspect its latest Lab result and up to 20 observed requests. An exchange on the same device may come from another action. Open the request and check its identifier before attributing it to a step.
+
+Live video prioritizes the selected screen and keeps at most two streams open. Other visible screens use snapshots. Pan a screen out of view to pause its images while Lab and request observations continue. Bring it back to resume.
+
+- In **Freeform**, drag a screen to move it, drag the background to pan and use the wheel to zoom. **Fit to view** recenters the board. **Restore layout** also resets positions.
+- Use **Focus screen** for one device, then press Escape to return. **Grid** and **List** offer fixed layouts.
+- **Snapshots** is the default. **Live video** uses Android screen recording and a local decoder. The inspector counts draws and decoded frames superseded before drawing. Frames lost upstream and time spent waiting for the display are outside these counts. A stalled stream falls back to snapshots. Retry each screen independently.
+- **Detach** stops viewing that emulator. Lab and capture continue independently. A disconnected device keeps its last snapshot, marked offline. Reconnect to start a fresh observation window.
+- **Stop Lab run** in the inspector stops the selected run and its remaining tests after confirmation. The other emulators continue. A new connection, run or job invalidates a pending confirmation.
+
+Live devices is view-only by default. Screens remain in memory while attached. Switching away suspends the viewer, and returning resumes observation. On static screens Android may produce a single frame. The viewer falls back to snapshots when the video stalls.
+
+### Experimental manual taps
+
+To try individual taps on a disposable emulator, set `canvas_taps = true` under `[lab]` in `config.toml`. Set it back to `false` to disable the experiment. Beholder checks this setting again before dispatch. Live video can lag behind the device.
+
+For a dedicated test app, select the device, open **Manual tap** and enter the foreground package and a stable target ID. **Preview target** reads the label through Argent. Review the label and serial before choosing **Send one tap**. This sends real input. It does not verify the business outcome. The preview expires after ten seconds. Selection changes, a disconnected device, focus loss and **Cancel** discard pending approval. An input already dispatched cannot be undone.
+
+Lab runs and mapping take precedence. The viewer requires a recent frame, the same emulator connection and one unchanged clickable target. Use a stable screen because it can still move between the last check and input. Inspect uncertain outcomes before trying again.
+
 ## Your AVDs
 
 Each AVD shows its device profile, API level, image tag, and two badges:

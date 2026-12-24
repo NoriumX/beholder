@@ -171,7 +171,7 @@ fn declared_screens_complete_the_observed_map() {
         version: 2,
         app: "com.test".into(),
         generated_at: 7,
-        screens: vec![Screen { name: "Home".into(), navigator: None, visits: 3, first_seen: 5, last_seen: 9, elements: vec![], unresolved: vec![] }],
+        screens: vec![Screen { name: "Home".into(), navigator: None, visits: 3, first_seen: 5, last_seen: 9, elements: vec![], read_only_ids: Default::default(), unresolved: vec![] }],
         transitions: vec![Transition { from: "Home".into(), to: "Cart".into(), count: 2, declared: false, via: vec![] }],
         sessions: vec![],
     };

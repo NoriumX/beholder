@@ -3,8 +3,8 @@ import { accountFields, accountState, belongsTo, environmentTitle, fromRecipe, g
 import type { LabEnvironment } from "./types";
 
 const env: LabEnvironment = {
-  file: "environments/advisor-qa-mx.toml",
-  app: "com.sfa.advisor",
+  file: "environments/shop-qa-mx.toml",
+  app: "com.example.shop",
   apk: "/apks/a.apk",
   sign_in: ".argent/e2e/sign-in.yaml",
   clear_data: true,
@@ -38,7 +38,7 @@ describe("environment helpers", () => {
   });
 
   it("titles an environment from its file name", () => {
-    expect(environmentTitle(env.file)).toBe("Advisor QA MX");
+    expect(environmentTitle(env.file)).toBe("Shop QA MX");
   });
 
   it("keeps setup incomplete until numeric references are explicitly unlinked", () => {
@@ -71,7 +71,7 @@ describe("environment helpers", () => {
   });
 
   it("matches matrices by environment name", () => {
-    expect(belongsTo({ file: "matrices/a.toml", test: "t", environment: "advisor-qa-mx" }, env)).toBe(true);
+    expect(belongsTo({ file: "matrices/a.toml", test: "t", environment: "shop-qa-mx" }, env)).toBe(true);
     expect(belongsTo({ file: "matrices/a.toml", test: "t" }, env)).toBe(false);
   });
 
@@ -82,7 +82,7 @@ describe("environment helpers", () => {
   });
 
   it("names a scenario after its test without clashing", () => {
-    expect(scenarioName(".argent/e2e/advisor/create-order.yaml", [])).toBe("create-order");
+    expect(scenarioName(".argent/e2e/shop/create-order.yaml", [])).toBe("create-order");
     expect(scenarioName(".argent/e2e/test1.yaml", ["test1", "test1-2"])).toBe("test1-3");
   });
 

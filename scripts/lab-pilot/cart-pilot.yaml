@@ -1,0 +1,6 @@
+name: Add a second item
+mode: regression
+before: {text.total: "Cart 1 / 50"}
+steps:
+  - tap: two
+expect: {text.total: "Cart 2 / 100"}

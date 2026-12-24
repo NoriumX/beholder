@@ -412,7 +412,7 @@ fn add_recomputes_new_screens_and_taps_against_the_base() {
 #[test]
 fn add_counts_screens_that_were_only_declared_as_new() {
     let mut declared = empty("com.test.app");
-    declared.screens.push(Screen { name: "A".into(), navigator: Some("Nav".into()), visits: 0, first_seen: 0, last_seen: 0, elements: vec![], unresolved: vec![] });
+    declared.screens.push(Screen { name: "A".into(), navigator: Some("Nav".into()), visits: 0, first_seen: 0, last_seen: 0, elements: vec![], read_only_ids: Default::default(), unresolved: vec![] });
     let added = add(declared, first_session());
     assert_eq!(added.sessions[0].new_screens, 2);
     assert_eq!(screen(&added, "A").navigator.as_deref(), Some("Nav"));
@@ -501,8 +501,8 @@ fn steps_follow_taps_and_automatic_hops_from_the_entry_screen() {
 #[test]
 fn steps_omit_screens_that_no_seen_transition_reaches() {
     let mut map = walk(&[("HOME", None), ("LIST", Some("btn_list"))]);
-    map.screens.push(Screen { name: "ORPHAN".into(), navigator: None, visits: 1, first_seen: 90_000, last_seen: 90_000, elements: vec![], unresolved: vec![] });
-    map.screens.push(Screen { name: "DECLARED".into(), navigator: None, visits: 0, first_seen: 0, last_seen: 0, elements: vec![], unresolved: vec![] });
+    map.screens.push(Screen { name: "ORPHAN".into(), navigator: None, visits: 1, first_seen: 90_000, last_seen: 90_000, elements: vec![], read_only_ids: Default::default(), unresolved: vec![] });
+    map.screens.push(Screen { name: "DECLARED".into(), navigator: None, visits: 0, first_seen: 0, last_seen: 0, elements: vec![], read_only_ids: Default::default(), unresolved: vec![] });
     map.transitions.push(Transition { from: "HOME".into(), to: "DECLARED".into(), count: 0, declared: true, via: vec![] });
     map.screens.sort_by(|a, b| a.name.cmp(&b.name));
     let result = steps(&map);
@@ -731,6 +731,52 @@ fn known_map() -> ScreenMap {
         screen_at(300.0, "HOME"),
         snapshot_at(400.0, &["open_cart", "profile"]),
     ])
+}
+
+#[test]
+fn snapshot_preserves_read_only_ids_without_creating_tap_targets() {
+    let dump = ui::parse_dump(r#"<node package="com.test.app" bounds="[0,0][300,600]">
+        <node resource-id="status" text="Private value" bounds="[0,30][300,80]"/>
+        <node resource-id="status" bounds="[0,80][300,100]"/>
+        <node content-desc="Hidden description" bounds="[0,120][300,140]"/>
+        <node resource-id="android:id/title" bounds="[0,0][300,20]"/>
+        <node resource-id="submit" clickable="true" bounds="[0,150][300,250]"/>
+    </node>"#).unwrap();
+    let shown = ui::seen(&dump);
+    let map = run(&[screen_at(100.0, "REVIEW"), Event::Snapshot { time: 200.0, elements: shown.clone() }]);
+    let value = serde_json::to_value(&map).unwrap();
+    assert_eq!(value["screens"][0]["readOnlyIds"], serde_json::json!(["status"]));
+    assert!(!value.to_string().contains("Private value"));
+    assert!(!value.to_string().contains("Hidden description"));
+    assert_eq!(screen(&map, "REVIEW").elements.len(), 1);
+    assert_eq!(recognize(&map, &shown), None);
+    let stored: ScreenMap = serde_json::from_value(value).unwrap();
+    let combined = merge(stored, run(&[screen_at(300.0, "REVIEW"), snapshot_at(400.0, &["status"])]));
+    assert!(serde_json::to_value(&combined).unwrap()["screens"][0].get("readOnlyIds").is_none());
+    assert_eq!(screen(&combined, "REVIEW").elements.len(), 2);
+}
+
+#[test]
+fn shared_controls_do_not_identify_a_guided_stage() {
+    let mut known = known_map();
+    let mut next = screen(&known, "CART").clone();
+    next.name = "REVIEW".into();
+    next.elements.retain(|element| element.id != "promo");
+    known.screens.push(next);
+    let mut shown = vec![seen("checkout", Kind::TestId), seen("back", Kind::TestId)];
+    assert_eq!(recognize(&known, &shown), None);
+    known.screens.reverse();
+    assert_eq!(recognize(&known, &shown), None);
+    let events = [
+        snapshot_at(1000.0, &["checkout", "back"]),
+        tap_at(1500.0, "checkout"),
+        screen_at(2000.0, "REVIEW"),
+        snapshot_at(2500.0, &["checkout", "back"]),
+    ];
+    let map = observe_known(&events, "com.test.app", &info(5000), Some(&known));
+    assert_eq!(taps(&map, "REVIEW", "checkout"), 0);
+    shown.push(seen("promo", Kind::TestId));
+    assert_eq!(recognize(&known, &shown).as_deref(), Some("CART"));
 }
 
 #[test]

@@ -19,6 +19,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 bh-core = { workspace = true }
+bh-engine = { workspace = true }
 bh-ca = { workspace = true }
 bh-device = { workspace = true }
 bh-proxy = { workspace = true }

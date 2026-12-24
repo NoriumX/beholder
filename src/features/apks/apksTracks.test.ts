@@ -9,7 +9,7 @@ import {
 
 function entry(partial: Partial<ApkEntry>): ApkEntry {
   return {
-    name: "advisor-v0.0.4-QA-build-4-release.apk",
+    name: "shop-v0.0.4-QA-build-4-release.apk",
     url: "https://example.dev/a.apk",
     version: "0.0.4",
     env: "QA",

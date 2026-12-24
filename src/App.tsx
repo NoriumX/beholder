@@ -14,6 +14,7 @@ import {
   Waves,
   Waypoints,
   FlaskConical,
+  LayoutGrid,
   ListTree,
   X,
 } from "lucide-react";
@@ -73,12 +74,16 @@ const views = {
   console: deferredView(() => import("./features/console/ConsoleView").then((m) => ({ default: m.ConsoleView }))),
   screenmap: deferredView(() => import("./features/screenmap/ScreenMapView").then((m) => ({ default: m.ScreenMapView }))),
   lab: deferredView(() => import("./features/lab/LabView").then((m) => ({ default: m.LabView }))),
+  canvas: deferredView(() => import("./features/canvas/CanvasView").then((m) => ({ default: m.CanvasView }))),
   uitree: deferredView(() => import("./features/uitree/UiTreeView").then((m) => ({ default: m.UiTreeView }))),
   settings: deferredView(() => import("./features/settings/SettingsView").then((m) => ({ default: m.SettingsView }))),
 };
 
 const SettingsView = views.settings.component;
 const DatabaseView = views.database.component;
+const CanvasView = views.canvas.component;
+const LabView = views.lab.component;
+const ScreenMapView = views.screenmap.component;
 const loading = <div role="status" className="p-5 text-[12px] text-muted">Loading…</div>;
 
 const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeof Waves }[] }[] = [
@@ -106,6 +111,7 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
     items: [
       { id: "screenmap", label: "Screen map", icon: Waypoints },
       { id: "lab", label: "Lab", icon: FlaskConical },
+      { id: "canvas", label: "Live devices", icon: LayoutGrid },
       { id: "uitree", label: "UI tree", icon: ListTree },
     ],
   },
@@ -114,10 +120,16 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
 export default function App() {
   const activeView = useTraffic((s) => s.activeView);
   const displayed = useDeferredValue(activeView);
-  const ActiveView = displayed === "requests" || displayed === "database" ? null : views[displayed].component;
+  const ActiveView = displayed === "requests" || displayed === "database" || displayed === "canvas" || displayed === "lab" || displayed === "screenmap" ? null : views[displayed].component;
   const [databaseOpened, setDatabaseOpened] = useState(false);
+  const [mapOpened, setMapOpened] = useState(false);
+  const [canvasOpened, setCanvasOpened] = useState(false);
+  const [labOpened, setLabOpened] = useState(false);
   useEffect(() => {
     if (displayed === "database") setDatabaseOpened(true);
+    if (displayed === "screenmap") setMapOpened(true);
+    if (displayed === "canvas") setCanvasOpened(true);
+    if (displayed === "lab") setLabOpened(true);
   }, [displayed]);
   const setActiveView = useTraffic((s) => s.setActiveView);
   const ingest = useTraffic((s) => s.ingest);
@@ -409,7 +421,28 @@ export default function App() {
                 </div>
               </Activity>
             )}
-            {displayed !== "database" && <div key={displayed} className="anim-view-enter min-h-0 flex-1">
+            {(labOpened || displayed === "lab") && (
+              <Activity mode={displayed === "lab" ? "visible" : "hidden"}>
+                <div className="anim-view-enter min-h-0 flex-1">
+                  <LabView />
+                </div>
+              </Activity>
+            )}
+            {(canvasOpened || displayed === "canvas") && (
+              <Activity mode={displayed === "canvas" ? "visible" : "hidden"}>
+                <div className="anim-view-enter min-h-0 flex-1">
+                  <CanvasView />
+                </div>
+              </Activity>
+            )}
+            {(mapOpened || displayed === "screenmap") && (
+              <Activity mode={displayed === "screenmap" ? "visible" : "hidden"}>
+                <div className="anim-view-enter min-h-0 flex-1">
+                  <ScreenMapView />
+                </div>
+              </Activity>
+            )}
+            {(displayed === "requests" || ActiveView) && <div key={displayed} className="anim-view-enter min-h-0 flex-1">
               {displayed === "requests" && (
                 <RequestsView
                   filters={filters}

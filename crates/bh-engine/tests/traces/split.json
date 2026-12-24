@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "plan": {
+    "name": "Increment the cart",
+    "mode": "regression",
+    "deadlineMs": 3000,
+    "before": { "quantity": 1, "total": 50 },
+    "steps": [{ "action": { "tap": "add" } }],
+    "expect": { "quantity": 2, "total": 100 }
+  },
+  "initial": { "quantity": 1, "total": 50 },
+  "attempts": [{
+    "atMs": 100,
+    "action": { "tap": "add" },
+    "ack": "confirmed",
+    "observations": [
+      { "atMs": 120, "facts": { "quantity": 2, "total": 50 } },
+      { "atMs": 160, "facts": { "quantity": 1, "total": 100 } }
+    ]
+  }],
+  "complete": true
+}

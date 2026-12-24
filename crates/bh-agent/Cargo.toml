@@ -6,11 +6,13 @@ edition = "2021"
 [dependencies]
 beholder-mcp = { path = "../beholder-mcp" }
 bh-core = { workspace = true }
+bh-engine = { workspace = true }
 bh-console = { workspace = true }
 bh-db = { workspace = true }
 bh-screenmap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = "0.10"
 toml = "1.1.4"
 toml_edit = "0.25"
 tokio = { workspace = true }
