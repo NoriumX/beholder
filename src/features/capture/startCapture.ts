@@ -34,3 +34,23 @@ export async function stopCapture(serial?: string): Promise<void> {
     await refreshDeviceSessions();
   }
 }
+
+type Captured = Pick<DeviceTab, "serial" | "session">;
+
+export async function stopTab({ serial, session }: Captured): Promise<void> {
+  if (!session) return;
+  await stopCapture(session.serial);
+  if (serial == null) useTraffic.getState().setTarget(null, null, "emulator");
+  else if (serial !== session.serial) await invoke("clear_stale_proxies");
+}
+
+export async function restartTab(tab: Captured): Promise<void> {
+  const { serial, session } = tab;
+  if (!serial || !session) return;
+  if (serial === session.serial) {
+    await startCapture(serial, "capture_restart");
+    return;
+  }
+  await stopTab(tab);
+  await startCapture(serial);
+}

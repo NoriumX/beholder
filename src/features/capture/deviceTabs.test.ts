@@ -44,6 +44,15 @@ describe("deviceTabs", () => {
     expect(out.map((t) => [t.id, t.session?.device ?? null])).toEqual([["Pixel_10", null], ["Pixel_9", "Pixel_9"]]);
   });
 
+  it("does not point a closed emulator at the port another one took", () => {
+    const reused = { devices: [emulator("emulator-5554")], avds: [avd("Pixel_10", "emulator-5554")] };
+    const captured = tabs({ ...reused, sessions: [session("emulator-5554", "Pixel_9")], target: pixel });
+    expect(captured.map((t) => [t.id, t.serial])).toEqual([["Pixel_10", "emulator-5554"], ["Pixel_9", null]]);
+    expect(nextTarget(captured, pixel)).toMatchObject({ id: "Pixel_9", serial: null });
+    const chosen = tabs({ ...reused, target: { ...pixel, chosenAt: 20 } });
+    expect(chosen.map((t) => [t.id, t.serial])).toEqual([["Pixel_10", "emulator-5554"], ["Pixel_9", null]]);
+  });
+
   it("shows the chosen emulator while it starts and drops it once it is closed", () => {
     expect(tabs({ target: { ...pixel, serial: null } }).map((t) => [t.id, t.serial])).toEqual([["Pixel_9", null]]);
     expect(tabs({ target: { ...pixel, chosenAt: 20 } })).toHaveLength(1);

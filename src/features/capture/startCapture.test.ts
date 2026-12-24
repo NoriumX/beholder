@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { DeviceSession } from "../../queries/deviceSessions";
 
 const calls: { command: string; args: Record<string, unknown> }[] = [];
 let failCommand: string | null = null;
@@ -12,7 +13,7 @@ vi.mock("../../lib/tauri", () => ({
 
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 
-const { captureTab, startCapture, stopCapture } = await import("./startCapture");
+const { captureTab, restartTab, startCapture, stopCapture, stopTab } = await import("./startCapture");
 const { useTraffic } = await import("../../store/traffic");
 const { useDeviceWizard } = await import("../devices/store");
 const { queryClient } = await import("../../lib/query");
@@ -76,5 +77,36 @@ describe("the list of sessions", () => {
     failCommand = "capture_stop";
     await expect(stopCapture("R5CT91")).rejects.toThrow("adb offline");
     expect(stale()).toBe(true);
+  });
+});
+
+describe("a captured emulator that is no longer on its port", () => {
+  const session = { serial: "emulator-5554" } as DeviceSession;
+
+  it("stops the capture where it was opened and frees the device from its proxy", async () => {
+    await stopTab({ serial: "emulator-5556", session });
+    expect(calls).toEqual([
+      { command: "capture_stop", args: { serial: "emulator-5554" } },
+      { command: "clear_stale_proxies", args: undefined },
+    ]);
+  });
+
+  it("restarts on the port the emulator uses now", async () => {
+    await restartTab({ serial: "emulator-5556", session });
+    expect(calls.map((c) => [c.command, c.args?.serial])).toEqual([
+      ["capture_stop", "emulator-5554"],
+      ["clear_stale_proxies", undefined],
+      ["capture_start", "emulator-5556"],
+    ]);
+    calls.length = 0;
+    await restartTab({ serial: "emulator-5554", session });
+    expect(calls.map((c) => c.command)).toEqual(["capture_restart"]);
+  });
+
+  it("lets go of a closed emulator once its capture ends", async () => {
+    useTraffic.getState().setTarget(null, "Pixel_9", "emulator");
+    await stopTab({ serial: null, session });
+    expect(calls.map((c) => c.command)).toEqual(["capture_stop"]);
+    expect(useTraffic.getState().targetAvd).toBeNull();
   });
 });

@@ -47,16 +47,18 @@ export function deviceTabs(
     const avd = avds.find((a) => a.serial === serial)?.name ?? (serial === target.serial ? target.avd : null);
     return { id: avd ?? serial, serial, avd, name: spaced(avd) ?? device.model ?? serial, kind: "emulator", session: sessionOf(sessions, serial, avd) };
   });
+  const online = new Set(tabs.map((tab) => tab.serial));
+  const free = (serial: string | null) => (online.has(serial) ? null : serial);
   for (const session of sessions) {
     if (tabs.some((tab) => tab.session === session)) continue;
     const { serial, device } = session;
     const emulator = serial.startsWith("emulator-");
-    tabs.push({ id: device, serial, avd: emulator && device !== serial ? device : null, name: spaced(device) ?? device, kind: emulator ? "emulator" : "device", session });
+    tabs.push({ id: device, serial: free(serial), avd: emulator && device !== serial ? device : null, name: spaced(device) ?? device, kind: emulator ? "emulator" : "device", session });
   }
   const opening = target.serial == null ? target.avd != null : readAt <= target.chosenAt;
   if (opening && !tabs.some((tab) => isTarget(tab, target))) {
     const id = target.avd ?? target.serial;
-    if (id) tabs.push({ id, serial: target.serial, avd: target.avd, name: spaced(target.avd) ?? target.name ?? id, kind: target.kind ?? "emulator", session: null });
+    if (id) tabs.push({ id, serial: free(target.serial), avd: target.avd, name: spaced(target.avd) ?? target.name ?? id, kind: target.kind ?? "emulator", session: null });
   }
   return tabs;
 }

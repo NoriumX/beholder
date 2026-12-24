@@ -6,11 +6,11 @@ import { qError } from "../../lib/query";
 import { useAdbDevicesQuery, useInvalidateDevices } from "../../queries/devices";
 import { useAvdsQuery, useInvalidateEmulators } from "../../queries/emulators";
 import { buildTargetItems } from "./targetItems";
-import { canMix, hasTabs, nextTarget } from "./deviceTabs";
+import { canMix, hasTabs, nextTarget, type DeviceTab } from "./deviceTabs";
 import { DeviceStrip } from "./DeviceStrip";
 import { chooseTab, useDeviceTabs } from "./useDeviceTabs";
 import { MappingControl } from "../screenmap/MappingControl";
-import { captureTab, startCapture, stopCapture } from "./startCapture";
+import { captureTab, restartTab, stopTab } from "./startCapture";
 import { useDeviceWizard } from "../devices/store";
 import { useCaptureHealthQuery, type CaptureCheckT } from "../../queries/captureHealth";
 import { useMocks } from "../../queries/mocks";
@@ -82,21 +82,21 @@ export function CommandBar() {
     }
   }
 
-  async function change(serial: string, work: () => Promise<unknown>) {
-    setBusy((list) => [...list, serial]);
+  async function change({ id }: DeviceTab, work: () => Promise<unknown>) {
+    setBusy((list) => [...list, id]);
     setError(null);
     try {
       await work();
     } catch (e) {
       setError(String(e));
     } finally {
-      setBusy((list) => list.filter((s) => s !== serial));
+      setBusy((list) => list.filter((s) => s !== id));
     }
   }
 
-  const restart = (serial: string) => change(serial, async () => {
-    await startCapture(serial, "capture_restart");
-    if (!sessions.some((s) => s.capturing && s.serial !== serial)) useTraffic.getState().clear();
+  const restart = (tab: DeviceTab) => change(tab, async () => {
+    await restartTab(tab);
+    if (!sessions.some((s) => s.capturing && s !== tab.session)) useTraffic.getState().clear();
   });
 
   const addItems = buildTargetItems({
@@ -152,9 +152,9 @@ export function CommandBar() {
           <CaptureControl
             session={session}
             ready={shown.serial != null}
-            busy={shown.serial != null && busy.includes(shown.serial)}
-            onStart={() => shown.serial && void change(shown.serial, () => captureTab(shown))}
-            onStop={() => shown.serial && void change(shown.serial, () => stopCapture(shown.serial ?? ""))}
+            busy={busy.includes(shown.id)}
+            onStart={() => void change(shown, () => captureTab(shown))}
+            onStop={() => void change(shown, () => stopTab(shown))}
           />
         ) : (
           (!hasTabs(view) || showsAll) && <NowCapturing count={sessions.filter((s) => s.capturing).length} />
@@ -164,14 +164,14 @@ export function CommandBar() {
 
         <div className="flex min-w-0 shrink-0 items-center gap-0.5">
           <MappingControl compact />
-          {capturing && (
+          {shown && capturing && (
             <CaptureDoctor
               summary={summary.text}
               tone={summary.tone}
               checks={checks}
-              busy={busy.includes(capturing.serial)}
-              locked={capturing.testing}
-              onRestart={() => void restart(capturing.serial)}
+              busy={busy.includes(shown.id)}
+              locked={capturing.testing ? "A Lab test is using this capture" : shown.serial ? null : "This device is not connected"}
+              onRestart={() => void restart(shown)}
             />
           )}
           <SharedChip />
@@ -353,7 +353,7 @@ function CaptureDoctor({ summary, tone, checks, busy, locked, onRestart }: {
   tone: HealthTone;
   checks: CaptureCheckT[];
   busy: boolean;
-  locked: boolean;
+  locked: string | null;
   onRestart: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -392,8 +392,8 @@ function CaptureDoctor({ summary, tone, checks, busy, locked, onRestart }: {
             variant="danger"
             icon={RotateCcw}
             className="mt-1 w-full"
-            disabled={busy || locked}
-            title={locked ? "A Lab test is using this capture" : "Restart capture"}
+            disabled={busy || locked != null}
+            title={locked ?? "Restart capture"}
             onClick={() => {
               setOpen(false);
               onRestart();
