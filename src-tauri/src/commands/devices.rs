@@ -174,7 +174,7 @@ pub async fn emulator_launch_slots() -> usize {
 pub async fn launch_avd(app: tauri::AppHandle, name: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         let sdk = RealSdkRunner::discover().map_err(|e| e.to_string())?;
-        launch_emulator_detached(&sdk, &name, emulator_gpu(&app)?).map_err(|e| e.to_string())
+        launch_emulator_detached(&sdk, &name, emulator_gpu(&app)?).map(drop).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

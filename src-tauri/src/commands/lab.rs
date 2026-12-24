@@ -1636,9 +1636,10 @@ fn emulator_serial(runner: &Arc<RealRunner>, avd: &str) -> Option<String> {
 }
 
 fn boot_avd(app: &tauri::AppHandle, stopped: &dyn Fn() -> bool, runner: &Arc<RealRunner>, avd: &str) -> Result<String, String> {
+    let mut launch = None;
     if emulator_serial(runner, avd).is_none() {
         let sdk = RealSdkRunner::discover().map_err(|e| e.to_string())?;
-        bh_device::launch_emulator_detached(&sdk, avd, super::devices::emulator_gpu(app)?).map_err(|e| e.to_string())?;
+        launch = Some(bh_device::launch_emulator_detached(&sdk, avd, super::devices::emulator_gpu(app)?).map_err(|e| e.to_string())?);
     }
     let start = std::time::Instant::now();
     loop {
@@ -1649,6 +1650,9 @@ fn boot_avd(app: &tauri::AppHandle, stopped: &dyn Fn() -> bool, runner: &Arc<Rea
             if bh_device::AdbDevice::new(runner.as_ref(), &serial).boot_completed().unwrap_or(false) {
                 return Ok(serial);
             }
+        }
+        if let Some(reason) = launch.as_ref().and_then(bh_device::EmulatorLaunch::failure) {
+            return Err(format!("{avd} closed while it was starting: {reason}"));
         }
         if start.elapsed() >= std::time::Duration::from_secs(240) {
             return Err(format!("{avd} did not finish booting within 4 minutes"));

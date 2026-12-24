@@ -5,6 +5,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::Stdio;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SdkTool {
@@ -439,11 +440,54 @@ fn emulator_command(runner: &RealSdkRunner, avd_name: &str, gpu: Option<&str>) -
     cmd
 }
 
-pub fn launch_emulator_detached(runner: &RealSdkRunner, avd_name: &str, gpu: Option<&str>) -> Result<(), DeviceError> {
-    let mut cmd = emulator_command(runner, avd_name, gpu);
-    spawn_reaped(&mut cmd)
-        .map_err(|e| DeviceError::Other(format!("failed to launch emulator: {e}")))?;
-    Ok(())
+pub struct EmulatorLaunch {
+    alive: Receiver<()>,
+    log: PathBuf,
+}
+
+impl EmulatorLaunch {
+    fn start(cmd: &mut Command) -> std::io::Result<Self> {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let log = std::env::temp_dir().join(format!("beholder-emulator-{}-{nanos}.log", std::process::id()));
+        let file = std::fs::File::create_new(&log)?;
+        let spawned = file.try_clone().and_then(|out| spawn_reaped(cmd.stdout(out).stderr(file)));
+        match spawned {
+            Ok((_, alive)) => Ok(Self { alive, log }),
+            Err(error) => {
+                let _ = std::fs::remove_file(&log);
+                Err(error)
+            }
+        }
+    }
+
+    pub fn failure(&self) -> Option<String> {
+        if !matches!(self.alive.try_recv(), Err(TryRecvError::Disconnected)) {
+            return None;
+        }
+        let said = std::fs::read(&self.log).unwrap_or_default();
+        exit_reason(&String::from_utf8_lossy(&said))
+    }
+}
+
+impl Drop for EmulatorLaunch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.log);
+    }
+}
+
+fn exit_reason(said: &str) -> Option<String> {
+    if said.contains("multiple emulators with the same AVD") {
+        return None;
+    }
+    let lines: Vec<&str> = said.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let first = |levels: &[&str]| lines.iter().find(|l| levels.iter().any(|level| l.starts_with(level)));
+    let line = first(&["FATAL", "PANIC"]).or_else(|| first(&["ERROR"])).or(lines.last());
+    Some(line.map_or("it gave no reason", |l| l.split_once('|').map_or(*l, |(_, text)| text.trim())).to_string())
+}
+
+pub fn launch_emulator_detached(runner: &RealSdkRunner, avd_name: &str, gpu: Option<&str>) -> Result<EmulatorLaunch, DeviceError> {
+    EmulatorLaunch::start(&mut emulator_command(runner, avd_name, gpu))
+        .map_err(|e| DeviceError::Other(format!("failed to launch emulator: {e}")))
 }
 
 fn temporary_args(port: u16, instance: &str) -> [String; 6] {
@@ -463,13 +507,15 @@ pub fn launch_temporary_emulator(
         .map_err(|e| DeviceError::Other(format!("failed to launch emulator: {e}")))
 }
 
-fn spawn_reaped(cmd: &mut Command) -> std::io::Result<u32> {
+fn spawn_reaped(cmd: &mut Command) -> std::io::Result<(u32, Receiver<()>)> {
     let mut child = cmd.spawn()?;
     let pid = child.id();
+    let (running, alive) = channel();
     std::thread::spawn(move || {
         let _ = child.wait();
+        drop(running);
     });
-    Ok(pid)
+    Ok((pid, alive))
 }
 
 pub fn find_aapt(sdk_root: &Path) -> Option<PathBuf> {
@@ -736,12 +782,39 @@ mod tests {
     fn a_launched_process_that_exits_is_reaped() {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "exit 0"]);
-        let pid = spawn_reaped(&mut cmd).unwrap();
+        let (pid, _alive) = spawn_reaped(&mut cmd).unwrap();
         let start = std::time::Instant::now();
         while start.elapsed() < std::time::Duration::from_secs(3) && !process_state(pid).is_empty() {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(process_state(pid), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_emulator_that_dies_says_why_and_one_that_runs_does_not() {
+        let launch = |script: &str| EmulatorLaunch::start(Command::new("sh").args(["-c", script])).unwrap();
+        let dead = launch("echo 'INFO         | starting'; echo 'ERROR        | Not enough space' >&2; exit 1");
+        let running = launch("exec sleep 5");
+        let start = std::time::Instant::now();
+        while dead.failure().is_none() && start.elapsed() < std::time::Duration::from_secs(3) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(dead.failure().as_deref(), Some("Not enough space"));
+        assert_eq!(running.failure(), None);
+        let log = dead.log.clone();
+        assert!(log.is_file());
+        drop(dead);
+        assert!(!log.exists());
+    }
+
+    #[test]
+    fn the_reason_is_the_worst_line_and_an_open_emulator_is_not_a_failure() {
+        assert_eq!(exit_reason("INFO | a\nERROR | b\nERROR | c\nFATAL | d\n").as_deref(), Some("d"));
+        assert_eq!(exit_reason("INFO | a\nERROR | b\nERROR | c\n").as_deref(), Some("b"));
+        assert_eq!(exit_reason("INFO | a\nbye\n\n").as_deref(), Some("bye"));
+        assert_eq!(exit_reason("").as_deref(), Some("it gave no reason"));
+        assert_eq!(exit_reason("ERROR | Running multiple emulators with the same AVD is an experimental feature."), None);
     }
 
     #[test]
