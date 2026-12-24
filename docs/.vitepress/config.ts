@@ -36,7 +36,6 @@ export default defineConfig({
             { text: "Getting started", link: "/guide/getting-started" },
             { text: "Capturing traffic", link: "/guide/capture" },
             { text: "Local routes", link: "/guide/routes" },
-            { text: "Test data", link: "/guide/data" },
             { text: "Databases", link: "/guide/databases" },
             { text: "Screen map", link: "/guide/screen-map" },
             { text: "Agent bridge", link: "/guide/agent-bridge" },

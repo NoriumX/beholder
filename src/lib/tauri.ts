@@ -3,7 +3,6 @@ import type { AvdInfo } from "../store/types";
 import type { LabRunning, LabTest } from "../features/lab/types";
 import type { CatalogAction, CatalogModule, CatalogScenario } from "../features/lab/catalog";
 import type { MapTestStep } from "../features/screenmap/testPath";
-import { DATA_COMMANDS, mockData } from "../features/data/mock";
 
 export const isTauri =
   typeof window !== "undefined" &&
@@ -205,7 +204,6 @@ function mockLab() {
 
 async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (ROUTE_MOCK_COMMANDS.includes(cmd)) return routesMock.invoke(cmd, args) as Promise<T>;
-  if (DATA_COMMANDS.includes(cmd)) return mockData(cmd, args) as T;
   switch (cmd) {
     case "capture_start":
     case "capture_restart":

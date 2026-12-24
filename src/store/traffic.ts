@@ -22,7 +22,6 @@ export type View =
   | "database"
   | "screenmap"
   | "lab"
-  | "data"
   | "canvas"
   | "uitree";
 

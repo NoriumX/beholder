@@ -178,7 +178,6 @@ async fn start_capture(
         }
     };
     if let Some(previous) = previous_serial {
-        state.host_stats.data.clear();
         let ports: Vec<u16> = previous_port.into_iter().chain(Some(metro_cfg.port)).collect();
         bh_capture::proxy_restore::release_device_ports(runner.as_ref(), Some(&dir), &previous, &ports);
     }
@@ -219,7 +218,6 @@ async fn start_capture(
         Err(e) => {
             handle.stop().await;
             *state.active_serial.lock().await = None;
-            state.host_stats.data.clear();
             if let Some(agent) = app.try_state::<crate::state::AgentState>() {
                 agent.store.set_capture(false);
             }
@@ -313,7 +311,6 @@ pub async fn capture_stop(
 
 async fn stop_capture(state: &AppState, app: &tauri::AppHandle) -> Result<(), String> {
     stop_mapping(state, app).await;
-    state.host_stats.data.clear();
     *state.capture_package.lock().await = None;
     state.stop_guardian().await;
     if let Some(metro_task) = state.metro_task.lock().await.take() {

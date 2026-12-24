@@ -15,7 +15,6 @@ import {
   Waypoints,
   FlaskConical,
   LayoutGrid,
-  Layers,
   ListTree,
   X,
 } from "lucide-react";
@@ -39,7 +38,6 @@ import { useRoutes } from "./features/routes/store";
 import { ConnectWizard } from "./features/routes/ConnectWizard";
 import { refreshShare } from "./features/routes/shareStore";
 import { useRefreshRoutesOnCapture } from "./queries/routes";
-import { useDataInUse } from "./queries/data";
 import {
   isAgentClientActive,
   type AgentConnections,
@@ -75,7 +73,6 @@ const views = {
   database: deferredView(() => import("./features/database/DatabasesView").then((m) => ({ default: m.DatabasesView }))),
   console: deferredView(() => import("./features/console/ConsoleView").then((m) => ({ default: m.ConsoleView }))),
   screenmap: deferredView(() => import("./features/screenmap/ScreenMapView").then((m) => ({ default: m.ScreenMapView }))),
-  data: deferredView(() => import("./features/data/DataView").then((m) => ({ default: m.DataView }))),
   lab: deferredView(() => import("./features/lab/LabView").then((m) => ({ default: m.LabView }))),
   canvas: deferredView(() => import("./features/canvas/CanvasView").then((m) => ({ default: m.CanvasView }))),
   uitree: deferredView(() => import("./features/uitree/UiTreeView").then((m) => ({ default: m.UiTreeView }))),
@@ -113,7 +110,6 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
     label: "App",
     items: [
       { id: "screenmap", label: "Screen map", icon: Waypoints },
-      { id: "data", label: "Data", icon: Layers },
       { id: "lab", label: "Lab", icon: FlaskConical },
       { id: "canvas", label: "Live devices", icon: LayoutGrid },
       { id: "uitree", label: "UI tree", icon: ListTree },
@@ -129,8 +125,6 @@ export default function App() {
   const [mapOpened, setMapOpened] = useState(false);
   const [canvasOpened, setCanvasOpened] = useState(false);
   const [labOpened, setLabOpened] = useState(false);
-  const captureOn = useTraffic((s) => s.captureOn);
-  const dataInUse = useDataInUse().data != null && captureOn;
   useEffect(() => {
     if (displayed === "database") setDatabaseOpened(true);
     if (displayed === "screenmap") setMapOpened(true);
@@ -340,9 +334,7 @@ export default function App() {
             {NAV_GROUPS.map((group, gi) => (
               <div key={group.label} className="flex shrink-0 flex-col items-center gap-1">
                 {gi > 0 && <span aria-hidden="true" className="my-1.5 h-px w-[18px] bg-line" />}
-                {group.items.map(({ id, label: name, icon: Icon }) => {
-                  const marked = id === "data" && dataInUse;
-                  const label = marked ? `${name}, in use` : name;
+                {group.items.map(({ id, label, icon: Icon }) => {
                   const shortcut = VIEW_SHORTCUTS.find((s) => s.view === id)?.digit;
                   const active = activeView === id;
                   return (
@@ -371,7 +363,6 @@ export default function App() {
                           />
                         )}
                         <Icon size={18} strokeWidth={1.75} />
-                        {marked && <span aria-hidden="true" className="absolute right-[7px] top-[7px] h-1.5 w-1.5 rounded-full bg-accent" />}
                       </button>
                     </Tooltip>
                   );

@@ -117,14 +117,10 @@ impl Mock {
         self.then.iter().try_for_each(|r| check_reply(r.status, &r.body).map_err(|e| format!("then: {e}")))
     }
 
-    pub(crate) fn names(&self, method: &str, host: &str, path: &str) -> bool {
-        self.method.eq_ignore_ascii_case(method)
-            && self.host.as_deref().is_none_or(|h| crate::host_matches(h, host))
-            && crate::guard::path_matches(&self.path.to_ascii_lowercase(), &path.to_ascii_lowercase())
-    }
-
     fn matches(&self, ask: &Ask) -> bool {
-        self.names(ask.method, ask.host, ask.path)
+        self.method.eq_ignore_ascii_case(ask.method)
+            && self.host.as_deref().is_none_or(|h| crate::host_matches(h, ask.host))
+            && crate::guard::path_matches(&self.path.to_ascii_lowercase(), &ask.path.to_ascii_lowercase())
             && self.query.iter().all(|(k, v)| form_urlencoded::parse(ask.query.as_bytes()).any(|(name, value)| name == k.as_str() && value == v.as_str()))
             && self.body_contains.as_deref().is_none_or(|needle| ask.body.windows(needle.len()).any(|window| window == needle.as_bytes()))
     }

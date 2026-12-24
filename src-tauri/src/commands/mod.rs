@@ -7,7 +7,6 @@ pub mod config;
 pub mod console;
 pub mod controls;
 pub mod crawl;
-pub mod data;
 pub mod db;
 pub mod devices;
 pub mod doctor;
