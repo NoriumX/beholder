@@ -1,5 +1,5 @@
 use crate::store::{AgentStore, ReqQuery, StatusFilter};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 fn text(value: &Value) -> Option<String> {
     match value {
@@ -69,6 +69,7 @@ pub fn attach_traffic(store: &AgentStore, run: &mut Value, serial: Option<&str>,
     let options = store.screenmap_options();
     let matching = options.app.is_empty() || Some(options.app.as_str()) == app;
     let mut requests = Vec::new();
+    let mut mocked = Vec::new();
     let mut screens = Vec::new();
     let mut previous = None;
     let mut segment = 0;
@@ -86,7 +87,11 @@ pub fn attach_traffic(store: &AgentStore, run: &mut Value, serial: Option<&str>,
             continue;
         }
         let status = exchange.response.map_or_else(|| exchange.error.unwrap_or_else(|| "pending".into()), |r| r.status.to_string());
-        requests.push((at, format!("{} {} {status}", request.method, request.path)));
+        let line = format!("{} {} {status}", request.method, request.path);
+        if let Some(id) = request.routed.as_ref().and_then(|r| r.route_id.strip_prefix("mock:")) {
+            mocked.push((at, (line.clone(), id.to_string())));
+        }
+        requests.push((at, line));
         if !matching {
             continue;
         }
@@ -110,6 +115,9 @@ pub fn attach_traffic(store: &AgentStore, run: &mut Value, serial: Option<&str>,
         screens.extend(views.into_iter().map(|(_, name)| (at, (name, sequence))));
     }
     attach_requests(run, &requests);
+    for_step(run, &mocked, |step, answers| {
+        step["mocks"] = answers.iter().map(|(line, id)| (line.clone(), json!(id))).collect::<Map<_, _>>().into();
+    });
     for_step(run, &screens, |step, views| {
         step["screens"] = json!(views.iter().map(|(name, _)| name).collect::<Vec<_>>());
         if let [(_, Some(segment))] = views {
@@ -200,6 +208,24 @@ mod tests {
         assert!(audit(Some("one"), "dev.other")["steps"][1]["screens"].is_null());
         assert_eq!(audit(None, "dev.sample"), report);
         assert_eq!(audit(Some("two"), "dev.sample"), report);
+    }
+
+    #[test]
+    fn a_mocked_answer_names_its_mock() {
+        let store = store();
+        for (id, at, path, routed) in [(1, 12., "/v1/payments", Some("mock:payment-fails")), (2, 13., "/v1/orders", Some("orders")), (3, 14., "/v1/cart", None)] {
+            let request = HttpRequest {
+                method: "GET".into(), host: "qa.example.test".into(), path: path.into(), url: format!("https://qa.example.test{path}"),
+                headers: vec![], started_at: at, body: None,
+                routed: routed.map(|id| bh_core::types::RoutedTo { route_id: id.into(), target: "x".into() }),
+            };
+            store.tag_exchange(id, "one");
+            store.ingest_traffic(&TrafficEvent::ExchangeStarted { id, request });
+        }
+        let mut run = json!({"device":"one","startedAt":10,"durationMs":10,"steps":[{"startedAt":10}]});
+        attach_traffic(&store, &mut run, Some("one"), None, 10., 20.);
+        assert_eq!(run["steps"][0]["mocks"], json!({ "GET /v1/payments pending": "payment-fails" }));
+        assert_eq!(run["steps"][0]["requests"].as_array().unwrap().len(), 3);
     }
 
     #[test]

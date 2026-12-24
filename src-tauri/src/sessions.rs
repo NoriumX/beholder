@@ -313,6 +313,14 @@ pub async fn check_serves(state: &AppState, serial: &str, device: &str, port: u1
     tokio::task::spawn_blocking(move || still_serves(runner.as_ref(), &serial, &device, port)).await.unwrap_or(true)
 }
 
+pub async fn stats(state: &AppState, serial: &str) -> Option<Arc<bh_proxy::HostStats>> {
+    if let Some(session) = state.sessions.secondary.lock().await.get(serial) {
+        return Some(session.stats.clone());
+    }
+    let main = state.proxy.lock().await.is_some() && state.active_serial.lock().await.as_deref() == Some(serial);
+    main.then(|| state.host_stats.clone())
+}
+
 pub struct CaptureLease {
     pub serial: String,
     pub stats: Arc<bh_proxy::HostStats>,

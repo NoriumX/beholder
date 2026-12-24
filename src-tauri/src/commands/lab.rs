@@ -58,6 +58,9 @@ pub struct RunOptions {
     guard: GuardOptions,
     #[serde(default)]
     routes: Vec<String>,
+    mocks: Option<String>,
+    #[serde(skip)]
+    answers: Vec<bh_proxy::Mock>,
     #[serde(skip)]
     sqlite: Option<bh_config::LabSqlite>,
     #[serde(skip)]
@@ -275,7 +278,7 @@ pub struct Assignment {
 }
 
 fn needs_capture(base: &RunOptions, jobs: &[Job]) -> bool {
-    base.fresh.is_none() && (base.capture || !base.guard_rules().is_empty() || !base.routes.is_empty() || jobs.iter().any(|j| j.options.wait_updates))
+    base.fresh.is_none() && (base.capture || !base.guard_rules().is_empty() || !base.routes.is_empty() || some(&base.mocks).is_some() || jobs.iter().any(|j| j.options.wait_updates))
 }
 
 fn is_exclusive(base: &RunOptions, jobs: &[Job]) -> bool {
@@ -369,10 +372,38 @@ fn configure_job(dir: &Path, job: &mut Job, lab: &bh_config::LabConfig) -> Resul
     Ok(())
 }
 
+fn mock_group(mocks: &[bh_proxy::mocks::ActiveMock], group: Option<&str>) -> Result<Vec<bh_proxy::Mock>, String> {
+    let Some(group) = group else { return Ok(Vec::new()) };
+    let found: Vec<bh_proxy::Mock> = mocks.iter().map(|m| &m.mock).filter(|m| m.group.as_deref() == Some(group))
+        .map(|m| bh_proxy::Mock { enabled: true, ..m.clone() }).collect();
+    if found.is_empty() {
+        return Err(format!("There are no mocks in the group \"{group}\". Add one in Mocks or change the environment."));
+    }
+    Ok(found)
+}
+
+struct RunMocks<'a>(Option<&'a bh_proxy::DataSession>);
+
+impl RunMocks<'_> {
+    fn answer_with(&self, options: &RunOptions) -> Result<(), String> {
+        let name = some(&options.mocks).unwrap_or_default();
+        self.0.map_or(Ok(()), |data| data.only(name, options.answers.clone()))
+    }
+}
+
+impl Drop for RunMocks<'_> {
+    fn drop(&mut self) {
+        if let Some(data) = self.0 {
+            data.clear();
+        }
+    }
+}
+
 async fn begin(app: tauri::AppHandle, state: &AppState, store: Arc<AgentStore>, dir: PathBuf, mut plans: Vec<Plan>) -> Result<(), String> {
     let lab = configured_lab(&app)?;
     for job in plans.iter_mut().flat_map(|p| &mut p.jobs) {
         configure_job(&dir, job, &lab)?;
+        job.options.answers = mock_group(&state.routes.read().unwrap_or_else(|e| e.into_inner()).mocks, some(&job.options.mocks))?;
     }
     let runner = state.get_runner().await.ok();
     let held = {
@@ -593,7 +624,7 @@ fn launch_jobs(
                         }
                         phase(&store, "Waiting for Android configuration to stabilize".into());
                         install.wait_for_android(adb.as_ref(), target, || stopped(&store))?;
-                        run_jobs(&store, &dir, runner.clone(), Some(target), &jobs, Some(&stats))
+                        run_jobs(&store, &dir, runner.clone(), Some(target), &jobs, Some(&stats), Some(&stats.data))
                     });
                     tauri::async_runtime::block_on(proxy.stop());
                     result
@@ -752,7 +783,8 @@ fn execute(
         || base.checkpoint
         || base.capture
         || !guard.is_empty()
-        || !base.routes.is_empty();
+        || !base.routes.is_empty()
+        || some(&base.mocks).is_some();
     let runner = match (runner, needs_adb) {
         (Some(runner), _) => Some(runner),
         (None, true) => return Err("adb was not found; install the Android SDK platform tools".into()),
@@ -819,7 +851,8 @@ fn execute(
         }
         _ => None,
     };
-    let result = run_jobs(store, dir, runner.clone(), serial.as_deref(), jobs, stats.as_deref());
+    let seen = stats.clone().or_else(|| tauri::async_runtime::block_on(crate::sessions::stats(state.as_ref()?, serial.as_deref()?)));
+    let result = run_jobs(store, dir, runner.clone(), serial.as_deref(), jobs, stats.as_deref(), seen.as_deref().map(|s| &s.data));
     if let (true, Some(runner), Some(target)) = (base.checkpoint, &runner, serial.as_deref()) {
         let _ = bh_device::drop_checkpoint(runner.as_ref(), target);
     }
@@ -843,7 +876,9 @@ fn run_jobs(
     serial: Option<&str>,
     jobs: &[Job],
     stats: Option<&bh_proxy::HostStats>,
+    data: Option<&bh_proxy::DataSession>,
 ) -> Result<(), String> {
+    let mocks = RunMocks(data);
     let program = argent_program();
     let version = argent_status()["version"].clone();
     let mut prepared = Prepared::default();
@@ -873,6 +908,7 @@ fn run_jobs(
             r["step"] = json!(0);
             r["startedAt"] = json!(now_ms());
         });
+        mocks.answer_with(&job.options)?;
         let began = now_ms();
         let saved = checkpoint.is_some() && checkpoint == job.group.as_deref();
         let start = match (saved && !at_checkpoint, &runner, serial) {
@@ -885,6 +921,7 @@ fn run_jobs(
         if let (Some(reason), Some(device), Some(target)) = (lost, &runner, serial) {
             warn(store, format!("{}: {reason}. Ran it again from the starting point.", job.test));
             context = context::for_test(dir, &job.test, &job.options, &version);
+            mocks.answer_with(&job.options)?;
             outcome = go_back(store, &program, device, target)
                 .and_then(|()| run_job(store, dir, &program, runner.as_ref(), serial, stats, job, &mut prepared, &mut context));
         }
@@ -1855,6 +1892,29 @@ mod tests {
         assert_eq!(prepared(".argent/e2e/app/flow", false), [0, 0, 0]);
         assert_eq!(prepared(".argent/e2e/app/flow/b.yaml", true), [0]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_run_answers_only_with_the_mocks_of_its_environment() {
+        let mock = |id: &str, group: Option<&str>, enabled: bool| {
+            let mock: bh_proxy::Mock = serde_json::from_value(json!({ "id": id, "method": "GET", "path": "/v1/orders", "group": group, "enabled": enabled })).unwrap();
+            bh_proxy::mocks::ActiveMock::new(mock)
+        };
+        let saved = [mock("mine", None, true), mock("empty", Some("No orders"), false), mock("other", Some("Late"), true)];
+        assert!(mock_group(&saved, None).unwrap().is_empty());
+        let picked = mock_group(&saved, Some("No orders")).unwrap();
+        assert_eq!(picked.iter().map(|m| (m.id.as_str(), m.enabled)).collect::<Vec<_>>(), [("empty", true)]);
+        assert!(mock_group(&saved, Some("Gone")).unwrap_err().contains("\"Gone\""));
+
+        let stats = bh_proxy::HostStats::default();
+        let run = RunMocks(Some(&stats.data));
+        run.answer_with(&RunOptions { mocks: Some("No orders".into()), answers: picked, ..Default::default() }).unwrap();
+        assert_eq!(stats.data.report().unwrap().unused, ["empty"]);
+        run.answer_with(&RunOptions::default()).unwrap();
+        assert_eq!(stats.data.report().unwrap().name, "");
+        drop(run);
+        assert_eq!(stats.data.report(), None);
+        assert!(needs_capture(&RunOptions { mocks: Some("No orders".into()), ..Default::default() }, &[]));
     }
 
     #[test]

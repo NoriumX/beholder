@@ -64,6 +64,14 @@ impl DataSession {
         if hosts.is_empty() || hosts.iter().any(|h| h.trim().is_empty()) {
             return Err("name at least one host that this data answers for".into());
         }
+        self.start(name, hosts, answers)
+    }
+
+    pub fn only(&self, name: &str, answers: Vec<Mock>) -> Result<(), String> {
+        self.start(name, Vec::new(), answers)
+    }
+
+    fn start(&self, name: &str, hosts: Vec<String>, answers: Vec<Mock>) -> Result<(), String> {
         let mut ids = HashSet::new();
         for mock in &answers {
             mock.validate().map_err(|e| format!("{}: {e}", mock.id))?;
@@ -94,7 +102,8 @@ impl DataSession {
     pub(crate) fn answer(&self, ask: &Ask, websocket: bool, routed: bool, today: NaiveDate) -> Option<Answer> {
         let mut guard = self.lock();
         let active = guard.as_mut()?;
-        if !active.covers(ask.host) {
+        let open = active.hosts.is_empty();
+        if !open && !active.covers(ask.host) {
             return Some(Answer::Pass);
         }
         if !websocket {
@@ -102,7 +111,7 @@ impl DataSession {
                 return Some(Answer::Reply(reply));
             }
         }
-        if routed {
+        if open || routed {
             return Some(Answer::Pass);
         }
         active.note(format!("{} {}{}", ask.method, ask.host, ask.path));
@@ -161,6 +170,19 @@ mod tests {
             unused: vec!["orders".into()],
         });
         assert_eq!(session.report(), None);
+    }
+
+    #[test]
+    fn only_answers_with_its_own_mocks_and_lets_the_rest_through() {
+        let session = DataSession::default();
+        session.only("No orders", answers()).unwrap();
+        let reply = session.answer(&ask("any.example.org", "/v1/client"), false, false, day());
+        assert!(matches!(reply, Some(Answer::Reply(r)) if r.id == "client"));
+        assert_eq!(session.answer(&ask("any.example.org", "/v1/price"), false, false, day()), Some(Answer::Pass));
+        assert_eq!(session.answer(&ask("any.example.org", "/v1/client"), true, false, day()), Some(Answer::Pass));
+        assert!(!session.refuse_hidden("any.example.org"));
+        session.only("", Vec::new()).unwrap();
+        assert_eq!(session.answer(&ask("any.example.org", "/v1/client"), false, false, day()), Some(Answer::Pass));
     }
 
     #[test]

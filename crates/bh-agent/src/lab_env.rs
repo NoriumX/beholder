@@ -237,7 +237,7 @@ pub fn merge_vars(env: &Value, row: &Value) -> Value {
 pub fn run_options(env: Option<&Value>, layers: &[&Value], allow_writes: Option<bool>) -> Value {
     let mut options = json!({});
     if let Some(env) = env {
-        for key in ["app", "apk", "avd", "clear_data", "grant", "sync_clock", "quiet_device", "checkpoint", "capture", "wait_updates", "guard", "routes"] {
+        for key in ["app", "apk", "avd", "clear_data", "grant", "sync_clock", "quiet_device", "checkpoint", "capture", "wait_updates", "guard", "routes", "mocks"] {
             if !env[key].is_null() {
                 options[key] = env[key].clone();
             }
@@ -389,6 +389,16 @@ mod tests {
         assert!(options.get("avd").is_none() && options.get("role").is_none());
         assert_eq!(run_options(None, &[&json!({ "app": "c.d" })], None), json!({ "app": "c.d" }));
         assert_eq!(run_options(Some(&env), &[], None)["guard"]["allow_writes"], false);
+    }
+
+    #[test]
+    fn the_environment_names_the_mocks_that_answer() {
+        let env = json!({ "app": "a.b", "mocks": "No orders" });
+        assert_eq!(run_options(Some(&env), &[], None)["mocks"], "No orders");
+        let dir = lab();
+        save(&dir, "qa", &env).unwrap();
+        assert_eq!(load(&dir, "qa").unwrap()["mocks"], "No orders");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
