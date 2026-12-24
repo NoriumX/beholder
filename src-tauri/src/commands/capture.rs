@@ -110,7 +110,7 @@ pub(crate) async fn retry_companion_stops(app: tauri::AppHandle) {
 pub(crate) async fn ensure_capture(app: &tauri::AppHandle, serial: &str) -> Result<(), String> {
     let state = app.try_state::<AppState>().ok_or("app state is not ready")?;
     let _capturing = state.capture_lock.lock().await;
-    if keep_main(&state, serial).await {
+    if keep_main(&state, app, serial).await? {
         return Ok(());
     }
     allow_capture_change(&state.host_stats.guard)?;
@@ -118,8 +118,20 @@ pub(crate) async fn ensure_capture(app: &tauri::AppHandle, serial: &str) -> Resu
     start_capture(&state, app, serial, None, package).await.map(drop)
 }
 
-pub(crate) async fn keep_main(state: &AppState, serial: &str) -> bool {
-    state.proxy.lock().await.is_some() && is_main(state, serial).await
+pub(crate) async fn keep_main(state: &AppState, app: &tauri::AppHandle, serial: &str) -> Result<bool, String> {
+    let port = state.proxy.lock().await.as_ref().map(|p| p.port);
+    let Some(port) = port else { return Ok(false) };
+    if !is_main(state, serial).await {
+        return Ok(false);
+    }
+    let main = state.sessions.main_capture();
+    if let Some(main) = main.filter(|_| !state.host_stats.guard.simulating()) {
+        if !crate::sessions::check_serves(state, serial, &main.device, port).await {
+            let package = state.capture_package.lock().await.clone();
+            start_capture(state, app, serial, None, package).await?;
+        }
+    }
+    Ok(true)
 }
 
 const COMPANION_RETRY: std::time::Duration = std::time::Duration::from_secs(3);

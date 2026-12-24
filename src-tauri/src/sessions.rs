@@ -1,6 +1,7 @@
 use crate::batch::{BatchSink, DeviceEvent};
 use crate::state::{AgentState, AppState, GuardianHandle};
 use bh_core::{TrafficEvent, TrafficSink};
+use bh_device::ProxyConfigurator;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -274,6 +275,25 @@ pub async fn watch(app: tauri::AppHandle) {
     }
 }
 
+pub fn still_serves(runner: &dyn bh_device::CommandRunner, serial: &str, device: &str, port: u16) -> bool {
+    if !bh_device::is_emulator_serial(serial) {
+        return true;
+    }
+    if crate::commands::avd_name(runner, serial).is_some_and(|name| name != device && device != serial) {
+        return false;
+    }
+    match bh_device::AdbDevice::new(runner, serial).current_proxy() {
+        Ok(proxy) => proxy.is_some_and(|proxy| proxy.ends_with(&format!(":{port}"))),
+        Err(_) => true,
+    }
+}
+
+pub async fn check_serves(state: &AppState, serial: &str, device: &str, port: u16) -> bool {
+    let Ok(runner) = state.get_runner().await else { return true };
+    let (serial, device) = (serial.to_string(), device.to_string());
+    tokio::task::spawn_blocking(move || still_serves(runner.as_ref(), &serial, &device, port)).await.unwrap_or(true)
+}
+
 pub struct CaptureLease {
     pub serial: String,
     pub stats: Arc<bh_proxy::HostStats>,
@@ -309,7 +329,7 @@ pub async fn lease(app: &tauri::AppHandle, serial: &str) -> Result<CaptureLease,
     if state.sessions.owns_profile(serial) {
         return Err(format!("Lab has reserved {serial} for a clean install."));
     }
-    if crate::commands::capture::keep_main(&state, serial).await {
+    if crate::commands::capture::keep_main(&state, app, serial).await? {
         state.sessions.primary_join();
         return Ok(CaptureLease { serial: serial.into(), stats: state.host_stats.clone(), primary: true });
     }
@@ -320,8 +340,15 @@ pub async fn lease(app: &tauri::AppHandle, serial: &str) -> Result<CaptureLease,
 pub async fn open(
     app: &tauri::AppHandle, state: &AppState, serial: &str, owner: Owner, package: Option<String>, body_cap: Option<usize>,
 ) -> Result<(Arc<bh_proxy::HostStats>, u16), String> {
-    if let Some(session) = state.sessions.secondary.lock().await.join(serial, owner) {
-        return Ok((session.stats.clone(), session.port));
+    let known = state.sessions.secondary.lock().await.get(serial)
+        .map(|s| (s.device.clone(), s.port, s.stats.guard.simulating()));
+    if let Some((device, port, simulating)) = known {
+        if simulating || check_serves(state, serial, &device, port).await {
+            if let Some(session) = state.sessions.secondary.lock().await.join(serial, owner) {
+                return Ok((session.stats.clone(), session.port));
+            }
+        }
+        end(app, state, serial).await;
     }
     let session = start_secondary(app, state, serial, package, body_cap).await?;
     let opened = (session.stats.clone(), session.port);
@@ -503,6 +530,23 @@ mod tests {
         sessions.primary_leave();
         sessions.primary_leave();
         assert!(!sessions.primary_in_use());
+    }
+
+    fn emulator(avd: &str, proxy: &str) -> bh_device::FakeRunner {
+        let runner = bh_device::FakeRunner::new();
+        runner.enqueue_ok(&format!("{avd}\nOK\n"));
+        runner.enqueue_ok(proxy);
+        runner
+    }
+
+    #[test]
+    fn a_capture_does_not_serve_another_emulator_on_the_same_port() {
+        let serves = |runner: &bh_device::FakeRunner| still_serves(runner, "emulator-5554", "Pixel_9", 9000);
+        assert!(serves(&emulator("Pixel_9", "10.0.2.2:9000")));
+        assert!(!serves(&emulator("Pixel_10", "10.0.2.2:9000")));
+        assert!(!serves(&emulator("Pixel_9", ":0")));
+        assert!(!serves(&emulator("Pixel_9", "10.0.2.2:9001")));
+        assert!(still_serves(&bh_device::FakeRunner::new(), "R5CT91", "R5CT91", 9000));
     }
 
     fn capture(serial: &str, device: &str) -> DeviceSession {
