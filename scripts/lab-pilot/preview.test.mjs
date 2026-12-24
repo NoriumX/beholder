@@ -37,6 +37,14 @@ it("pins the private inventory, transports and boot identities before opening an
   expect(run.mock.calls.some((args) => args.includes("reverse"))).toBe(false);
 });
 
+it("refuses a different manifest port before contacting ADB", async () => {
+  const { run } = privateAdb();
+  for (const changed of [{ ...config, port: 5037 }, { ...config, port: 41235 }]) {
+    await expect(inspect(changed, env, run)).rejects.toThrow();
+  }
+  expect(run).not.toHaveBeenCalled();
+});
+
 it("cancels only owned mappings and keeps private process output out of the report", async () => {
   const { run, mappings } = privateAdb();
   const controller = new AbortController();

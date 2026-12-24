@@ -130,13 +130,34 @@ impl Capture {
     }
 }
 
+fn configure_preview(cmd: &mut Command, pair: &bh_config::LabPreview) -> Result<(), String> {
+    let port = pair.adb_port;
+    if !std::path::Path::new(&pair.fleet).is_absolute() || port < 1024 || port == 5037 {
+        return Err("Set an absolute fleet path and a private ADB port in [lab.preview].".into());
+    }
+    cmd.env("BEHOLDER_LAB_FLEET", &pair.fleet)
+        .env("ADB_SERVER_SOCKET", format!("tcp:127.0.0.1:{port}"))
+        .env("ANDROID_ADB_SERVER_PORT", port.to_string());
+    Ok(())
+}
+
+fn preview_command(app: &tauri::AppHandle) -> Result<Command, String> {
+    let mut cmd = lab_script(app, "preview.mjs")?;
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let config = bh_config::load(&dir).map_err(|_| "Check the Lab settings in config.toml.")?;
+    if let Some(pair) = config.lab.preview {
+        configure_preview(&mut cmd, &pair)?;
+    }
+    Ok(cmd)
+}
+
 #[tauri::command]
 pub async fn lab_checkout_fleet(
     app: tauri::AppHandle,
     preview: Option<bool>,
 ) -> Result<Value, String> {
     if preview == Some(true) {
-        let mut cmd = lab_script(&app, "preview.mjs")?;
+        let mut cmd = preview_command(&app)?;
         cmd.arg("fleet");
         return execute(cmd, || false).await;
     }
@@ -381,7 +402,7 @@ pub async fn lab_checkout_run(
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let preview = preview == Some(true);
     let mut cmd = if preview {
-        let mut cmd = lab_script(&app, "preview.mjs")?;
+        let mut cmd = preview_command(&app)?;
         cmd.arg("run").arg(&root);
         cmd
     } else {
@@ -445,6 +466,31 @@ fn verified_preview(report: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_pins_only_the_child_to_a_private_loopback_server() {
+        let mut cmd = Command::new("node");
+        let mut pair = bh_config::LabPreview {
+            fleet: std::env::temp_dir().join("pair.json").display().to_string(),
+            adb_port: 5037,
+        };
+        for port in [0, 80, 5037] {
+            pair.adb_port = port;
+            assert!(configure_preview(&mut cmd, &pair).is_err());
+        }
+        pair.adb_port = 41234;
+        let absolute = std::mem::replace(&mut pair.fleet, "pair.json".into());
+        assert!(configure_preview(&mut cmd, &pair).is_err());
+        assert_eq!(cmd.as_std().get_envs().count(), 0);
+        pair.fleet = absolute;
+        configure_preview(&mut cmd, &pair).unwrap();
+        let env: HashMap<_, _> = cmd.as_std().get_envs()
+            .map(|(k, v)| (k.to_str().unwrap(), v.unwrap().to_str().unwrap()))
+            .collect();
+        assert_eq!(env["BEHOLDER_LAB_FLEET"], pair.fleet);
+        assert_eq!(env["ADB_SERVER_SOCKET"], "tcp:127.0.0.1:41234");
+        assert_eq!(env["ANDROID_ADB_SERVER_PORT"], "41234");
+    }
 
     #[test]
     fn preview_requires_overlapping_sessions_and_independent_receipts() {

@@ -83,10 +83,18 @@ pub struct LabConfig {
     pub dir: Option<String>,
     #[serde(default)]
     pub canvas_taps: bool,
+    pub preview: Option<LabPreview>,
     pub sqlite: Option<LabSqlite>,
     pub comparison: Option<LabComparison>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub impact: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LabPreview {
+    pub fleet: String,
+    pub adb_port: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -643,6 +651,19 @@ mod tests {
         let parsed = parse(&original).unwrap();
         let saved = parse(&edit(&original, &parsed).unwrap()).unwrap();
         assert_eq!(saved.lab.sqlite.unwrap().table, "stages");
+    }
+
+    #[test]
+    fn private_preview_requires_both_settings_and_survives_edits() {
+        assert!(parse("").unwrap().lab.preview.is_none());
+        let header = "[lab.preview]\nfleet = '/tmp/lab/pair.json'\n";
+        assert!(parse(header).is_err());
+        let raw = format!("{header}adb_port = 41234\n");
+        let mut config = parse(&raw).unwrap();
+        config.lab.canvas_taps = true;
+        let saved = parse(&edit(&raw, &config).unwrap()).unwrap();
+        assert_eq!(saved.lab.preview, config.lab.preview);
+        assert!(parse(&format!("{raw}port = 5037")).is_err());
     }
 
     #[test]

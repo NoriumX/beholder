@@ -165,6 +165,6 @@ async function main([mode, root, selection]) {
 }
 
 if (import.meta.main) main(process.argv.slice(2)).catch(() => {
-  console.error("Start Lab with two pinned emulators on a private ADB server. Refresh the device pair after a restart.");
+  console.error("Check the fleet file and private ADB port in [lab.preview] or the launch environment. Refresh both device identities after a restart.");
   process.exitCode = 1;
 });

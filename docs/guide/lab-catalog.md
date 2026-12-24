@@ -934,7 +934,17 @@ The Android control used two device shell clients, each with its own loopback co
 
 ### Prepare a private preview pair
 
-Start Beholder with Node 24, Android platform tools and two dedicated Android emulators. The Android shell needs `nc`, `xxd`, `base64` and `sha256sum`. Use an isolated ADB server. Set `ADB_SERVER_SOCKET` to `tcp:127.0.0.1:<port>` and `ANDROID_ADB_SERVER_PORT` to the same nondefault port. Set `BEHOLDER_LAB_FLEET` to the absolute path of a private JSON file with these fields.
+Start Beholder with Node 24, Android platform tools and two dedicated Android emulators. The Android shell needs `nc`, `xxd`, `base64` and `sha256sum`. Use an isolated ADB server. For a packaged desktop launch, set the private pair in `config.toml`. Replace both example values with your own.
+
+```toml
+[lab.preview]
+fleet = "/absolute/path/to/pair.json"
+adb_port = 41234
+```
+
+Lab reads these settings on refresh and again on run. Only the synthetic checkout child process uses them. The port must match the manifest, use loopback and be between 1024 and 65535, excluding 5037. A mismatch blocks discovery before ADB is called. Refresh after changing the pair.
+
+For command-line launches without this section, set `ADB_SERVER_SOCKET` to `tcp:127.0.0.1:<port>`, `ANDROID_ADB_SERVER_PORT` to that port and `BEHOLDER_LAB_FLEET` to the absolute path of the file. Both launch methods use the same private JSON format.
 
 | Field | Value |
 | --- | --- |

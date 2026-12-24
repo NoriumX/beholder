@@ -49,7 +49,12 @@ export interface UiConfig {
   apks?: ApksConfig;
   metro?: MetroConfig;
   emulator?: { gpu?: "auto" | "host" | "software" | null };
-  lab?: { dir?: string | null; canvas_taps?: boolean; impact?: Record<string, string[]> };
+  lab?: {
+    dir?: string | null;
+    canvas_taps?: boolean;
+    preview?: { fleet: string; adb_port: number } | null;
+    impact?: Record<string, string[]>;
+  };
   routes?: RoutesConfig;
   window?: WindowConfig;
 }
