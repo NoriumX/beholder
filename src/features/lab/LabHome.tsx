@@ -12,7 +12,7 @@ import { invoke, isTauri } from "../../lib/tauri";
 import { labBusy, labQueryKey, useLab, useLabCommand, useRunColumns, useStopLab } from "../../queries/lab";
 import { useTraffic } from "../../store/traffic";
 import {
-  columnsOf, columnTitle, environmentHint, fileName, isProblem, joined, mainCell, profileHint, progress, readable, rowsOf, runTests, samePick, suiteChoices, suiteItems, suiteTitle,
+  columnsOf, columnTitle, environmentHint, fileName, isProblem, joined, mainCell, profileHint, planTitle, progress, rowsOf, runTests, samePick, suiteChoices, suiteItems, suiteTitle,
   validPick, withTests, type Picked, type Row,
 } from "./combos";
 import { environmentTitle } from "./environment";
@@ -109,11 +109,11 @@ function SavedMenu({ lab, pick, onPick, onSave }: { lab: Lab; pick: Picked; onPi
   const remove = useLabCommand<{ kind: string; file: string }>("lab_delete_file");
   const plans = (lab.plans ?? []).map((p) => ({ file: p.file, pick: validPick(lab, { tests: p.tests, environments: p.environments ?? [], profiles: p.profiles ?? [] }) }));
   const saved = plans.find((p) => samePick(p.pick, pick));
-  const name = saved && readable(saved.file);
+  const name = saved && planTitle(saved.file);
   return (
     <Menu width={230} onClose={() => {}}
       items={[
-        ...plans.map((p) => ({ key: p.file, label: readable(p.file), icon: p === saved ? Check : FlaskConical, onSelect: () => onPick(p.pick) })),
+        ...plans.map((p) => ({ key: p.file, label: planTitle(p.file), icon: p === saved ? Check : FlaskConical, onSelect: () => onPick(p.pick) })),
         saved
           ? { key: "delete", label: `Delete ${name}`, icon: Trash2, danger: true, onSelect: () => remove.mutate({ kind: "plans", file: saved.file }, { onSuccess: () => toast(`${name} deleted`), onError: fail("Could not delete it") }) }
           : { key: "save", label: "Save this one", icon: Save, disabled: !pick.tests.length || !pick.environments.length, onSelect: onSave },

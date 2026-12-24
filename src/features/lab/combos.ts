@@ -56,6 +56,10 @@ export function suiteTitle(file: string): string {
   return file === OTHER ? "Other tests" : readable(suiteName(file));
 }
 
+export function planTitle(file: string): string {
+  return readable(file.replace(/^plans\/|\.toml$/g, ""));
+}
+
 export function columnTitle({ environment, profile }: LabColumn): string {
   return [environment ? environmentTitle(environment) : "No environment", profile && environmentTitle(profile)].filter(Boolean).join(", ");
 }
