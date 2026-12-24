@@ -183,6 +183,14 @@ pub struct DeviceSession {
     pub mapping: bool,
 }
 
+fn run_device(run: &Value) -> Option<&str> {
+    ["device", "serial"].iter().find_map(|key| run[*key].as_str().filter(|s| !s.is_empty()))
+}
+
+pub fn testing(runs: &[Value], serial: &str) -> bool {
+    runs.iter().any(|run| run["done"] != true && run_device(run) == Some(serial))
+}
+
 fn add_runs(sessions: &mut Vec<DeviceSession>, runs: &[Value], profile: impl Fn(&str) -> Option<String>) {
     for run in runs.iter().filter(|run| run["done"] != true) {
         let named = |key: &str| run[key].as_str().filter(|s| !s.is_empty()).map(str::to_string);
@@ -194,14 +202,6 @@ fn add_runs(sessions: &mut Vec<DeviceSession>, runs: &[Value], profile: impl Fn(
                 device: avd.unwrap_or_else(|| serial.clone()),
                 serial,
                 port: None,
-fn run_device(run: &Value) -> Option<&str> {
-    ["device", "serial"].iter().find_map(|key| run[*key].as_str().filter(|s| !s.is_empty()))
-}
-
-pub fn testing(runs: &[Value], serial: &str) -> bool {
-    runs.iter().any(|run| run["done"] != true && run_device(run) == Some(serial))
-}
-
                 package: None,
                 started_at: 0,
                 main: false,
@@ -565,6 +565,20 @@ mod tests {
     }
 
     #[test]
+    fn a_device_is_testing_only_while_its_own_run_goes_on() {
+        let runs = [
+            json!({ "device": "emulator-5554", "serial": "emulator-5554" }),
+            json!({ "device": "emulator-5556", "done": true }),
+            json!({ "serial": "R5CT91" }),
+            json!({ "device": null }),
+        ];
+        assert!(testing(&runs, "emulator-5554"));
+        assert!(testing(&runs, "R5CT91"));
+        assert!(!testing(&runs, "emulator-5556"));
+        assert!(!testing(&runs, "emulator-5558"));
+    }
+
+    #[test]
     fn a_running_test_marks_its_device() {
         let mut sessions = vec![capture("emulator-5554", "Pixel_9"), capture("emulator-5556", "Pixel_10")];
         let runs = [
@@ -585,17 +599,3 @@ mod tests {
         ]);
     }
 }
-    #[test]
-    fn a_device_is_testing_only_while_its_own_run_goes_on() {
-        let runs = [
-            json!({ "device": "emulator-5554", "serial": "emulator-5554" }),
-            json!({ "device": "emulator-5556", "done": true }),
-            json!({ "serial": "R5CT91" }),
-            json!({ "device": null }),
-        ];
-        assert!(testing(&runs, "emulator-5554"));
-        assert!(testing(&runs, "R5CT91"));
-        assert!(!testing(&runs, "emulator-5556"));
-        assert!(!testing(&runs, "emulator-5558"));
-    }
-
