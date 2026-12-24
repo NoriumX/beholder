@@ -506,8 +506,9 @@ impl HttpHandler for RecordingHttpHandler {
         let mut unknown = false;
         let mock = if matches!(destination, Ok(crate::guard::Destination::Normal)) && !request_failed {
             let websocket = is_websocket_upgrade(&parts.headers);
+            let device = self.shared.host_stats.device();
             let ask = crate::mocks::Ask {
-                method: parts.method.as_str(), host: &guard_host(&uri, &parts.headers), path: uri.path(), query: uri.query().unwrap_or_default(), body: &sent,
+                method: parts.method.as_str(), host: &guard_host(&uri, &parts.headers), path: uri.path(), query: uri.query().unwrap_or_default(), body: &sent, device: &device,
             };
             let today = chrono::Local::now().date_naive();
             match self.shared.host_stats.data.answer(&ask, websocket, forward.is_some(), today) {

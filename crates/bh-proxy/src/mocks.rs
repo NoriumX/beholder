@@ -2,11 +2,13 @@ use chrono::{Days, NaiveDate};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 pub const MAX_MOCKS: usize = 100;
 pub const MAX_BODY: usize = 1024 * 1024;
 const MAX_REPLIES: usize = 20;
+const MAX_DEVICES: usize = 50;
+const MAX_NAME: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +30,10 @@ pub struct Mock {
     pub lost: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub then: Vec<Reply>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -60,7 +66,24 @@ struct MockFile {
 #[derive(Debug)]
 pub struct ActiveMock {
     pub mock: Mock,
-    pub hits: AtomicU64,
+    turns: Mutex<BTreeMap<String, u64>>,
+}
+
+impl ActiveMock {
+    pub fn new(mock: Mock) -> Self {
+        ActiveMock { mock, turns: Mutex::default() }
+    }
+
+    pub fn hits(&self) -> u64 {
+        self.turns.lock().unwrap_or_else(|e| e.into_inner()).values().sum()
+    }
+
+    fn turn(&self, device: &str) -> usize {
+        let mut turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+        let turn = turns.entry(device.to_string()).or_default();
+        *turn += 1;
+        *turn as usize - 1
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,6 +100,7 @@ pub struct Ask<'a> {
     pub path: &'a str,
     pub query: &'a str,
     pub body: &'a [u8],
+    pub device: &'a [String],
 }
 
 fn check_reply(status: u16, body: &Value) -> Result<(), String> {
@@ -110,6 +134,12 @@ impl Mock {
         if self.query.len() > 20 || self.query.iter().any(|(k, v)| k.is_empty() || k.len() > 255 || v.len() > 512) {
             return Err("query must be at most 20 names with their exact value".into());
         }
+        if self.devices.len() > MAX_DEVICES || self.devices.iter().any(|d| d.trim().is_empty() || d.len() > MAX_NAME) {
+            return Err(format!("devices must be at most {MAX_DEVICES} emulator names or serials"));
+        }
+        if self.group.as_deref().is_some_and(|g| g.trim().is_empty() || g.len() > MAX_NAME) {
+            return Err(format!("group must be 1 to {MAX_NAME} characters, or left out"));
+        }
         if self.then.len() > MAX_REPLIES {
             return Err(format!("then holds at most {MAX_REPLIES} answers"));
         }
@@ -119,14 +149,22 @@ impl Mock {
 
     fn matches(&self, ask: &Ask) -> bool {
         self.method.eq_ignore_ascii_case(ask.method)
+            && (self.devices.is_empty() || self.devices.iter().any(|d| ask.device.contains(d)))
             && self.host.as_deref().is_none_or(|h| crate::host_matches(h, ask.host))
             && crate::guard::path_matches(&self.path.to_ascii_lowercase(), &ask.path.to_ascii_lowercase())
             && self.query.iter().all(|(k, v)| form_urlencoded::parse(ask.query.as_bytes()).any(|(name, value)| name == k.as_str() && value == v.as_str()))
             && self.body_contains.as_deref().is_none_or(|needle| ask.body.windows(needle.len()).any(|window| window == needle.as_bytes()))
     }
 
-    fn detail(&self) -> (bool, usize) {
-        (self.body_contains.is_some(), self.query.len())
+    fn detail(&self) -> (bool, bool, usize) {
+        (!self.devices.is_empty(), self.body_contains.is_some(), self.query.len())
+    }
+
+    fn rivals(&self, other: &Mock) -> bool {
+        let request = |m: &Mock| (m.method.clone(), m.path.to_ascii_lowercase(), m.query.clone(), m.host.as_deref().map(str::to_ascii_lowercase), m.body_contains.clone());
+        self.id != other.id
+            && request(self) == request(other)
+            && (self.devices.is_empty() && other.devices.is_empty() || self.devices.iter().any(|d| other.devices.contains(d)))
     }
 }
 
@@ -172,12 +210,25 @@ pub fn put(mocks: &mut Vec<ActiveMock>, mock: Mock) -> Result<(), String> {
     if existing.is_none() && mocks.len() >= MAX_MOCKS {
         return Err(format!("at most {MAX_MOCKS} mocks; remove one first"));
     }
-    let entry = ActiveMock { mock, hits: AtomicU64::new(0) };
+    if mock.enabled {
+        turn_off_rivals(mocks, &mock);
+    }
     match existing {
-        Some(at) => mocks[at] = entry,
-        None => mocks.push(entry),
+        Some(at) => {
+            let old = &mut mocks[at].mock;
+            if old.group != mock.group && *old == (Mock { group: old.group.clone(), ..mock.clone() }) {
+                old.group = mock.group;
+            } else {
+                mocks[at] = ActiveMock::new(mock);
+            }
+        }
+        None => mocks.push(ActiveMock::new(mock)),
     }
     Ok(())
+}
+
+fn turn_off_rivals(mocks: &mut [ActiveMock], mock: &Mock) {
+    mocks.iter_mut().filter(|m| m.mock.rivals(mock)).for_each(|m| m.mock.enabled = false);
 }
 
 pub fn remove(mocks: &mut Vec<ActiveMock>, id: Option<&str>) -> usize {
@@ -190,7 +241,9 @@ pub fn set_enabled(mocks: &mut [ActiveMock], id: &str, enabled: bool) -> Result<
     let entry = mocks.iter_mut().find(|m| m.mock.id == id).ok_or("Unknown mock id")?;
     entry.mock.enabled = enabled;
     if enabled {
-        entry.hits.store(0, Ordering::Relaxed);
+        entry.turns = Mutex::default();
+        let mock = entry.mock.clone();
+        turn_off_rivals(mocks, &mock);
     }
     Ok(())
 }
@@ -220,7 +273,7 @@ pub fn list(mocks: &[ActiveMock]) -> Value {
         .iter()
         .filter_map(|m| {
             let mut entry = serde_json::to_value(&m.mock).ok()?;
-            entry["hits"] = m.hits.load(Ordering::Relaxed).into();
+            entry["hits"] = m.hits().into();
             Some(entry)
         })
         .collect()
@@ -231,7 +284,7 @@ pub fn reply(mocks: &[ActiveMock], ask: &Ask, today: NaiveDate) -> Option<MockRe
         .filter(|m| m.mock.enabled && m.mock.matches(ask))
         .min_by_key(|m| std::cmp::Reverse(m.mock.detail()))?;
     let mock = &entry.mock;
-    let turn = entry.hits.fetch_add(1, Ordering::Relaxed) as usize;
+    let turn = entry.turn(ask.device.first().map_or("", String::as_str));
     let later = turn.checked_sub(1).and_then(|n| mock.then.get(n).or(mock.then.last()));
     let (status, body, lost) = later.map_or((mock.status, &mock.body, mock.lost), |r| (r.status, &r.body, r.lost));
     Some(MockReply { id: mock.id.clone(), status, body: render(body, today), lost })
@@ -254,12 +307,14 @@ mod tests {
             body: json!({"from": id}),
             lost: false,
             then: Vec::new(),
+            devices: Vec::new(),
+            group: None,
             enabled: true,
         }
     }
 
     fn reply(mocks: &[ActiveMock], method: &str, host: &str, path: &str, body: &[u8], today: NaiveDate) -> Option<MockReply> {
-        super::reply(mocks, &Ask { method, host, path, query: "", body }, today)
+        super::reply(mocks, &Ask { method, host, path, query: "", body, device: &[] }, today)
     }
 
     fn day() -> NaiveDate {
@@ -358,6 +413,8 @@ mod tests {
             Mock { host: Some(" ".into()), ..base.clone() },
             Mock { body_contains: Some(String::new()), ..base.clone() },
             Mock { status: 101, ..base.clone() },
+            Mock { devices: vec![" ".into()], ..base.clone() },
+            Mock { group: Some(String::new()), ..base.clone() },
             Mock { body: json!("x".repeat(MAX_BODY)), ..base.clone() },
             Mock { query: [(String::new(), "1".to_string())].into(), ..base.clone() },
             Mock { then: vec![Reply { status: 99, body: Value::Null, lost: false }], ..base.clone() },
@@ -379,7 +436,7 @@ mod tests {
         put(&mut mocks, with("any", &[])).unwrap();
         put(&mut mocks, with("page", &[("page", "2")])).unwrap();
         put(&mut mocks, with("client", &[("page", "2"), ("client", "Ana Ruiz")])).unwrap();
-        let ask = |query: &str| super::reply(&mocks, &Ask { method: "POST", host: "h", path: "/orders", query, body: b"" }, day()).unwrap().id;
+        let ask = |query: &str| super::reply(&mocks, &Ask { method: "POST", host: "h", path: "/orders", query, body: b"", device: &[] }, day()).unwrap().id;
         assert_eq!(ask(""), "any");
         assert_eq!(ask("page=22"), "any");
         assert_eq!(ask("size=5&page=2"), "page");
@@ -421,5 +478,58 @@ mod tests {
         set_enabled(&mut mocks, "a", false).unwrap();
         set_enabled(&mut mocks, "a", true).unwrap();
         assert_eq!((ask(&mocks), ask(&mocks)), (500, 200));
+    }
+
+    fn ask_on(mocks: &[ActiveMock], device: &[&str]) -> Option<(String, u16)> {
+        let device: Vec<String> = device.iter().map(|d| d.to_string()).collect();
+        super::reply(mocks, &Ask { method: "POST", host: "h", path: "/a", query: "", body: b"", device: &device }, day()).map(|r| (r.id, r.status))
+    }
+
+    #[test]
+    fn a_device_gets_its_own_mock_before_the_one_for_all() {
+        let mut mocks = Vec::new();
+        put(&mut mocks, mock("all", "/a", None)).unwrap();
+        put(&mut mocks, Mock { devices: vec!["Pixel_9".into(), "ABC123".into()], ..mock("some", "/a", None) }).unwrap();
+        let id = |device: &[&str]| ask_on(&mocks, device).unwrap().0;
+        assert_eq!(id(&["emulator-5554", "Pixel_9"]), "some");
+        assert_eq!(id(&["ABC123"]), "some");
+        assert_eq!(id(&["emulator-5556", "Pixel_10"]), "all");
+        assert_eq!(id(&[]), "all");
+    }
+
+    #[test]
+    fn each_device_goes_through_the_answers_on_its_own() {
+        let mut mocks = Vec::new();
+        put(&mut mocks, Mock { status: 500, then: vec![Reply { status: 200, body: Value::Null, lost: false }], ..mock("a", "/a", None) }).unwrap();
+        let status = |device: &str| ask_on(&mocks, &[device]).unwrap().1;
+        assert_eq!((status("one"), status("two"), status("one"), status("two")), (500, 500, 200, 200));
+        assert_eq!(mocks[0].hits(), 4);
+    }
+
+    #[test]
+    fn turning_one_on_turns_off_the_other_for_the_same_request() {
+        let mut mocks = Vec::new();
+        let on = |mocks: &[ActiveMock]| mocks.iter().filter(|m| m.mock.enabled).map(|m| m.mock.id.clone()).collect::<Vec<_>>();
+        for (id, devices) in [("a", &[][..]), ("b", &[]), ("phone", &["one", "two"]), ("tablet", &["three"])] {
+            put(&mut mocks, Mock { devices: devices.iter().map(|d| d.to_string()).collect(), ..mock(id, "/a", None) }).unwrap();
+        }
+        assert_eq!(on(&mocks), ["b", "phone", "tablet"]);
+        set_enabled(&mut mocks, "a", true).unwrap();
+        assert_eq!(on(&mocks), ["a", "phone", "tablet"]);
+        put(&mut mocks, Mock { devices: vec!["two".into()], ..mock("other", "/A", None) }).unwrap();
+        assert_eq!(on(&mocks), ["a", "tablet", "other"]);
+        put(&mut mocks, Mock { enabled: false, ..mock("draft", "/a", None) }).unwrap();
+        assert_eq!(on(&mocks), ["a", "tablet", "other"]);
+    }
+
+    #[test]
+    fn moving_to_a_group_keeps_the_count() {
+        let mut mocks = Vec::new();
+        put(&mut mocks, mock("a", "/a", None)).unwrap();
+        ask_on(&mocks, &[]).unwrap();
+        put(&mut mocks, Mock { group: Some("No orders".into()), ..mock("a", "/a", None) }).unwrap();
+        assert_eq!((mocks[0].hits(), mocks[0].mock.group.as_deref()), (1, Some("No orders")));
+        put(&mut mocks, Mock { group: Some("No orders".into()), ..mock("a", "/a", None) }).unwrap();
+        assert_eq!(mocks[0].hits(), 0);
     }
 }

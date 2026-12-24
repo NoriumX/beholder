@@ -1,7 +1,6 @@
 use crate::mocks::{self, ActiveMock, Ask, Mock, MockReply};
 use chrono::NaiveDate;
 use std::collections::{BTreeSet, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 const MAX_UNKNOWN: usize = 200;
@@ -49,7 +48,7 @@ impl Active {
             name: self.name.clone(),
             unknown: self.unknown.iter().cloned().collect(),
             unused: self.mocks.iter()
-                .filter(|m| m.mock.enabled && m.hits.load(Ordering::Relaxed) == 0)
+                .filter(|m| m.mock.enabled && m.hits() == 0)
                 .map(|m| m.mock.id.clone())
                 .collect(),
         }
@@ -72,7 +71,7 @@ impl DataSession {
                 return Err(format!("{}: this id is used twice", mock.id));
             }
         }
-        let mocks = answers.into_iter().map(|mock| ActiveMock { mock, hits: AtomicU64::new(0) }).collect();
+        let mocks = answers.into_iter().map(ActiveMock::new).collect();
         *self.lock() = Some(Active { name: name.into(), hosts, mocks, unknown: BTreeSet::new() });
         Ok(())
     }
@@ -130,7 +129,7 @@ mod tests {
     }
 
     fn ask<'a>(host: &'a str, path: &'a str) -> Ask<'a> {
-        Ask { method: "GET", host, path, query: "", body: b"" }
+        Ask { method: "GET", host, path, query: "", body: b"", device: &[] }
     }
 
     fn day() -> NaiveDate {

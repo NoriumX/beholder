@@ -197,6 +197,7 @@ async fn start_secondary(app: &tauri::AppHandle, state: &AppState, serial: &str)
     }
     state.apply_host_rules(&cfg.map(|c| c.proxy).unwrap_or_default());
     let stats = Arc::new(bh_proxy::HostStats::default());
+    stats.set_device(crate::commands::device_names(&runner, serial).await);
     let store = app.try_state::<AgentState>().map(|a| a.store.clone());
     let sink = Arc::new(SerialSink::new(state.current_sink(), store, serial));
     let metro = bh_capture::start::metro_bypass(metro_cfg.port, metro_cfg.capture);

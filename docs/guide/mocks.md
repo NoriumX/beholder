@@ -56,6 +56,8 @@ Agents manage the same mocks through the [agent bridge](./agent-bridge.md) once 
 | `body` | The JSON object to answer with, at most 1 MiB |
 | `lost` | Optional. `true` drops the connection instead of answering |
 | `then` | Optional. Up to 20 answers for the requests after the first one, each with its own `status`, `body` and `lost`. The last one repeats |
+| `devices` | Optional. Up to 50 emulator names or serials. Without it the mock answers every device |
+| `group` | Optional. The group that holds the mock in the app, at most 128 characters |
 | `enabled` | Optional. `false` saves the mock turned off. Default `true` |
 
 This mock fails once and then recovers, to test a retry:
@@ -73,9 +75,9 @@ This mock fails once and then recovers, to test a retry:
 
 In `body`, `{{today}}`, `{{today+1}}` and `{{today-7}}` become dates as `YYYY-MM-DD` in the time zone of the computer, so a mock that depends on the date keeps working on later days.
 
-- Mocks win over routes. When several mocks match, one with `body_contains` wins over one without it, then the one that names more of the query, and then the oldest
+- Mocks win over routes. When several mocks match, one with `devices` wins over one without it, then one with `body_contains` wins over one without it, then the one that names more of the query, and then the oldest
 - The answer carries `content-type: application/json` and an `x-beholder-mock` header with the id
 - `beholder_mocks` lists each mock with the number of requests it answered
-- `beholder_mock_enable` turns one mock on or off and keeps its definition. A mock that is off answers nothing. Turning it on starts its answers from the first one
+- `beholder_mock_enable` turns one mock on or off and keeps its definition. A mock that is off answers nothing. Turning it on starts its answers from the first one, and turns off another mock for the same request and devices
 - Mocks and their on or off state are saved in `mocks.json`, in the folder that holds `config.toml`, and loaded when Beholder starts. The file holds the answers in plain text. There are at most 100 mocks
 - Mocks do not answer WebSocket upgrades, hosts that are not intercepted, or requests that the Lab guard blocks. They cannot be changed during a Lab run

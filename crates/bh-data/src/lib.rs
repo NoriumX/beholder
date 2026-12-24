@@ -203,6 +203,8 @@ impl Answer {
             body: body(&self.json)?,
             lost: self.lost,
             then,
+            devices: Vec::new(),
+            group: None,
             enabled: self.enabled,
         };
         mock.validate()?;

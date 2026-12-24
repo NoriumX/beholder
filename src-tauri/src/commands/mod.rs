@@ -31,6 +31,15 @@ pub(crate) fn emu_avd_name(runner: &std::sync::Arc<bh_device::RealRunner>, seria
         .map(|s| s.to_string())
 }
 
+pub(crate) async fn device_names(runner: &std::sync::Arc<bh_device::RealRunner>, serial: &str) -> Vec<String> {
+    let mut names = vec![serial.to_string()];
+    if bh_device::is_emulator_serial(serial) {
+        let (runner, serial) = (runner.clone(), serial.to_string());
+        names.extend(tokio::task::spawn_blocking(move || emu_avd_name(&runner, &serial)).await.ok().flatten());
+    }
+    names
+}
+
 pub(crate) fn port_alive(port: u16) -> bool {
     std::net::TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
