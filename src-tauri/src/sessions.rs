@@ -75,6 +75,17 @@ impl<T> Registry<T> {
         self.map.insert(key.to_string(), (value, vec![owner]));
     }
 
+    pub fn held_by(&self, owner: Owner, key: &str) -> bool {
+        self.map.get(key).is_some_and(|(_, owners)| owners.contains(&owner))
+    }
+
+    pub fn reopen(&mut self, key: &str, value: T, owner: Owner, person: bool) {
+        self.insert(key, value, owner);
+        if person {
+            self.join(key, Owner::Person);
+        }
+    }
+
     pub fn leave(&mut self, key: &str, owner: Owner) -> Option<T> {
         let (_, owners) = self.map.get_mut(key)?;
         let at = owners.iter().position(|o| *o == owner)?;
@@ -346,8 +357,9 @@ pub async fn lease(app: &tauri::AppHandle, serial: &str) -> Result<CaptureLease,
 }
 
 pub async fn open(
-    app: &tauri::AppHandle, state: &AppState, serial: &str, owner: Owner, package: Option<String>, body_cap: Option<usize>,
+    app: &tauri::AppHandle, state: &AppState, serial: &str, owner: Owner, mut package: Option<String>, body_cap: Option<usize>,
 ) -> Result<(Arc<bh_proxy::HostStats>, u16), String> {
+    let mut person = false;
     let known = state.sessions.secondary.lock().await.get(serial)
         .map(|s| (s.device.clone(), s.port, s.stats.guard.simulating()));
     if let Some((device, port, simulating)) = known {
@@ -356,11 +368,17 @@ pub async fn open(
                 return Ok((session.stats.clone(), session.port));
             }
         }
-        end(app, state, serial).await;
+        let held = state.sessions.secondary.lock().await.held_by(Owner::Person, serial);
+        let previous = end(app, state, serial).await;
+        let runner = state.get_runner().await.map_err(|e| e.to_string())?;
+        if crate::commands::device_names(&runner, serial).await.last() == Some(&device) {
+            person = held;
+            package = package.or(previous);
+        }
     }
     let session = start_secondary(app, state, serial, package, body_cap).await?;
     let opened = (session.stats.clone(), session.port);
-    state.sessions.secondary.lock().await.insert(serial, session, owner);
+    state.sessions.secondary.lock().await.reopen(serial, session, owner, person);
     Ok(opened)
 }
 
@@ -525,6 +543,23 @@ mod tests {
         assert!(registry.owned_by(Owner::Lab).is_empty());
         assert_eq!(registry.leave("a", Owner::Lab), None);
         assert_eq!(registry.leave("a", Owner::Person), Some(9000));
+    }
+
+    #[test]
+    fn reopening_a_capture_for_a_lab_run_keeps_the_person_who_had_it() {
+        let mut registry: Registry<u16> = Registry::default();
+        registry.insert("a", 9000, Owner::Person);
+        registry.join("a", Owner::Lab);
+        let kept = registry.held_by(Owner::Person, "a");
+        registry.remove("a");
+        registry.reopen("a", 9001, Owner::Lab, kept);
+        assert_eq!(registry.leave("a", Owner::Lab), None);
+        assert_eq!(registry.get("a"), Some(&9001));
+        assert_eq!(registry.leave("a", Owner::Person), Some(9001));
+        registry.reopen("a", 9002, Owner::Lab, false);
+        assert_eq!(registry.leave("a", Owner::Lab), Some(9002));
+        registry.reopen("a", 9003, Owner::Person, true);
+        assert_eq!(registry.leave("a", Owner::Person), Some(9003));
     }
 
     #[test]
