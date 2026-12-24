@@ -11,6 +11,7 @@ import { startCapture, stopCapture } from "./startCapture";
 import { useDeviceWizard } from "../devices/store";
 import { useCaptureHealthQuery, type CaptureCheckT } from "../../queries/captureHealth";
 import { useMocks } from "../../queries/mocks";
+import { sessionOf, useDeviceSessions } from "../../queries/deviceSessions";
 import { useRoutesStatus } from "../../queries/routes";
 import { useShareStatus } from "../../queries/share";
 import { peerName } from "../routes/share";
@@ -38,8 +39,6 @@ const HEALTH_TONE_CLS: Record<HealthTone, string> = {
 };
 
 export function CommandBar() {
-  const captureOn = useTraffic((s) => s.captureOn);
-  const capturePort = useTraffic((s) => s.capturePort);
   const metro = useTraffic((s) => s.metro);
   const targetSerial = useTraffic((s) => s.targetSerial);
   const targetAvd = useTraffic((s) => s.targetAvd);
@@ -47,12 +46,14 @@ export function CommandBar() {
   const targetPackage = useTraffic((s) => s.targetPackage);
   const setTarget = useTraffic((s) => s.setTarget);
   const setActiveView = useTraffic((s) => s.setActiveView);
-  const setCapture = useTraffic((s) => s.setCapture);
   const setOnboarding = useTraffic((s) => s.setOnboarding);
 
   const avdsQ = useAvdsQuery();
   const adbQ = useAdbDevicesQuery();
-  const healthQ = useCaptureHealthQuery(captureOn);
+  const sessions = useDeviceSessions();
+  const session = sessionOf(sessions, targetSerial, targetAvd);
+  const captureOn = session?.capturing === true;
+  const healthQ = useCaptureHealthQuery(captureOn ? session.serial : null);
   const checks = healthQ.data ?? [];
   const refreshAvds = useInvalidateEmulators();
   const refreshDevices = useInvalidateDevices();
@@ -92,12 +93,11 @@ export function CommandBar() {
     setError(null);
     try {
       if (captureOn) {
-        await stopCapture();
+        await stopCapture(session.serial);
       } else if (targetSerial) {
         await startCapture(targetSerial);
       }
     } catch (e) {
-      if (!captureOn) setCapture(false);
       setError(String(e));
     } finally {
       setBusy(false);
@@ -110,9 +110,8 @@ export function CommandBar() {
     setError(null);
     try {
       await startCapture(targetSerial, "capture_restart");
-      useTraffic.getState().clear();
+      if (!sessions.some((s) => s.capturing && s.serial !== targetSerial)) useTraffic.getState().clear();
     } catch (e) {
-      setCapture(false);
       setError(String(e));
     } finally {
       setBusy(false);
@@ -139,8 +138,8 @@ export function CommandBar() {
   const summary = healthSummary({
     checks,
     unknown: healthQ.isPending || healthQ.isError,
-    capturePort,
-    metro,
+    capturePort: session?.port ?? null,
+    metro: session?.main ? metro : null,
   });
 
   return (
@@ -193,7 +192,7 @@ export function CommandBar() {
         )}
 
         {captureOn ? (
-          <CapturePill busy={busy} onStop={toggleCapture} />
+          <CapturePill since={session.started_at} busy={busy} onStop={toggleCapture} />
         ) : (
           <Button
             variant="primary"
@@ -335,9 +334,8 @@ function LocalRoutesChip() {
   );
 }
 
-function CapturePill({ busy, onStop }: { busy: boolean; onStop: () => void }) {
-  const [start] = useState(() => Date.now());
-  const [now, setNow] = useState(start);
+function CapturePill({ since, busy, onStop }: { since: number; busy: boolean; onStop: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 1000);
@@ -352,7 +350,7 @@ function CapturePill({ busy, onStop }: { busy: boolean; onStop: () => void }) {
     >
       <span aria-hidden="true" className="live-pulse h-[7px] w-[7px] rounded-full bg-accent" />
       <span className="font-semibold text-accent">Capturing</span>
-      <span className="font-mono tabular-nums text-txt">{formatElapsed(now - start)}</span>
+      <span className="font-mono tabular-nums text-txt">{formatElapsed(now - since)}</span>
       <button
         type="button"
         onClick={onStop}

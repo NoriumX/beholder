@@ -1,6 +1,7 @@
 use crate::state::AppState;
 use bh_config::{HostAction, HostRule, ProxyConfig};
 use bh_proxy::{HostRules, HostStats};
+use std::sync::Arc;
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 
@@ -35,7 +36,7 @@ pub fn effective_rules(proxy: &ProxyConfig) -> HostRules {
     }
 }
 
-pub fn build_snapshot(proxy: &ProxyConfig, stats: &HostStats, capturing: bool) -> HostRulesSnapshot {
+pub fn build_snapshot(proxy: &ProxyConfig, captures: &[Arc<HostStats>]) -> HostRulesSnapshot {
     let rules = proxy
         .rules
         .iter()
@@ -43,14 +44,13 @@ pub fn build_snapshot(proxy: &ProxyConfig, stats: &HostStats, capturing: bool) -
             host: rule.host.clone(),
             action: rule.action,
             enabled: rule.enabled,
-            hits: if capturing { stats.hits(&rule.host) } else { 0 },
+            hits: captures.iter().map(|stats| stats.hits(&rule.host)).sum(),
         })
         .collect();
-    let failing = if capturing {
-        stats.suspected_cert_rejections(&effective_rules(proxy))
-    } else {
-        Vec::new()
-    };
+    let effective = effective_rules(proxy);
+    let mut failing: Vec<String> = captures.iter().flat_map(|stats| stats.suspected_cert_rejections(&effective)).collect();
+    failing.sort();
+    failing.dedup();
     HostRulesSnapshot {
         rules,
         failing,
@@ -74,8 +74,11 @@ pub fn split_hosts(
 }
 
 async fn snapshot(state: &AppState, proxy: &ProxyConfig) -> HostRulesSnapshot {
-    let capturing = state.proxy.lock().await.is_some();
-    build_snapshot(proxy, &state.host_stats, capturing)
+    let mut captures: Vec<_> = state.sessions.secondary.lock().await.iter().map(|(_, s)| s.stats.clone()).collect();
+    if state.proxy.lock().await.is_some() {
+        captures.push(state.host_stats.clone());
+    }
+    build_snapshot(proxy, &captures)
 }
 
 #[tauri::command]
@@ -145,7 +148,7 @@ mod tests {
     #[test]
     fn snapshot_lists_the_always_skipped_hosts() {
         let proxy = ProxyConfig::default();
-        let snapshot = build_snapshot(&proxy, &HostStats::default(), false);
+        let snapshot = build_snapshot(&proxy, &[]);
         assert_eq!(snapshot.always, proxy.tls_bypass_hosts);
     }
     use std::time::Duration;
@@ -180,15 +183,15 @@ mod tests {
 
     #[test]
     fn snapshot_lists_rules_in_config_order_with_hits() {
-        let stats = HostStats::default();
-        stats.record_hit("*.b2clogin.com");
-        stats.record_hit("*.b2clogin.com");
-        stats.record_hit("telemetry.example.com");
+        let captures: [Arc<HostStats>; 2] = Default::default();
+        captures[0].record_hit("*.b2clogin.com");
+        captures[1].record_hit("*.b2clogin.com");
+        captures[1].record_hit("telemetry.example.com");
         let config = proxy(vec![
             rule("telemetry.example.com", HostAction::Block, true),
             rule("*.b2clogin.com", HostAction::Skip, false),
         ]);
-        let snapshot = build_snapshot(&config, &stats, true);
+        let snapshot = build_snapshot(&config, &captures);
         assert_eq!(
             snapshot.rules,
             vec![
@@ -211,12 +214,8 @@ mod tests {
 
     #[test]
     fn snapshot_has_zero_hits_and_no_failing_hosts_without_a_capture() {
-        let stats = HostStats::with_failing_age(Duration::ZERO);
-        stats.record_hit("a.example.com");
-        stats.record_connect("pinned.example.com");
-        stats.record_connect("pinned.example.com");
         let config = proxy(vec![rule("a.example.com", HostAction::Skip, true)]);
-        let snapshot = build_snapshot(&config, &stats, false);
+        let snapshot = build_snapshot(&config, &[]);
         assert_eq!(snapshot.rules[0].hits, 0);
         assert!(snapshot.failing.is_empty());
     }
@@ -232,7 +231,7 @@ mod tests {
             rule("covered.example.com", HostAction::Skip, true),
             rule("muted.example.com", HostAction::Block, false),
         ]);
-        let snapshot = build_snapshot(&config, &stats, true);
+        let snapshot = build_snapshot(&config, &[Arc::new(stats), Arc::default()]);
         assert_eq!(
             snapshot.failing,
             vec!["muted.example.com", "pinned.example.com"]
@@ -242,7 +241,7 @@ mod tests {
     #[test]
     fn snapshot_serializes_to_the_command_shape() {
         let config = proxy(vec![rule("*.b2clogin.com", HostAction::Skip, true)]);
-        let json = serde_json::to_value(build_snapshot(&config, &HostStats::default(), true))
+        let json = serde_json::to_value(build_snapshot(&config, &[Arc::default()]))
             .unwrap();
         assert_eq!(
             json,

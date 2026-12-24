@@ -4,6 +4,7 @@ import { AlertCircle, ArrowRight, Check, Loader2, RotateCcw, X } from "lucide-re
 import { resolveEmulator } from "./provision";
 import { invoke } from "../../lib/tauri";
 import { useTraffic } from "../../store/traffic";
+import { startCapture } from "../capture/startCapture";
 import { Button } from "../../components/ui/Button";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 
@@ -25,7 +26,6 @@ export function OnboardingPanel({
   createdNew: boolean;
   onCancel: () => void;
 }) {
-  const setCapture = useTraffic((s) => s.setCapture);
   const setActiveView = useTraffic((s) => s.setActiveView);
   const [statuses, setStatuses] = useState<StepStatus[]>(() =>
     createdNew ? ["done", "active", "pending", "pending"] : ["pending", "active", "pending", "pending"],
@@ -74,10 +74,10 @@ export function OnboardingPanel({
       if (step === STEP_CAPTURE) {
         setStatus(STEP_CAPTURE, "active");
         setDetail("installing CA certificate and starting the proxy");
-        const p = await invoke<number>("capture_start", { serial: serialRef.current });
-        setPort(p);
-        setCapture(true, p);
-        useTraffic.getState().setTarget(serialRef.current, avdName, "emulator");
+        const serial = serialRef.current;
+        if (!serial) throw new Error(`${avdName} is not running`);
+        useTraffic.getState().setTarget(serial, avdName, "emulator");
+        setPort(await startCapture(serial));
         setStatus(STEP_CAPTURE, "done");
         setStatus(STEP_DONE, "done");
         setDetail("");

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "../lib/tauri";
-import { useTraffic } from "../store/traffic";
+import { useCapturing } from "./deviceSessions";
 import { optimisticSnapshot, toPayload, type HostRulesSnapshot, type HostRulesState } from "../features/hostRules/rules";
 
 export const HOST_RULES_POLL_MS = 2000;
@@ -9,11 +9,11 @@ export const hostRulesQueryKey = ["host-rules"] as const;
 const hostRulesMutationKey = ["set-host-rules"] as const;
 
 export function useHostRules() {
-  const captureOn = useTraffic((s) => s.captureOn);
+  const capturing = useCapturing();
   return useQuery({
     queryKey: hostRulesQueryKey,
     queryFn: () => invoke<HostRulesSnapshot>("host_rules"),
-    refetchInterval: captureOn ? HOST_RULES_POLL_MS : false,
+    refetchInterval: capturing ? HOST_RULES_POLL_MS : false,
     retry: 0,
   });
 }

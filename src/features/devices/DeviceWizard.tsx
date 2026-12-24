@@ -11,6 +11,7 @@ import {
   useWatchedDevicesQuery,
 } from "../../queries/deviceProbe";
 import { useTraffic } from "../../store/traffic";
+import { useDeviceSessions } from "../../queries/deviceSessions";
 import type { TierId } from "../../store/types";
 import { startCapture } from "../capture/startCapture";
 import { DoctorPanel } from "../emulators/DoctorPanel";
@@ -25,7 +26,7 @@ function WizardBody({ serial }: { serial: string }) {
   const device = devicesQ.data?.find((d) => d.serial === serial) ?? null;
   const online = device?.state === "Online";
   const probeQ = useDeviceProbeQuery(serial, online);
-  const captureOn = useTraffic((s) => s.captureOn);
+  const capturing = useDeviceSessions().some((s) => s.serial === serial && s.capturing);
   const isTarget = useTraffic((s) => s.targetSerial === serial);
   const targetPackage = useTraffic((s) => s.targetPackage);
   const setTargetPackage = useTraffic((s) => s.setTargetPackage);
@@ -75,7 +76,7 @@ function WizardBody({ serial }: { serial: string }) {
       <DeviceWizardView
         model={model}
         openCard={openCard}
-        capturing={captureOn}
+        capturing={capturing}
         busy={busy}
         onAction={onAction}
         onCapture={() => void run(() => startCapture(serial))}

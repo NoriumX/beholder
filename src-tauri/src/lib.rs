@@ -146,7 +146,7 @@ pub fn run() {
                             if hook_store.mapping_session() != Some(epoch) { return; }
                             task.poke();
                         }
-                        let Some(serial) = state.active_serial.lock().await.clone() else { return };
+                        let Some(serial) = hook_store.mapping_device() else { return };
                         if hook_store.mapping_session() != Some(epoch) || !gate.admit(&name, std::time::Instant::now()) {
                             return;
                         }
@@ -199,6 +199,7 @@ pub fn run() {
             commands::controls::connect(app.handle());
             commands::agent::spawn_agent_connections_task(app.handle().clone());
             tauri::async_runtime::spawn(commands::share::run(app.handle().clone()));
+            tauri::async_runtime::spawn(sessions::watch(app.handle().clone()));
 
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -277,6 +278,7 @@ pub fn run() {
             commands::capture::screenmap_recording,
             commands::capture::capture_stop,
             commands::capture::capture_health,
+            sessions::device_sessions,
             commands::capture::capture_restart,
             commands::host_rules::host_rules,
             commands::host_rules::set_host_rules,

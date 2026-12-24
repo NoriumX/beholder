@@ -29,6 +29,7 @@ import { loadFilters, loadFollow, saveFilters, saveFollow } from "./lib/prefs";
 import { startMock } from "./lib/mock";
 import { queryClient } from "./lib/query";
 import { updateRecording } from "./queries/screenmap";
+import { refreshDeviceSessions } from "./queries/deviceSessions";
 import { CommandBar } from "./features/capture/CommandBar";
 import type { Filters } from "./features/requests/filters";
 import { RequestsView } from "./features/requests/RequestsView";
@@ -225,7 +226,7 @@ export default function App() {
     let disposeAgent: (() => void) | undefined;
     let disposeShare: (() => void) | undefined;
     let disposeRecording: (() => void) | undefined;
-    let disposeLabCapture: (() => void) | undefined;
+    let disposeSessions: (() => void) | undefined;
     const agentEvents = isTauri
       ? import("@tauri-apps/api/event").then(({ listen }) => listenAgentEvents(listen))
       : null;
@@ -269,10 +270,8 @@ export default function App() {
         listen<boolean>("screenmap-recording", (e) => updateRecording(queryClient, e.payload)).then((un) => {
           disposeRecording = un;
         });
-        listen<{ serial: string; port: number }>("lab-capture-started", (e) => {
-          useTraffic.getState().setCapture(true, e.payload.port);
-        }).then((un) => {
-          disposeLabCapture = un;
+        listen("device-sessions", () => refreshDeviceSessions()).then((un) => {
+          disposeSessions = un;
         });
       });
     }
@@ -285,7 +284,7 @@ export default function App() {
       disposeAgent?.();
       disposeShare?.();
       disposeRecording?.();
-      disposeLabCapture?.();
+      disposeSessions?.();
       void agentEvents?.then((remove) => remove.forEach((stop) => stop()));
       stopMockFn?.();
     };

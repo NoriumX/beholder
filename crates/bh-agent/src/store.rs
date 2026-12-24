@@ -590,6 +590,15 @@ impl AgentStore {
         Some(progress)
     }
 
+    pub fn lab_run_list(&self) -> Vec<Value> {
+        let mut lab = json!({});
+        self.attach_lab_runs(&mut lab);
+        match lab["runs"].take() {
+            Value::Array(runs) => runs,
+            _ => Vec::new(),
+        }
+    }
+
     fn attach_lab_runs(&self, lab: &mut Value) {
         let runs = self.lab_runs.lock().unwrap_or_else(|e| e.into_inner());
         let listed: Vec<Value> = runs
@@ -846,6 +855,11 @@ impl AgentStore {
     pub fn mapping_session(&self) -> Option<u64> {
         let epoch = self.mapping_epoch.load(Ordering::Acquire);
         (epoch % 2 == 1).then_some(epoch)
+    }
+
+    pub fn mapping_device(&self) -> Option<String> {
+        self.mapping_session()?;
+        self.screenmap_state.lock().unwrap().session.as_ref().map(|s| s.device.clone())
     }
 
     pub fn screenmap_end(&self) {

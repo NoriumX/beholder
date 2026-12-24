@@ -2,6 +2,7 @@ import { emit, type listen } from "@tauri-apps/api/event";
 import type { ReportRequest } from "../lab/agentReports";
 import { toast } from "../../components/ui/toast";
 import { queryClient } from "../../lib/query";
+import { refreshDeviceSessions } from "../../queries/deviceSessions";
 import { useConsole } from "../../store/console";
 import { useTraffic } from "../../store/traffic";
 import { useRoutes } from "../routes/store";
@@ -20,7 +21,7 @@ export function updateAgentCapture(event: Capture) {
     state.setTarget(event.serial, name, event.emulator ? "emulator" : "device");
     state.setTargetPackage(event.package);
   }
-  state.setCapture(event.port != null, event.port);
+  void refreshDeviceSessions();
 }
 
 export function listenAgentEvents(on: typeof listen) {

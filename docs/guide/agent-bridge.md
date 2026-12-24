@@ -31,7 +31,7 @@ Beholder checks permissions on every control call. Remove a module to block subs
 | Module in `controls` | Additional tools and scope |
 | --- | --- |
 | `emulators` | `beholder_emulator_create`, `beholder_emulator_duplicate`, `beholder_emulator_launch`. Duplication copies the stopped emulator's data. |
-| `capture` | `beholder_capture_start` may install the capture CA and configure a proxy. `beholder_capture_stop` checks the active serial. |
+| `capture` | `beholder_capture_start` may install the capture CA and configure a proxy. Each serial is captured on its own. `beholder_capture_stop` ends the capture of the serial you pass and leaves the others running. |
 | `console` | `beholder_console_start` and `beholder_console_stop` control logcat on one device. |
 | `routes` | `beholder_route_set` toggles an existing key. Disable a conflicting route before enabling another for the same host and prefix. |
 | `mocks` | `beholder_mock_set` adds or replaces a mock, `beholder_mock_enable` turns one on or off and `beholder_mock_remove` removes one or all. Mocks are saved and survive a restart. A mock makes Beholder answer matching requests itself, so the app sees data that the real service did not send. See [Mocks](./mocks.md). |

@@ -171,14 +171,6 @@ describe("traffic store metro status", () => {
     useTraffic.getState().setMetro(null);
     expect(useTraffic.getState().metro).toBeNull();
   });
-
-  it("clears metro status when capture turns off", () => {
-    useTraffic.getState().setMetro(metroStatus);
-    useTraffic.getState().setCapture(true, 9090);
-    expect(useTraffic.getState().metro).toEqual(metroStatus);
-    useTraffic.getState().setCapture(false);
-    expect(useTraffic.getState().metro).toBeNull();
-  });
 });
 
 const completedWithBody = (id: number, size = 10, wire: number | null = 4, status = 200): TrafficEvent => ({

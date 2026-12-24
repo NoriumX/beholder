@@ -791,11 +791,11 @@ fn execute(
         let target = serial.clone().ok_or("choose a device or an emulator to capture its traffic")?;
         phase(store, "Starting capture".into());
         let main_free = store.active_lab_runs() <= 1
-            && app.try_state::<AppState>().is_some_and(|s| tauri::async_runtime::block_on(async { s.proxy.lock().await.is_none() }));
+            && app.try_state::<AppState>().is_some_and(|s| tauri::async_runtime::block_on(async {
+                s.proxy.lock().await.is_none() && !s.sessions.secondary.lock().await.contains(&target)
+            }));
         if exclusive || main_free {
-            if let Some(port) = tauri::async_runtime::block_on(crate::commands::capture::ensure_capture(app, &target))? {
-                let _ = app.emit("lab-capture-started", json!({ "serial": target, "port": port }));
-            }
+            tauri::async_runtime::block_on(crate::commands::capture::ensure_capture(app, &target))?;
         }
         if !exclusive {
             lease = Some(tauri::async_runtime::block_on(crate::sessions::lease(app, &target))?);

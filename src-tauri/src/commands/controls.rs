@@ -201,7 +201,7 @@ async fn execute(app: &tauri::AppHandle, op: Action, args: Value) -> Result<Valu
                 Ok(json!({"launching":name()}))
             }
         }
-        Action::Health => Ok(json!(capture::capture_health(state, app.clone()).await?)),
+        Action::Health => Ok(json!(capture::capture_health(state, app.clone(), Some(serial.to_string()).filter(|s| !s.is_empty())).await?)),
         Action::StartCapture | Action::StopCapture => {
             if let Some(pkg) = package.as_deref() {
                 bh_agent::lab::valid_app(pkg)?;

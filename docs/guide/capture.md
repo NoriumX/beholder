@@ -11,7 +11,9 @@ Behind the scenes, starting a capture:
 3. Starts a local MITM proxy on a random port
 4. Saves the current global proxy and sets it to `10.0.2.2:<port>`
 
-Stopping the capture restores the saved proxy. Phones use a different transport, described in [Physical devices](./physical-devices.md).
+You can capture several devices at the same time. Each one starts and stops on its own, and its requests carry its name.
+
+Stopping a capture restores the saved proxy of that device. Phones use a different transport, described in [Physical devices](./physical-devices.md).
 
 ## The request list
 

@@ -19,6 +19,7 @@ vi.stubGlobal(
 const { CommandBar, sharedChipLabel } = await import("./CommandBar");
 const { useTraffic } = await import("../../store/traffic");
 const { shareQueryKey } = await import("../../queries/share");
+const { deviceSessionsKey } = await import("../../queries/deviceSessions");
 
 function status(patch: Partial<ShareStatus> = {}): ShareStatus {
   return {
@@ -47,6 +48,9 @@ function status(patch: Partial<ShareStatus> = {}): ShareStatus {
 function render(data: ShareStatus | null) {
   const client = new QueryClient();
   if (data) client.setQueryData(shareQueryKey(false), data);
+  client.setQueryData(deviceSessionsKey, [
+    { serial: "emulator-5554", device: "Pixel", port: 8080, package: null, started_at: Date.now(), main: true, capturing: true, testing: false, test: null, mapping: false },
+  ]);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <CommandBar />
@@ -55,7 +59,7 @@ function render(data: ShareStatus | null) {
 }
 
 beforeEach(() => {
-  const patch = { activeView: "requests" as const, captureOn: true, capturePort: 8080, metro: null, targetSerial: "emulator-5554", targetAvd: "Pixel" };
+  const patch = { activeView: "requests" as const, metro: null, targetSerial: "emulator-5554", targetAvd: "Pixel" };
   useTraffic.setState(patch);
   Object.assign(useTraffic.getInitialState(), patch);
 });

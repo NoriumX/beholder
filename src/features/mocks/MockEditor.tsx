@@ -2,6 +2,7 @@ import { useState } from "react";
 import clsx from "clsx";
 import { Braces, Inbox, PencilLine, RotateCcw, ServerCrash, Trash2, WifiOff, X } from "lucide-react";
 import { useTraffic } from "../../store/traffic";
+import { useCapturing } from "../../queries/deviceSessions";
 import { useMockAction, useMockDevices, useMocks } from "../../queries/mocks";
 import { Button, type ButtonIcon } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
@@ -50,7 +51,7 @@ function MockForm({ target, mocks, onClose }: { target: MockTarget; mocks: MockE
   const save = useMockAction("mocks_save");
   const remove = useMockAction("mocks_remove");
   const devices = useMockDevices();
-  const captureOn = useTraffic((s) => s.captureOn);
+  const capturing = useCapturing();
 
   const { source, before, real } = start;
   const byHand = !before && !target.exchange;
@@ -76,7 +77,7 @@ function MockForm({ target, mocks, onClose }: { target: MockTarget; mocks: MockE
     setTried(true);
     if (problem || busy) return;
     save.mutateAsync({ mocks: [{ ...mock, enabled }] }).then(() => {
-      if (enabled) toast(captureOn ? "Mock on. Repeat the action in your app to see it." : "Mock on. Start the capture to use it.");
+      if (enabled) toast(capturing ? "Mock on. Repeat the action in your app to see it." : "Mock on. Start the capture to use it.");
       onClose();
     }, () => {});
   }

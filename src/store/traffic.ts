@@ -58,8 +58,6 @@ interface TrafficState {
   wsConnections: Map<number, WsConnection>;
   seen: Set<number>;
   activeView: View;
-  captureOn: boolean;
-  capturePort: number | null;
   metro: MetroStatus | null;
   requestCount: number;
   sessionBytesIn: number;
@@ -86,7 +84,6 @@ interface TrafficState {
   requestSelect: (id: number) => void;
   setPendingSelectId: (id: number | null) => void;
   setActiveView: (v: View) => void;
-  setCapture: (on: boolean, port?: number | null) => void;
   setMetro: (m: MetroStatus | null) => void;
   ingest: (events: TrafficEvent[]) => void;
   clear: () => void;
@@ -104,8 +101,6 @@ export const useTraffic = create<TrafficState>((set) => ({
   wsConnections: new Map(),
   seen: new Set(),
   activeView: "requests",
-  captureOn: false,
-  capturePort: null,
   metro: null,
   requestCount: 0,
   sessionBytesIn: 0,
@@ -132,8 +127,6 @@ export const useTraffic = create<TrafficState>((set) => ({
   requestSelect: (id) => set({ pendingSelectId: id, activeView: "requests" }),
   setPendingSelectId: (id) => set({ pendingSelectId: id }),
   setActiveView: (v) => set({ activeView: v }),
-  setCapture: (on, port = null) =>
-    set((s) => ({ captureOn: on, capturePort: on ? port : null, metro: on ? s.metro : null })),
   setMetro: (m) => set({ metro: m }),
   setInstallLog: (line) => set({ installLog: line }),
   setUiConfig: (c) => set({ uiConfig: c }),

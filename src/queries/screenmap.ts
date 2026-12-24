@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
-import { useTraffic } from "../store/traffic";
+import { useCapturing } from "./deviceSessions";
 import { invoke } from "../lib/tauri";
 import type { ScreenMapApps, ScreenMapStatus } from "../features/screenmap/types";
 
@@ -21,11 +21,11 @@ export function updateRecording(client: QueryClient, active: boolean) {
 }
 
 export function useRecording() {
-  const captureOn = useTraffic((s) => s.captureOn);
+  const capturing = useCapturing();
   return useQuery({
     queryKey: recordingKey,
     queryFn: () => invoke<boolean>("screenmap_recording"),
-    enabled: captureOn,
+    enabled: capturing,
     staleTime: Infinity,
     retry: 0,
   });

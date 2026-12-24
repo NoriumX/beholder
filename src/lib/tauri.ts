@@ -1,6 +1,7 @@
 import { createRoutesMock, ROUTE_MOCK_COMMANDS } from "./mock";
 import { browserMocks, MOCK_COMMANDS } from "../features/mocks/browser";
 import type { AvdInfo } from "../store/types";
+import type { DeviceSession } from "../queries/deviceSessions";
 import type { LabRunning, LabTest } from "../features/lab/types";
 import type { CatalogAction, CatalogModule, CatalogScenario } from "../features/lab/catalog";
 import type { MapTestStep } from "../features/screenmap/testPath";
@@ -114,6 +115,30 @@ const mockImages = [
 ];
 
 let mockRuns: LabRunning[] = [];
+let mockMapped: string | null = null;
+const mockCaptures = new Map<string, { startedAt: number; port: number; package: string | null }>();
+
+async function mockDeviceSessions(): Promise<DeviceSession[]> {
+  const { runs } = mockProgress();
+  const recording = await routesMock.invoke("screenmap_recording");
+  const serials = [...new Set([...mockCaptures.keys(), ...runs.map((run) => run.serial ?? "")])].filter(Boolean);
+  return serials.map((serial, i) => {
+    const capture = mockCaptures.get(serial);
+    const run = runs.find((r) => r.serial === serial);
+    return {
+      serial,
+      device: mockAvds.find((avd) => avd.serial === serial)?.name ?? serial,
+      port: capture?.port ?? null,
+      package: capture?.package ?? null,
+      started_at: run?.startedAt ?? capture?.startedAt ?? 0,
+      main: i === 0,
+      capturing: capture != null,
+      testing: run != null,
+      test: run?.test ?? null,
+      mapping: recording === true && mockMapped === serial,
+    };
+  });
+}
 
 function mockProgress() {
   const now = Date.now();
@@ -204,14 +229,23 @@ function mockLab() {
 }
 
 async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (cmd === "screenmap_set_recording") mockMapped = args?.enabled ? String(args.serial) : null;
   if (ROUTE_MOCK_COMMANDS.includes(cmd)) return routesMock.invoke(cmd, args) as Promise<T>;
   if (MOCK_COMMANDS.includes(cmd)) return browserMocks(cmd, args) as Promise<T>;
   switch (cmd) {
+    case "device_sessions":
+      return (await mockDeviceSessions()) as T;
     case "capture_start":
-    case "capture_restart":
+    case "capture_restart": {
+      const serial = String(args?.serial);
+      mockCaptures.set(serial, { startedAt: Date.now(), port: 8080 + mockCaptures.size, package: (args?.package as string | null) ?? null });
+      return mockCaptures.get(serial)?.port as T;
+    }
     case "capture_stop":
-      await routesMock.invoke("screenmap_set_recording", { enabled: false });
-      return (cmd === "capture_stop" ? undefined : 8080) as T;
+      if (args?.serial) mockCaptures.delete(String(args.serial));
+      else mockCaptures.clear();
+      if (!mockMapped || !mockCaptures.has(mockMapped)) await routesMock.invoke("screenmap_set_recording", { enabled: false });
+      return undefined as T;
     case "adb_status":
       return "/opt/mock/adb" as T;
     case "list_devices":

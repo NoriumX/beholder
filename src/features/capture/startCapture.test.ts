@@ -14,10 +14,13 @@ vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeIt
 
 const { startCapture, stopCapture } = await import("./startCapture");
 const { useTraffic } = await import("../../store/traffic");
+const { queryClient } = await import("../../lib/query");
+const { deviceSessionsKey } = await import("../../queries/deviceSessions");
 
 beforeEach(() => {
   calls.length = 0;
   failCommand = null;
+  queryClient.setQueryData(deviceSessionsKey, []);
   useTraffic.setState({ targetSerial: null, targetKind: null, targetPackage: null });
 });
 
@@ -25,9 +28,8 @@ describe("startCapture", () => {
   it("sends the chosen app for the phone target", async () => {
     useTraffic.getState().setTarget("R5CT91", "S23", "device");
     useTraffic.getState().setTargetPackage("com.x.app");
-    await startCapture("R5CT91");
+    expect(await startCapture("R5CT91")).toBe(4321);
     expect(calls[0]?.args.package).toBe("com.x.app");
-    expect(useTraffic.getState().capturePort).toBe(4321);
   });
 
   it("sends no app for another serial", async () => {
@@ -48,18 +50,18 @@ describe("startCapture", () => {
   });
 });
 
-describe("stopCapture", () => {
-  it("turns capture off after capture_stop succeeds", async () => {
-    useTraffic.getState().setCapture(true, 4321);
-    await stopCapture();
-    expect(calls[0]?.command).toBe("capture_stop");
-    expect(useTraffic.getState().captureOn).toBe(false);
+describe("the list of sessions", () => {
+  const stale = () => queryClient.getQueryState(deviceSessionsKey)?.isInvalidated;
+
+  it("is read again after a capture stops, and only that device stops", async () => {
+    await stopCapture("R5CT91");
+    expect(calls[0]).toEqual({ command: "capture_stop", args: { serial: "R5CT91" } });
+    expect(stale()).toBe(true);
   });
 
-  it("keeps capture on and rethrows when capture_stop fails", async () => {
-    useTraffic.getState().setCapture(true, 4321);
+  it("is read again when the stop fails, and the error is not hidden", async () => {
     failCommand = "capture_stop";
-    await expect(stopCapture()).rejects.toThrow("adb offline");
-    expect(useTraffic.getState().captureOn).toBe(true);
+    await expect(stopCapture("R5CT91")).rejects.toThrow("adb offline");
+    expect(stale()).toBe(true);
   });
 });

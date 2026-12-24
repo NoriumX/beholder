@@ -13,14 +13,10 @@ it("tracks the device and package selected by an agent without reusing a differe
     targetName: null,
     targetKind: "device",
     targetPackage: "demo.app",
-    captureOn: true,
-    capturePort: 3131,
   });
   updateAgentCapture({ ...event, port: null, package: null });
   expect(useTraffic.getState()).toMatchObject({
     targetSerial: "second",
     targetPackage: "demo.app",
-    captureOn: false,
-    capturePort: null,
   });
 });

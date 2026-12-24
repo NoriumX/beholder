@@ -45,19 +45,19 @@ pub fn sweep(
     runner: &dyn CommandRunner,
     dir: &Path,
     online: &[String],
-    active: Option<&str>,
+    active: &[String],
 ) -> u32 {
     recorded(dir)
         .into_iter()
-        .filter(|serial| online.contains(serial) && Some(serial.as_str()) != active)
+        .filter(|serial| online.contains(serial) && !active.contains(serial))
         .filter(|serial| stop(runner, Some(dir), serial).is_ok())
         .count() as u32
 }
 
-pub fn retry_pending(runner: &dyn CommandRunner, dir: &Path, active: Option<&str>) -> u32 {
+pub fn retry_pending(runner: &dyn CommandRunner, dir: &Path, active: &[String]) -> u32 {
     let pending = recorded(dir)
         .iter()
-        .any(|serial| Some(serial.as_str()) != active);
+        .any(|serial| !active.contains(serial));
     if !pending {
         return 0;
     }
@@ -113,10 +113,10 @@ mod tests {
         record(&dir, "R5CT91").unwrap();
         let runner = FakeRunner::new();
         runner.enqueue_ok("List of devices attached\n\n");
-        assert_eq!(retry_pending(&runner, &dir, None), 0);
+        assert_eq!(retry_pending(&runner, &dir, &[]), 0);
         runner.enqueue_ok("List of devices attached\nR5CT91 device model:SM_S911B\n");
         runner.enqueue_ok("Starting: Intent { }");
-        assert_eq!(retry_pending(&runner, &dir, None), 1);
+        assert_eq!(retry_pending(&runner, &dir, &[]), 1);
         assert!(recorded(&dir).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -125,9 +125,9 @@ mod tests {
     fn nothing_pending_means_no_adb_traffic() {
         let dir = temp_dir("quiet");
         let runner = FakeRunner::new();
-        assert_eq!(retry_pending(&runner, &dir, None), 0);
+        assert_eq!(retry_pending(&runner, &dir, &[]), 0);
         record(&dir, "R5CT91").unwrap();
-        assert_eq!(retry_pending(&runner, &dir, Some("R5CT91")), 0);
+        assert_eq!(retry_pending(&runner, &dir, &["R5CT91".into()]), 0);
         assert!(runner.calls.lock().unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -141,7 +141,7 @@ mod tests {
         let runner = FakeRunner::new();
         runner.enqueue_ok("Starting: Intent { }");
         let online = ["ONLINE".to_string(), "ACTIVE".to_string(), "OTHER".to_string()];
-        assert_eq!(sweep(&runner, &dir, &online, Some("ACTIVE")), 1);
+        assert_eq!(sweep(&runner, &dir, &online, &["ACTIVE".into()]), 1);
         assert_eq!(runner.calls.lock().unwrap().len(), 1);
         assert_eq!(runner.calls.lock().unwrap()[0][1], "ONLINE");
         let left: Vec<String> = recorded(&dir).into_iter().collect();

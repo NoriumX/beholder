@@ -19,6 +19,7 @@ vi.stubGlobal(
 const { CommandBar, FloatingError } = await import("./CommandBar");
 const { useTraffic } = await import("../../store/traffic");
 const { useRoutes } = await import("../routes/store");
+const { deviceSessionsKey } = await import("../../queries/deviceSessions");
 const { routesQueryKey, routesHealthQueryKey } = await import("../../queries/routes");
 
 type TrafficState = ReturnType<typeof useTraffic.getState>;
@@ -36,6 +37,14 @@ function render(client = new QueryClient()) {
   );
 }
 
+function capturing(serial: string, device: string) {
+  const client = new QueryClient();
+  client.setQueryData(deviceSessionsKey, [
+    { serial, device, port: 8080, package: null, started_at: Date.now(), main: true, capturing: true, testing: false, test: null, mapping: false },
+  ]);
+  return client;
+}
+
 const ALL_VIEWS: View[] = [
   "requests",
   "websockets",
@@ -51,8 +60,6 @@ const ALL_VIEWS: View[] = [
 beforeEach(() => {
   setStore({
     activeView: "requests",
-    captureOn: false,
-    capturePort: null,
     metro: null,
     targetSerial: null,
     targetAvd: null,
@@ -79,20 +86,31 @@ describe("CommandBar", () => {
   });
 
   it("replaces the capture button with a live pill and health summary while capturing", () => {
-    setStore({
-      captureOn: true,
-      capturePort: 8080,
-      metro: { detected: true, port: 8081 },
-      targetSerial: "emulator-5554",
-      targetAvd: "Pixel_8_API_35",
-    });
-    const html = render();
+    setStore({ metro: { detected: true, port: 8081 }, targetSerial: "emulator-5554", targetAvd: "Pixel_8_API_35" });
+    const html = render(capturing("emulator-5554", "Pixel_8_API_35"));
     expect(html).toContain("Capturing");
     expect(html).toContain("00:00");
     expect(html).toContain('aria-label="Stop capture"');
     expect(html).not.toContain(">Capture</button>");
     expect(html).toContain("Proxy :8080, Metro :8081, checking health");
     expect(html).toContain('title="Capture doctor"');
+  });
+
+  it("stops naming Metro once the capture ends", () => {
+    setStore({ metro: { detected: true, port: 8081 }, targetSerial: "emulator-5554", targetAvd: "Pixel_8_API_35" });
+    expect(render()).not.toContain("Metro");
+  });
+
+  it("does not call the chosen device captured when only another one is", () => {
+    setStore({ targetSerial: "emulator-5554", targetAvd: "Pixel_8_API_35" });
+    const html = render(capturing("emulator-5556", "Pixel_9"));
+    expect(html).not.toContain("Capturing");
+    expect(html).toContain('title="Start capture"');
+  });
+
+  it("does not take a new emulator for the one that was captured on the same port", () => {
+    setStore({ targetSerial: "emulator-5554", targetAvd: "Pixel_10" });
+    expect(render(capturing("emulator-5554", "Pixel_9"))).not.toContain("Capturing");
   });
 
   it("lets the target button shrink so its name truncates instead of overlapping", () => {

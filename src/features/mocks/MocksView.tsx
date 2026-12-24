@@ -3,6 +3,7 @@ import clsx from "clsx";
 import { ArrowLeftRight, ChevronDown, ChevronRight, Copy, FolderInput, Pencil, Plus, PowerOff, Replace, RotateCcw, Trash2, X } from "lucide-react";
 import { qError } from "../../lib/query";
 import { useTraffic } from "../../store/traffic";
+import { useCapturing } from "../../queries/deviceSessions";
 import { useMockAction, useMockDevices, useMocks } from "../../queries/mocks";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
@@ -42,10 +43,9 @@ function PickAll({ label, ids, picked, onPick }: { label: string; ids: string[];
 }
 
 export function MocksView() {
-  const captureOn = useTraffic((s) => s.captureOn);
   const targetAvd = useTraffic((s) => s.targetAvd);
   const targetSerial = useTraffic((s) => s.targetSerial);
-  const query = useMocks(captureOn);
+  const query = useMocks(useCapturing());
   const devices = useMockDevices();
   const save = useMockAction("mocks_save");
   const enable = useMockAction("mocks_enable");

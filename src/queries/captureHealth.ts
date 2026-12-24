@@ -9,11 +9,11 @@ export type CaptureCheckT = {
   fix: string | null;
 };
 
-export function useCaptureHealthQuery(captureOn: boolean) {
+export function useCaptureHealthQuery(serial: string | null) {
   return useQuery({
-    queryKey: ["capture-health"],
-    queryFn: () => invoke<CaptureCheckT[]>("capture_health"),
-    enabled: isTauri && captureOn,
+    queryKey: ["capture-health", serial],
+    queryFn: () => invoke<CaptureCheckT[]>("capture_health", { serial }),
+    enabled: isTauri && serial != null,
     refetchInterval: 5000,
     staleTime: 4000,
     retry: 0,

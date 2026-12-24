@@ -20,9 +20,11 @@ pub mod routes;
 pub mod share;
 pub mod uitree;
 
-use bh_device::CommandRunner;
-
 pub(crate) fn emu_avd_name(runner: &std::sync::Arc<bh_device::RealRunner>, serial: &str) -> Option<String> {
+    avd_name(runner.as_ref(), serial)
+}
+
+pub(crate) fn avd_name(runner: &dyn bh_device::CommandRunner, serial: &str) -> Option<String> {
     let out = runner.run(&["-s", serial, "emu", "avd", "name"]).ok()?;
     out.stdout
         .lines()
