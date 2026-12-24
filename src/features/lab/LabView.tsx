@@ -22,7 +22,7 @@ import { RestoreButton } from "./RestoreCanvas";
 import { ReplayTrace } from "./ReplayTrace";
 import { RepositoryAudit } from "./RepositoryAudit";
 import { CaseEditor } from "./CaseEditor";
-import { LabOverview, type OverviewTarget } from "./LabOverview";
+import { LabOverview, type OverviewState, type OverviewTarget } from "./LabOverview";
 import { CoveragePanel } from "./CoveragePanel";
 import { RunAudit, RunBaseline } from "./RunBaseline";
 import { LabSetup } from "./LabSetup";
@@ -683,15 +683,19 @@ export function LabView() {
   const lab = useLab(true);
   const serial = useTraffic((s) => s.targetSerial);
   const impact = useTraffic((s) => s.uiConfig?.lab?.impact);
-  const [selection, setSelection] = useState<Selection>(() => {
-    const id = useLabSession.getState().pendingTest;
-    return id ? { kind: "test", id } : { kind: "overview" };
-  });
+  const [selection, setSelection] = useState<Selection>({ kind: "overview" });
   const [search, setSearch] = useState("");
   const [newModule, setNewModule] = useState(false);
+  const [overview, setOverview] = useState<OverviewState>({});
   const [filter, setFilter] = useState<"all" | "fail" | "never">("all");
   const setView = useTraffic((s) => s.setActiveView);
-  useEffect(() => { useLabSession.getState().selectTest(null); }, []);
+  useEffect(() => {
+    const { pendingTest, selectTest } = useLabSession.getState();
+    if (pendingTest) {
+      setSelection({ kind: "test", id: pendingTest });
+      selectTest(null);
+    }
+  }, []);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const createTest = useLabCommand<{ name: string; app: string | null }, string>("lab_create_test");
@@ -728,11 +732,14 @@ export function LabView() {
           <FolderCard />
         </div>
         <ReplayTrace />
-        <ParallelCheckout />
-        <PreviewButton from="lab" />
-        <RestoreButton from="lab" />
-        <CaseEditor />
-        <RepositoryAudit />
+        <details className="w-[320px] space-y-2 text-[13px]">
+          <summary className="focus-ring cursor-pointer rounded text-center">More testing tools</summary>
+          <ParallelCheckout />
+          <PreviewButton from="lab" />
+          <RestoreButton from="lab" />
+          <CaseEditor />
+          <RepositoryAudit />
+        </details>
         <LabSetup />
       </div>
     );
@@ -779,6 +786,7 @@ export function LabView() {
     <div className="flex h-full min-h-0 flex-col">
       <RunBar runs={data.runs ?? []} />
       <LabOverview key={data.dir} lab={data} serial={serial} proposals={proposals.data ?? []}
+        state={overview.dir === data.dir ? overview : {}} update={(next) => setOverview({ ...next, dir: data.dir })}
         proposalError={proposals.isError} open={setSelection} view={setView}
         library={clear} setup={showSetup} createModule={() => setNewModule(true)} />
       {newModule && <NewModule modules={modules} onClose={() => setNewModule(false)} onCreated={(id) => { setNewModule(false); setSelection({ kind: "catalog", id }); }} />}
@@ -788,7 +796,7 @@ export function LabView() {
 
   return (
     <div className="flex h-full min-h-0">
-      <aside className="w-[260px] shrink-0 overflow-auto border-r border-line px-3 py-4">
+      {!compose && <aside className="w-[260px] shrink-0 overflow-auto border-r border-line px-3 py-4">
         <Button icon={FlaskConical} className="mb-2 w-full" onClick={home}>Lab overview</Button>
         <SectionTitle>Lab folder</SectionTitle>
         <FolderCard dir={data.dir} />
@@ -952,13 +960,16 @@ export function LabView() {
             {p.file}: {p.error.includes("[run]") ? "has old run settings" : "has a syntax error"}
           </p>
         ))}
-      </aside>
+      </aside>}
 
       {newModule && <NewModule modules={modules} onClose={() => setNewModule(false)} onCreated={(id) => { setNewModule(false); setSelection({ kind: "catalog", id }); }} />}
       {compose && selection?.kind === "compose" ? (
         <ScenarioAssistant key={compose.file} module={compose} serial={serial} busy={proposalBusy(data)}
-          templateId={selection.template} suggestion={selection.suggestion} onClose={home}
-          onSaved={(scenario) => setSelection({ kind: "catalog", id: compose.file, scenario })} />
+          templateId={selection.template} suggestion={selection.suggestion} description={selection.description} backLabel="Back to Lab" onClose={home}
+          onSaved={(scenario) => {
+            setOverview({ ...overview, dir: data.dir, file: compose.file, scenario, page: "canvas", text: "" });
+            setSelection({ kind: "catalog", id: compose.file, scenario });
+          }} />
       ) : pending && owner && owner.revision === pending.draft.revision ? (
         <ScenarioAssistant key={pending.id + pending.draft.revision} module={owner} serial={serial}
           proposal={pending} busy={proposalBusy(data)}

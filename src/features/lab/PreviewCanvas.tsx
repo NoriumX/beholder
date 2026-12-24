@@ -170,7 +170,7 @@ export function PreviewCanvas({ from }: { from: From }) {
       <Button icon={ArrowLeft} disabled={busy} onClick={() => {
         useLabCanvas.setState({ from: null });
         useTraffic.getState().setActiveView(from);
-      }}>{from === "lab" ? "Lab" : "Canvas"}</Button>
+      }}>{from === "lab" ? "Lab" : "Live devices"}</Button>
       <h1 className="mr-auto ml-2 flex items-center gap-2 text-[15px] font-semibold"><Workflow size={17} />Synthetic checkout</h1>
       <Button icon={RefreshCw} disabled={busy || devices.isFetching || !isTauri}
         onClick={() => { clear(); void devices.refetch(); }}>Refresh devices</Button>

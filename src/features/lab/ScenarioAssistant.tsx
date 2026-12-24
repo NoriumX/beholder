@@ -18,6 +18,8 @@ interface Props {
   proposal?: Proposal;
   templateId?: string;
   suggestion?: Candidate;
+  description?: string;
+  backLabel?: string;
   serial: string | null;
   busy: boolean;
   onClose: () => void;
@@ -31,6 +33,8 @@ export function PlanCanvas({ draft, values }: { draft: ScenarioDraft; values: Re
     const navigate = actionMode([action]) === "navigate";
     const Icon = navigate ? MousePointerClick : Eye;
     const checks = action.steps.filter((s) => !s.tap && !s.type_var);
+    const check = checks.length === 1 ? checks[0] : undefined;
+    const expected = check?.equals_var ? values[check.equals_var] || "Value needed" : check?.equals;
     return {
       id: String(i), x: (i % 2) * 294, y: 112 * i, width: 232, height: 126,
       content: <button type="button" aria-label={"Inspect step " + (i + 1) + " · " + action.name}
@@ -41,8 +45,9 @@ export function PlanCanvas({ draft, values }: { draft: ScenarioDraft; values: Re
           <Icon size={14} />{i + 1} · {navigate ? "Interaction" : "Check"}
         </span>
         <strong className="w-full truncate text-[15px]">{action.name}</strong>
-        <span className="w-full truncate text-muted">{action.from} → {action.to}</span>
-        <span className="w-full truncate">{checks.length} {checks.length === 1 ? "check" : "checks"} · {checks[checks.length - 1]?.visible}</span>
+        <span className="w-full truncate text-muted">{action.from === action.to ? "On " + action.from : action.from + " → " + action.to}</span>
+        <span className="w-full truncate">{expected != null ? "Expected · " + expected
+          : check ? "Visible · " + check.visible : checks.length ? checks.length + " checks" : "Interaction only"}</span>
       </button>,
     };
   });
@@ -68,7 +73,7 @@ export function PlanCanvas({ draft, values }: { draft: ScenarioDraft; values: Re
   </>;
 }
 
-function Expectations({ scenario }: { scenario: CatalogScenario }) {
+export function Expectations({ scenario }: { scenario: CatalogScenario }) {
   const expect = scenario.expect;
   if (!expect) return null;
   return <details className="break-words rounded-lg bg-surface-2 p-2.5 text-muted">
@@ -80,10 +85,23 @@ function Expectations({ scenario }: { scenario: CatalogScenario }) {
   </details>;
 }
 
-export function ScenarioAssistant({ module, serial, busy, onClose, onSaved, proposal, templateId, suggestion }: Props) {
+function fromDescription(module: CatalogModule, text: string, choices: string[] = []) {
+  const plan = describeScenario(module, text, choices);
+  const matches = matchingScenarios(module, plan.path);
+  const template = matches.length === 1 ? matches[0] : undefined;
+  const first = !matches.length && plan.path[0];
+  return {
+    plan, template, name: plan.path.map((a) => a.name).join(" → "),
+    feature: template?.feature ?? (first ? first.to : ""),
+    requires: template?.requires ?? (first ? module.fresh_install ? "Start from clean install" : "Start on " + first.from : ""),
+  };
+}
+
+export function ScenarioAssistant({ module, serial, busy, onClose, onSaved, proposal, templateId, suggestion, description, backLabel }: Props) {
   const [initial] = useState(() => {
     if (proposal) return proposalPlan(module, proposal);
     if (suggestion) return proposalPlan(module, { draft: { ...suggestion.draft, template: null } });
+    if (description) return fromDescription(module, description);
     const source = module.scenarios.find((s) => s.id === templateId);
     if (!source || source.draft_only) return;
     return proposalPlan(module, { draft: {
@@ -91,7 +109,7 @@ export function ScenarioAssistant({ module, serial, busy, onClose, onSaved, prop
       requires: source.requires, actions: source.actions, values: source.values, template: source.id,
     } });
   });
-  const [text, setText] = useState(initial?.plan.parts.join(" → ") ?? "");
+  const [text, setText] = useState(description ?? initial?.plan.parts.join(" → ") ?? "");
   const [plan, setPlan] = useState<{ draft: ScenarioDraft; revision: string; choices: string[] } | undefined>(
     initial && { draft: initial.plan, revision: module.revision, choices: [] });
   const [name, setName] = useState(initial?.name ?? "");
@@ -126,16 +144,13 @@ export function ScenarioAssistant({ module, serial, busy, onClose, onSaved, prop
 
   function build(choices: string[] = []) {
     save.reset();
-    const next = describeScenario(module, text, choices);
-    setPlan({ draft: next, revision: module.revision, choices });
-    setInputs(next.values);
-    const matches = matchingScenarios(module, next.path);
-    selectTemplate(matches.length === 1 ? matches[0] : undefined);
-    setName(next.path.map((a) => a.name).join(" → "));
-    if (!matches.length && next.path.length) {
-      setFeature(next.path[0].to);
-      setRequires(module.fresh_install ? "Start from clean install" : "Start on " + next.path[0].from);
-    }
+    const next = fromDescription(module, text, choices);
+    setPlan({ draft: next.plan, revision: module.revision, choices });
+    setInputs(next.plan.values);
+    setSource(next.template?.id ?? "");
+    setName(next.name);
+    setFeature(next.feature);
+    setRequires(next.requires);
   }
 
   let scenario: CatalogScenario | undefined;
@@ -153,8 +168,8 @@ export function ScenarioAssistant({ module, serial, busy, onClose, onSaved, prop
 
   return <section className="flex min-w-0 flex-1 flex-col gap-3 overflow-auto p-5 text-[12px]">
     <header className="flex flex-wrap items-center gap-3">
-      <Button icon={ArrowLeft} disabled={save.isPending || apply.isPending} onClick={onClose}>{module.name}</Button>
-      <h2 className="mr-auto text-[17px] font-semibold">{proposal ? "Review agent proposal" : "Describe scenario"}</h2>
+      <Button icon={ArrowLeft} disabled={save.isPending || apply.isPending} onClick={onClose}>{backLabel ?? module.name}</Button>
+      <h2 className="mr-auto text-[17px] font-semibold">{proposal ? "Review agent proposal" : backLabel ? "Scenario canvas · " + module.name : "Describe scenario"}</h2>
       <span className="text-muted">{isolation ? "One clean install" : proposal ? "Pending review · No device input" : "Local draft · No device input"}</span>
       <Button variant="primary" icon={Check} disabled={locked || !scenario || expired} onClick={() => {
         if (!scenario || !plan) return;
@@ -180,7 +195,7 @@ export function ScenarioAssistant({ module, serial, busy, onClose, onSaved, prop
       <textarea aria-label="Scenario description" rows={2} maxLength={2048} disabled={save.isPending}
         className="focus-ring min-w-0 flex-1 resize-y rounded-md bg-surface-2 p-2.5 text-[13px]"
         placeholder={example} value={text} onChange={(e) => { setText(e.target.value); setPlan(undefined); save.reset(); }} />
-      <Button icon={Waypoints} variant="subtle" disabled={!text.trim() || locked || (!!proposal && !!plan)} onClick={() => build()}>Build plan</Button>
+      {(!plan || stale || issue) && <Button icon={Waypoints} variant="subtle" disabled={!text.trim() || locked || (!!proposal && !!plan)} onClick={() => build()}>Build plan</Button>}
     </div>}
     {save.error != null && <p role="alert" className="text-danger">{qError(save.error)}</p>}
     {apply.error != null && <p role="alert" className="text-danger">{qError(apply.error)}</p>}

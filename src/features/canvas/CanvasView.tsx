@@ -1,6 +1,6 @@
 import { Activity, useEffect, useRef, useState } from "react";
 import clsx from "clsx";
-import { ArrowUpRight, CircleCheck, CircleX, Eye, LayoutGrid, Maximize2, Minimize2, MonitorSmartphone, RefreshCw, X } from "lucide-react";
+import { ArrowUpRight, CircleCheck, CircleX, Eye, FlaskConical, LayoutGrid, Maximize2, Minimize2, MonitorSmartphone, RefreshCw, X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -234,9 +234,10 @@ function DeviceCanvas() {
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-line bg-bg text-[12px] text-txt"
       onKeyDown={(e) => { if (e.key === "Escape") setFocused(false); }}>
       <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-2.5">
-        <h1 className="flex items-center gap-2 text-[14px] font-semibold"><LayoutGrid size={16} />Canvas</h1>
+        <h1 className="flex items-center gap-2 text-[14px] font-semibold"><LayoutGrid size={16} />Live devices</h1>
+        <Button icon={FlaskConical} onClick={() => useTraffic.getState().setActiveView("lab")}>Open Lab</Button>
         <span className="flex items-center gap-1.5 text-muted"><Eye size={14} />{isTauri ? "Observing" : "View only · Demo"}</span>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <PreviewButton from="canvas" />
           <RestoreButton from="canvas" />
           {isTauri && active && (

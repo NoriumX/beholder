@@ -2,9 +2,9 @@
 
 The Emulators view manages everything Beholder needs on the device side.
 
-## Compare screens in Canvas
+## Compare screens in Live devices {#compare-screens-in-canvas}
 
-Open **Canvas** and attach up to four running Android emulators before starting a test in Lab. Start capture for each emulator if you need its network evidence. Select a screen to inspect its latest Lab result and up to 20 observed requests. An exchange on the same device may come from another action. Open the request and check its identifier before attributing it to a step.
+Choose **Live devices** from the device sidebar or the Lab header. Select **Open Lab** to return to your work. Attach up to four running Android emulators before starting a test in Lab. Start capture for each emulator if you need its network evidence. Select a screen to inspect its latest Lab result and up to 20 observed requests. An exchange on the same device may come from another action. Open the request and check its identifier before attributing it to a step.
 
 Live video prioritizes the selected screen and keeps at most two streams open. Other visible screens use snapshots. Pan a screen out of view to pause its images while Lab and request observations continue. Bring it back to resume.
 
@@ -14,7 +14,7 @@ Live video prioritizes the selected screen and keeps at most two streams open. O
 - **Detach** stops viewing that emulator. Lab and capture continue independently. A disconnected device keeps its last snapshot, marked offline. Reconnect to start a fresh observation window.
 - **Stop Lab run** in the inspector stops the selected run and its remaining tests after confirmation. The other emulators continue. A new connection, run or job invalidates a pending confirmation.
 
-Canvas is view-only by default. Screens remain in memory while attached. Switching away suspends the viewer, and returning resumes observation. On static screens Android may produce a single frame. The viewer falls back to snapshots when the video stalls.
+Live devices is view-only by default. Screens remain in memory while attached. Switching away suspends the viewer, and returning resumes observation. On static screens Android may produce a single frame. The viewer falls back to snapshots when the video stalls.
 
 ### Experimental manual taps
 

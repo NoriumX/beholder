@@ -6,17 +6,21 @@ A catalog module groups reusable actions and scenarios for one Android app. A sc
 
 Open **Set up Lab** to check your device, Argent, folder, app build and service routes. A route listed in a file still needs a service check. Choose a module and select **Connect & check services** to verify its targets and fixture before navigation.
 
-**Overview** counts the latest verdict per case. Select a duration bar or result to open that case. **Coverage** compares runs under matching conditions. **Library** contains suites, environments, tests and the action catalog. **Live canvas** opens the device comparison workspace.
+**Start** is for creating or resuming a test. Choose a module and describe the steps using its actions, pick an action or choose **Use example**. **Build plan** opens the draft on the canvas for review. Check the values, starting state and expectations before selecting **Save scenario**. Saving does not run the test. **Customize** controls which panels appear on Start. Expand **Testing tools** for Screen Map, Network, SQLite, routes and APKs.
 
-On **Scenario canvas**, select a module and scenario. Drag the background to pan, zoom to inspect a path and select a node to see its transition. **Open scenario** leads to execution and evidence. **Use as template** copies the path, inputs and matching expectations for review. Saving creates a separate scenario. Draft-only repairs stay in their original approval flow.
+**Results** shows the latest verdict per case. **Needs review** groups failed, blocked, mixed and outdated results. Filter by name or group and open a case to inspect its evidence. **Coverage & performance** compares runs under matching conditions.
+
+**Library** contains suites, environments, tests and the action catalog. Use [Live devices](./emulators#compare-screens-in-canvas) to compare screens, then choose **Open Lab** to resume your draft or selected step in the same session.
+
+Choose **View steps** on a saved scenario or select a module and scenario in **Scenario canvas**. Drag the background to pan, zoom to inspect a path and select a node to see its transition. **Review run settings** opens the scenario in the catalog. Check the target and services there before running. **Use as template** copies the path, inputs and matching expectations for review. Saving creates a separate scenario. Draft-only repairs stay in their original approval flow.
 
 ### Discover scenarios
 
-Select a module on the canvas and choose **Discover scenarios**. Lab compares action entry and exit states with the paths in saved scenarios. Choose an action to focus the search. The preview distinguishes unused actions, new transitions and missing inputs or services. A path can exist without ever passing a test.
+On **Start**, select a module and choose **Discover scenarios** in **Agent review**. Lab compares action entry and exit states with the paths in saved scenarios. Choose an action to focus the search. The preview distinguishes unused actions, new transitions and missing inputs or services. A path can exist without ever passing a test.
 
 Choose **Review on canvas** to inspect the UI steps, enter synthetic test values and confirm the starting state. Saving creates a separate case. Inspect the target and protected paths before running navigation. New paths do not inherit business expectations from different paths.
 
-[Connected agents](./agent-bridge#discover-missing-scenarios) can also queue proposals. Select a pending item under **Agent review** and choose **Review**. **Library** lists every pending proposal, including dismiss and revalidation controls.
+[Connected agents](./agent-bridge#discover-missing-scenarios) can also queue proposals. Select a pending item under **Agent review** and choose **Review proposal**. **Library** lists every pending proposal, including dismiss and revalidation controls.
 
 ## Start with a screen check
 
@@ -177,7 +181,7 @@ Lab suggests a cause when a preparation step fails, the driver reports an unread
 
 ### Business checks on the canvas
 
-Open a completed scenario in **Lab → Action catalog → Business checks**. Each layer links to the run verdict. Select a node to compare **Expected** and **Observed**. Lab opens the first failing layer, then prioritizes missing evidence. Drag nodes, pan or use **Fit to view** to reset the camera. The canvas summarizes text assertions, request counts, timing and data checks without showing selectors, captured text, paths or receipt IDs. The underlying report still contains the original evidence. Keep it private.
+Open a completed scenario in **Lab → Library → Action catalog → Business checks**. Each layer links to the run verdict. Select a node to compare **Expected** and **Observed**. Lab opens the first failing layer, then prioritizes missing evidence. Drag nodes, pan or use **Fit to view** to reset the camera. The canvas summarizes text assertions, request counts, timing and data checks without showing selectors, captured text, paths or receipt IDs. The underlying report still contains the original evidence. Keep it private.
 
 Lab derives visibility and text checks from the actions, and checks protected attempts when capture is enabled. A blocked write still fails the run. A draft fixture requires zero orders, outbox rows, pending messages and cumulative enqueues at both boundaries. A simulated delivery uses its own receipt, device outbox, SQL, acknowledgement and recovery rules. A retry authorized by the simulation must leave the original order intact.
 
@@ -215,7 +219,7 @@ Lab must confirm the process is absent and the startup file is missing before la
 
 ## Describe a scenario
 
-Open a module in **Lab → Action catalog** and choose **Describe scenario**. With the [example catalog](#example-definition), enter `Open the cart, then check the draft equals "$50.00".` Select **Build plan**. This works locally with catalog names, IDs and common English and Spanish phrases. No model or device connection is required to draft a plan.
+Open a module in **Lab → Library → Action catalog** and choose **Describe scenario**. With the [example catalog](#example-definition), enter `Open the cart, then check the draft equals "$50.00".` Select **Build plan**. This works locally with catalog names, IDs and common English and Spanish phrases. No model or device connection is required to draft a plan.
 
 1. Describe one step at a time. Separate steps with “then”, an arrow or a new line. Click an available action to insert its exact ID. Use a number or double-quoted text for a single test value. Keep credentials out of descriptions and values.
 2. Select each node on the canvas to inspect its entry and exit screens, visible controls, taps, typed values and checks. Choose among ambiguous actions. Rewrite negative instructions as positive catalog checks. Lab blocks disconnected steps and conflicting values.
@@ -714,7 +718,7 @@ See the [delivery plan](./lab-roadmap) for fixture isolation, wider coverage, pe
 
 ## Coverage and performance
 
-Open **Lab → Coverage & performance**. The canvas connects suites and features to individual tests, matrix variants and catalog scenarios. Select a scenario to inspect its last result, then use **Open scenario** to go to the definition. Drag nodes, pan or zoom to rearrange the view. Each page shows up to four cases. Switch to **Table** to scan all matching cases.
+Open **Lab → Results → Coverage & performance**. The canvas connects suites and features to individual tests, matrix variants and catalog scenarios. Select a scenario to inspect its last result, then use **Open scenario** to go to the definition. Drag nodes, pan or zoom to rearrange the view. Each page shows up to four cases. Switch to **Table** to scan all matching cases.
 
 Filter by suite or action catalog, search by name or select a status. The totals count loaded cases within the search and scope. Shared tests count once even when several suites point to the same node. Unreadable definitions are excluded.
 
@@ -801,11 +805,11 @@ A confirmed action fails as soon as one timely observation matches every rejecte
 
 ## Inspect a recorded input
 
-Open **Lab → Replay trace** and select a local trace with an embedded plan. In **Input history**, select an input and an observation to compare the preceding state, that exact sample and the expected values. Intermediate states can differ while the final verdict still passes. An absent field reads **Missing**. A dash means there is no aligned expectation. Plans with conditional steps or shared flows show observations without guessing which step matched by position. Replaying leaves the device and the source trace untouched.
+Open **Lab → Library → Replay trace** and select a local trace with an embedded plan. In **Input history**, select an input and an observation to compare the preceding state, that exact sample and the expected values. Intermediate states can differ while the final verdict still passes. An absent field reads **Missing**. A dash means there is no aligned expectation. Plans with conditional steps or shared flows show observations without guessing which step matched by position. Replaying leaves the device and the source trace untouched.
 
 ## Compare two recorded runs
 
-Open **Lab → Replay trace → Compare runs**. Select a passing reference and a candidate. Both files are replayed locally. The comparison opens the first differing input. Each row compares the final observation after that input. A missing observation or frame stays missing. Expand a step to inspect it. See **Single trace** for earlier observations, including transient forbidden states.
+Open **Lab → Library → Replay trace → Compare runs**. Select a passing reference and a candidate. Both files are replayed locally. The comparison opens the first differing input. Each row compares the final observation after that input. A missing observation or frame stays missing. Expand a step to inspect it. See **Single trace** for earlier observations, including transient forbidden states.
 
 Prepare each file from an embedded-plan JSON trace and a context file. Use only screenshots you have reviewed. For example, a 720 × 1600 recording can mask the two system bars with these pixel rectangles.
 
@@ -860,7 +864,7 @@ Collect at least 30 pairs per layout on two layouts, alternate runner order, and
 
 ## Record, review and repair a case
 
-Open **Lab → Case editor** on desktop. The experimental editor uses the running Screen Map session for recording and the per-action engine for device runs.
+Open **Lab → Library → Case editor** on desktop. The experimental editor uses the running Screen Map session for recording and the per-action engine for device runs.
 
 1. Start capture for one test app, enable mapping with taps, and choose **Record taps**. Use the emulator, check that the last tap has appeared, then choose **Finish recording** before stopping mapping. The editor uses only events from this recording. A changed session invalidates the draft.
 2. Resolve unidentified taps using stable app IDs. Enter a text field ID, the starting text and expected text. Choose **Review checks**. Both values must be explicit and distinct.
@@ -892,7 +896,7 @@ The JSON summary includes the workflow commit, expected build, selection, expect
 
 ## Explore faults offline
 
-Choose **Lab → Replay trace → Healthy order → Explore faults**. Start from a passing trace and inspect the expected and observed verdict for each change. A mismatch identifies an engine or evidence contract problem. Simulated faults never count as device coverage.
+Choose **Lab → Library → Replay trace → Healthy order → Explore faults**. Start from a passing trace and inspect the expected and observed verdict for each change. A mismatch identifies an engine or evidence contract problem. Simulated faults never count as device coverage.
 
 With Node 24 and a local engine build, run `node scripts/lab-pilot/explore.mjs trace.json 42`. Use the same version 1 trace and unsigned 32-bit seed to reproduce the same sample. The check changes one input, observation, request, receipt or row count per copy. It evaluates up to 24 variants and reports the untested count. Choose **Check remaining** in Lab or append `--all` on the command line to exhaust the defined single faults. Lab can pause and resume from the last completed batch. Orders include a preexisting row, a rejected or late receipt and a second acceptance. Exit 0 means all generated cases matched, 1 indicates a mismatch, 2 indicates partial coverage and 3 indicates invalid input or an execution error. The report omits app data.
 
@@ -912,7 +916,7 @@ node scripts/lab-pilot/audit.mjs client/send.ts service/save.ts review.json
 
 The scanner uses Beholder's TypeScript parser and local Git metadata. It reads only the two selected JS or TS files, capped at 256 KiB each. It skips symbolic links, hidden paths, common build and dependency directories and common secret filenames. It never installs or executes the selected projects. The new JSON file carries relative paths, revisions, file change flags, candidate line numbers and parser status. A changed file is compared against HEAD. Exit 2 indicates an unsupported file, parse error or more than 50 candidate lines. Exit 3 indicates a rejected scope or output error.
 
-1. In **Lab → Repository audit**, open the source review. Check the revision and any uncommitted changes. A literal fetch POST, a post method or a possible write call is only a candidate.
+1. In **Lab → Library → Repository audit**, open the source review. Check the revision and any uncommitted changes. A literal fetch POST, a post method or a possible write call is only a candidate.
 2. Select both call sites after confirming they describe the same operation. Choose whether the service commits once per request or once per operation ID. The parser cannot infer transaction semantics or delivery guarantees.
 3. Inspect the control and paths with one to three lost responses on the freeform canvas. The model assumes one user, a stable ID and a final successful response. A counterexample describes those assumptions. An unsupported source stays inconclusive.
 4. Select a path with lost responses and choose **Run in Lab**. Node 24 starts three independent loopback receivers. Each uses a new in-memory SQLite database. One is a healthy control. Two deliberately drop the connection after committing each of the first one to three requests. One inserts on every request, the other enforces a unique operation ID. Compare the observed row count after every POST with the model and check the final receipt. The chosen repositories and Android devices remain untouched.
@@ -970,7 +974,7 @@ For command-line launches without this section, set `ADB_SERVER_SOCKET` to `tcp:
 
 Keep this file outside the repository. Use the dedicated server's `adb devices -l` output and verify each AVD with `adb -s SERIAL emu avd name` and `adb -s SERIAL emu avd id`. Update the file after every restart. The four-device checkout uses a separate manifest.
 
-Open **Lab → Scenario canvas → Synthetic checkout** or choose **Synthetic checkout** in Canvas. Select **Refresh devices** after updating the fleet. Confirm the two serials before choosing **Run both devices**. Each row follows the emulator connection, sign-in, catalog and payment preview. Select any node to inspect its checks. Use the stop control on a device to cancel just its run.
+Open **Lab → Start → Practice → Synthetic checkout** or choose **Synthetic checkout** in **Live devices**. Select **Refresh devices** after updating the fleet. Confirm the two serials before choosing **Run both devices**. Each row follows the emulator connection, sign-in, catalog and payment preview. Select any node to inspect its checks. Use the stop control on a device to cancel just its run.
 
 **Both previews verified** requires overlapping sessions, four matched receipts and no outstanding work. A stopped device leaves the pair incomplete even when its peer passes. Expand **Run folder** to locate the independent results and shared counters in `summary.json`. This control exercises the service through Android shell clients. It never installs an APK or submits an order.
 
@@ -1012,13 +1016,13 @@ node scripts/lab-pilot/parallel.mjs fleet.json reference
 node scripts/lab-pilot/parallel.mjs fleet.json candidate --seed-defect
 ```
 
-The runner reserves guest port 18792 without replacing a reverse mapping. All four apps must be ready with zero drafts in their new scopes before any tap. Only payment preview is reachable. The overlap in `summary.json` measures the common interval of the four first live driver commands, including observations. Each `.json` trace combines confirmed inputs with UI, request and scoped SQLite evidence. Open the matching `.review.json` pair in **Lab → Replay trace → Compare runs**.
+The runner reserves guest port 18792 without replacing a reverse mapping. All four apps must be ready with zero drafts in their new scopes before any tap. Only payment preview is reachable. The overlap in `summary.json` measures the common interval of the four first live driver commands, including observations. Each `.json` trace combines confirmed inputs with UI, request and scoped SQLite evidence. Open the matching `.review.json` pair in **Lab → Library → Replay trace → Compare runs**.
 
 The seeded server case must fail on its first input when a 500 appears as an empty catalog. The other three must pass. A successful command means all expected outcomes matched. A failed setup, ambiguous observation, missing interruption, unexpected request, mismatched outcome or absent overlap prevents a successful batch. Use a fresh output directory each time.
 
 ### Run the four scenarios from Lab
 
-Start Beholder with the [private restore session](#connect-a-private-restore-session) configured. Choose **Lab → Parallel checkout** and review the four assignments before selecting **Run on 4 devices**. Lab checks the fleet manifest again, verifies the private transports, AVDs and both installed APKs, then restarts the synthetic probe on each device.
+Start Beholder with the [private restore session](#connect-a-private-restore-session) configured. Choose **Lab → Library → Parallel checkout** and review the four assignments before selecting **Run on 4 devices**. Lab checks the fleet manifest again, verifies the private transports, AVDs and both installed APKs, then restarts the synthetic probe on each device.
 
 Each device gets a separate Beholder HTTP proxy, request history and reverse mapping to its own loopback entry point. This capture is limited to the probe. It leaves Android's system proxy, certificates, the Routes selection and unrelated captures alone. The four entry points use one shared checkout service. A verified row requires matching HTTP paths and statuses, service receipts, UI observations and the expected SQLite draft. The HTTP count includes session setup and interrupted requests. Only completed business reads get receipts.
 
@@ -1068,7 +1072,7 @@ Lab checks the source and target again before starting. A different trace, manif
 
 ### Restore a state on the canvas
 
-1. Open **Lab → Restore state** or **Canvas → Restore state**. Choose **Open run folder** and select the original checkout folder. Use the folder containing the trace and the matching `.draft.json` file.
+1. Open **Lab → Library → Restore state** or **Live devices → Restore state**. Choose **Open run folder** and select the original checkout folder. Use the folder containing the trace and the matching `.draft.json` file.
 2. Choose **Source run**. The canvas shows the saved draft and the original path to payment. Open any recorded node to see the full frame, SQLite count and request status. Without a private fleet, the inspector stays in review mode.
 3. Under **Continue with**, keep the same case or choose a compatible branch. For example, choose **Standard checkout** as the source and **Connection loss** as the continuation. A dashed line marks the plan. No input has been sent yet.
 4. Review the named emulator and transport. **Confirm restore** restarts the test app and sends live taps. **Stop restore** requests cancellation before the next action. Wait for the active driver call to finish.

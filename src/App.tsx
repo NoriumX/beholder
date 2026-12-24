@@ -82,6 +82,7 @@ const views = {
 const SettingsView = views.settings.component;
 const DatabaseView = views.database.component;
 const CanvasView = views.canvas.component;
+const LabView = views.lab.component;
 const ScreenMapView = views.screenmap.component;
 const loading = <div role="status" className="p-5 text-[12px] text-muted">Loading…</div>;
 
@@ -100,6 +101,7 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
     label: "Device",
     items: [
       { id: "emulators", label: "Emulators", icon: MonitorSmartphone },
+      { id: "canvas", label: "Live devices", icon: LayoutGrid },
       { id: "apks", label: "APKs", icon: Package },
       { id: "database", label: "Databases", icon: Database },
       { id: "console", label: "Console", icon: SquareTerminal },
@@ -110,7 +112,6 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
     items: [
       { id: "screenmap", label: "Screen map", icon: Waypoints },
       { id: "lab", label: "Lab", icon: FlaskConical },
-      { id: "canvas", label: "Canvas", icon: LayoutGrid },
       { id: "uitree", label: "UI tree", icon: ListTree },
     ],
   },
@@ -119,14 +120,16 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
 export default function App() {
   const activeView = useTraffic((s) => s.activeView);
   const displayed = useDeferredValue(activeView);
-  const ActiveView = displayed === "requests" || displayed === "database" || displayed === "canvas" || displayed === "screenmap" ? null : views[displayed].component;
+  const ActiveView = displayed === "requests" || displayed === "database" || displayed === "canvas" || displayed === "lab" || displayed === "screenmap" ? null : views[displayed].component;
   const [databaseOpened, setDatabaseOpened] = useState(false);
   const [mapOpened, setMapOpened] = useState(false);
   const [canvasOpened, setCanvasOpened] = useState(false);
+  const [labOpened, setLabOpened] = useState(false);
   useEffect(() => {
     if (displayed === "database") setDatabaseOpened(true);
     if (displayed === "screenmap") setMapOpened(true);
     if (displayed === "canvas") setCanvasOpened(true);
+    if (displayed === "lab") setLabOpened(true);
   }, [displayed]);
   const setActiveView = useTraffic((s) => s.setActiveView);
   const ingest = useTraffic((s) => s.ingest);
@@ -418,6 +421,13 @@ export default function App() {
                 </div>
               </Activity>
             )}
+            {(labOpened || displayed === "lab") && (
+              <Activity mode={displayed === "lab" ? "visible" : "hidden"}>
+                <div className="anim-view-enter min-h-0 flex-1">
+                  <LabView />
+                </div>
+              </Activity>
+            )}
             {(canvasOpened || displayed === "canvas") && (
               <Activity mode={displayed === "canvas" ? "visible" : "hidden"}>
                 <div className="anim-view-enter min-h-0 flex-1">
@@ -432,7 +442,7 @@ export default function App() {
                 </div>
               </Activity>
             )}
-            {displayed !== "database" && displayed !== "canvas" && displayed !== "screenmap" && <div key={displayed} className="anim-view-enter min-h-0 flex-1">
+            {(displayed === "requests" || ActiveView) && <div key={displayed} className="anim-view-enter min-h-0 flex-1">
               {displayed === "requests" && (
                 <RequestsView
                   filters={filters}

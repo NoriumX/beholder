@@ -2,10 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import type { CatalogModule } from "./catalog";
+import type { OverviewState } from "./LabOverview";
+import { coverage } from "./coverage";
 import type { Lab } from "./types";
 
 vi.mock("../../lib/tauri", () => ({ invoke: vi.fn(), isTauri: false }));
 const { LabOverview } = await import("./LabOverview");
+const { matchingResults } = await import("./LabResults");
 const { ScenarioAssistant } = await import("./ScenarioAssistant");
 
 const module: CatalogModule = {
@@ -14,11 +17,11 @@ const module: CatalogModule = {
   scenarios: [{ id: "small", feature: "Prices", name: "Small cart", mode: "inspect", actions: ["total"], requires: "Ready", values: { price: "50" } }],
 };
 
-function overview(catalog: Lab["catalog"] = []) {
+function overview(catalog: Lab["catalog"] = [], state: OverviewState = {}) {
   const lab: Lab = { dir: "lab", running: null, matrices: [], tests: [], problems: [], catalog };
   return renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
     <LabOverview lab={lab} serial={null} open={vi.fn()} view={vi.fn()} library={vi.fn()} setup={vi.fn()} createModule={vi.fn()}
-      proposals={[]} proposalError={false} />
+      state={state} update={vi.fn()} proposals={[]} proposalError={false} />
   </QueryClientProvider>);
 }
 
@@ -28,15 +31,60 @@ it("guides an empty lab to its first module without inventing activity", () => {
   expect(html).not.toMatch(/NaN|Use as template|Business checks passed/);
 });
 
-it("exposes a real canvas, distinguishes missing evidence and keeps isolated drafts out of templates", () => {
+it("starts with editable actions and a single path to each saved scenario", () => {
   const html = overview([module]);
-  expect(html).toContain("Canvas workspace");
+  expect(html).toContain("Live devices");
   expect(html).toContain("Synthetic checkout");
   expect(html).toContain("Read total");
   expect(html).toContain("1 not run");
+  expect(html).toContain("View Small cart on canvas");
+  expect(html).toContain("Customize");
+  expect(html).not.toMatch(/Canvas workspace|Business checks/);
+});
+
+it("exposes a real canvas and keeps isolated drafts out of templates", () => {
+  const html = overview([module], { page: "canvas" });
+  expect(html).toContain("Canvas workspace");
+  expect(html).toContain("Expected · 50");
+  expect(html).toContain("Equals 50");
   expect(html).toContain("Use as template");
   const draft = { ...module.scenarios[0], draft_only: true };
-  expect(overview([{ ...module, scenarios: [draft] }])).not.toContain("Use as template");
+  expect(overview([{ ...module, scenarios: [draft] }], { page: "canvas" })).not.toContain("Use as template");
+});
+
+it("never draws a shortened plan when a referenced action is missing", () => {
+  const broken = { ...module.scenarios[0], actions: ["total", "missing"] };
+  const html = overview([{ ...module, scenarios: [broken] }], { page: "canvas" });
+  expect(html).toContain("An action is missing");
+  expect(html).not.toMatch(/Canvas workspace|Review run settings/);
+});
+
+it("prepares a description for review with the supplied value before any run", () => {
+  const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
+    <ScenarioAssistant module={module} serial={null} description={'Read total "25"'} busy={false} onClose={vi.fn()} onSaved={vi.fn()} />
+  </QueryClientProvider>);
+  expect(html).toContain("Equals 25");
+  expect(html).toContain("Ready");
+  expect(html).toContain("Save scenario");
+  expect(html).not.toContain("Accept &amp; save");
+});
+
+it("filters review results by scenario without treating missing evidence as a pass", () => {
+  const [row] = coverage({ dir: "lab", running: null, matrices: [], tests: [], problems: [], catalog: [module] }, []);
+  const cases = (["untested", "failed", "mixed", "stale", "blocked", "passed", "running"] as const).map((state) => ({ ...row, state }));
+  expect(matchingResults(cases, "review", " SMALL ").map((c) => c.state)).toEqual(["failed", "mixed", "stale", "blocked"]);
+  expect(matchingResults(cases, "passed", "unknown")).toEqual([]);
+  expect(matchingResults(cases, "untested", "")).toEqual([row]);
+  const html = overview([module], { page: "results" });
+  expect(html).toContain("No check evidence for this selection.");
+  expect(html).not.toMatch(/NaN|0 ms/);
+});
+
+it("restores the search and verdict filter when returning from a result", () => {
+  const html = overview([module], { page: "results", results: { query: "Small", filter: "review" } });
+  expect(html).toContain('value="Small"');
+  expect(html).toMatch(/aria-pressed="true"[^>]*>Needs review/);
+  expect(html).toContain("No matching scenarios");
 });
 
 it("loads a template as an editable local copy, never an agent approval", () => {

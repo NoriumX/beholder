@@ -114,7 +114,7 @@ export function RestoreCanvas({ from }: { from: "lab" | "canvas" }) {
       <Button icon={ArrowLeft} size="sm" disabled={busy} onClick={() => {
         useLabCanvas.setState({ from: null });
         useTraffic.getState().setActiveView(from);
-      }}>{from === "lab" ? "Lab" : "Canvas"}</Button>
+      }}>{from === "lab" ? "Lab" : "Live devices"}</Button>
       <h1 className="flex items-center gap-2 text-sm font-semibold"><RotateCcw size={16} />Restore state</h1>
       <span className="h-4 w-px bg-line" />
       <span className="text-muted">Draft checkout</span>
