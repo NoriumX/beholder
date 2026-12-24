@@ -252,6 +252,7 @@ struct RunRequest {
     serial: Option<String>,
     options: Option<Value>,
     environment: Option<String>,
+    profile: Option<String>,
     allow_writes: Option<bool>,
 }
 
@@ -286,7 +287,7 @@ fn is_exclusive(base: &RunOptions, jobs: &[Job]) -> bool {
 }
 
 fn plan_run(dir: &Path, request: RunRequest) -> Result<Plan, String> {
-    let RunRequest { matrix, matrices, suite, test, rows, serial, options, environment, allow_writes } = request;
+    let RunRequest { matrix, matrices, suite, test, rows, serial, options, environment, profile, allow_writes } = request;
     let env_file = match environment {
         Some(e) => Some(e).filter(|e| !e.is_empty()),
         None => matrix
@@ -294,7 +295,12 @@ fn plan_run(dir: &Path, request: RunRequest) -> Result<Plan, String> {
             .and_then(|m| bh_agent::lab::matrix_environment(dir, m))
             .or_else(|| suite.as_deref().and_then(|s| bh_agent::lab_suite::environment(dir, s))),
     };
-    let env = env_file.map(|f| bh_agent::lab_env::load(dir, &f)).transpose()?;
+    let column = profile.as_ref().map(|profile| json!({ "environment": env_file.as_deref().unwrap_or_default(), "profile": profile }));
+    let mut env = env_file.map(|f| bh_agent::lab_env::load(dir, &f)).transpose()?;
+    if let Some(profile) = profile.as_deref().filter(|p| !p.is_empty()) {
+        let profile = bh_agent::lab_plan::load(dir, bh_agent::lab_plan::PROFILES, profile)?;
+        env = Some(bh_agent::lab_plan::with_profile(env.unwrap_or(Value::Null), &profile));
+    }
     let request = options.unwrap_or(Value::Null);
     let resolve = |scenario: Option<&str>| -> Result<RunOptions, String> {
         let env_app = env.as_ref().is_some_and(|e| e["app"].is_string());
@@ -335,6 +341,14 @@ fn plan_run(dir: &Path, request: RunRequest) -> Result<Plan, String> {
             _ => scenario_jobs(dir, scenario, rows.as_deref(), &env_vars, options)?,
         });
     }
+    if let Some(column) = &column {
+        let named = |key: &str| column[key].as_str().unwrap_or_default();
+        let place = |out: &Path| bh_agent::lab::column_out(dir, out, named("environment"), named("profile"));
+        for job in &mut jobs {
+            job.out = place(&job.out);
+            job.variant = job.variant.as_deref().map(place);
+        }
+    }
     let first = jobs.first().ok_or("no rows to run")?;
     let mut claims: Vec<String> = jobs.iter().map(|j| j.out.display().to_string()).collect();
     claims.sort();
@@ -352,6 +366,7 @@ fn plan_run(dir: &Path, request: RunRequest) -> Result<Plan, String> {
         "startedAt": now_ms(),
         "exclusive": is_exclusive(&base, &jobs),
         "claims": claims,
+        "column": column,
     });
     Ok(Plan { jobs, base, serial, running })
 }
@@ -451,12 +466,13 @@ pub async fn lab_run(
     serial: Option<String>,
     options: Option<Value>,
     environment: Option<String>,
+    profile: Option<String>,
     allow_writes: Option<bool>,
 ) -> Result<(), String> {
     let store = agent.store.clone();
     let dir = lab_dir(&store)?;
     let serial = serial.filter(|s| !s.is_empty());
-    let plan = plan_run(&dir, RunRequest { matrix, matrices, suite, test, rows, serial, options, environment, allow_writes })?;
+    let plan = plan_run(&dir, RunRequest { matrix, matrices, suite, test, rows, serial, options, environment, profile, allow_writes })?;
     begin(app, &state, store, dir, vec![plan]).await
 }
 
@@ -491,6 +507,7 @@ pub async fn lab_run_parallel(
             serial: Some(serial.clone()),
             options: a.options,
             environment: a.environment,
+            profile: None,
             allow_writes: a.allow_writes,
         };
         let mut plan = plan_run(&dir, request).map_err(|e| format!("{serial}: {e}"))?;
@@ -1649,6 +1666,16 @@ pub fn lab_delete_environment(agent: State<'_, AgentState>, file: String) -> Res
 }
 
 #[tauri::command]
+pub fn lab_save_file(agent: State<'_, AgentState>, kind: String, file: String, value: Value, create: bool) -> Result<String, String> {
+    bh_agent::lab_plan::save(&lab_dir(&agent.store)?, &kind, &file, &value, create)
+}
+
+#[tauri::command]
+pub fn lab_delete_file(agent: State<'_, AgentState>, kind: String, file: String) -> Result<(), String> {
+    bh_agent::lab_plan::delete(&lab_dir(&agent.store)?, &kind, &file)
+}
+
+#[tauri::command]
 pub fn lab_set_secret(agent: State<'_, AgentState>, name: String, value: String) -> Result<(), String> {
     bh_agent::lab_env::set_secret(&lab_dir(&agent.store)?, &name, &value)
 }
@@ -1891,6 +1918,30 @@ mod tests {
         assert_eq!(prepared("matrices/flow.toml", true), [2, 0, 0, 2, 0, 0]);
         assert_eq!(prepared(".argent/e2e/app/flow", false), [0, 0, 0]);
         assert_eq!(prepared(".argent/e2e/app/flow/b.yaml", true), [0]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_profile_runs_on_top_of_its_environment_and_keeps_its_own_results() {
+        let dir = suite_dir("profile", "tests: [a]\n");
+        std::fs::create_dir_all(dir.join("environments")).unwrap();
+        std::fs::write(dir.join("environments/qa.toml"), "app = \"com.example.app\"\navd = \"QA\"\n[vars]\nclient = \"1\"\n").unwrap();
+        let seller = json!({ "role": "Seller", "avd": "Tablet", "vars": { "client": "7" } });
+        bh_agent::lab_plan::save(&dir, "profiles", "seller", &seller, true).unwrap();
+        let test = ".argent/e2e/app/flow/a.yaml";
+        let plan = |profile: Option<&str>| plan_run(&dir, RunRequest {
+            test: Some(test.into()), environment: Some("environments/qa.toml".into()), profile: profile.map(String::from), ..Default::default()
+        });
+        let before = plan(None).unwrap();
+        assert_eq!((before.jobs[0].out.clone(), before.running["column"].clone()), (dir.join("runs/_tests/app__flow__a"), Value::Null));
+        let own = plan(Some("")).unwrap();
+        assert_eq!((own.base.avd.as_deref(), own.jobs[0].out.clone()), (Some("QA"), dir.join("runs/_on/qa/-/_tests/app__flow__a")));
+        let seller = plan(Some("profiles/seller.toml")).unwrap();
+        assert_eq!((seller.base.avd.as_deref(), &seller.jobs[0].vars["client"]), (Some("Tablet"), &json!("7")));
+        assert_eq!(seller.jobs[0].out, dir.join("runs/_on/qa/seller/_tests/app__flow__a"));
+        assert_eq!(seller.running["column"], json!({ "environment": "environments/qa.toml", "profile": "profiles/seller.toml" }));
+        assert_ne!(own.running["claims"], seller.running["claims"]);
+        assert!(plan(Some("gone")).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

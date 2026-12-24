@@ -364,6 +364,8 @@ pub fn run() {
             commands::lab::lab_create_suite,
             commands::lab::lab_save_suite,
             commands::lab::lab_delete_suite,
+            commands::lab::lab_save_file,
+            commands::lab::lab_delete_file,
             commands::lab::lab_set_secret,
             commands::lab::lab_set_matrix_environment,
             commands::agent::screenmap_current,

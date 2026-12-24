@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 const SECRETS: &str = ".argent/secrets.env";
 
-fn safe(name: &str) -> bool {
+pub(crate) fn safe(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && !name.starts_with('-')
 }
 
@@ -44,7 +44,7 @@ pub fn list(dir: &Path) -> (Vec<Value>, Vec<Value>) {
     (envs, problems)
 }
 
-fn strip_empty(value: &Value) -> Option<Value> {
+pub(crate) fn strip_empty(value: &Value) -> Option<Value> {
     match value {
         Value::Null => None,
         Value::String(s) if s.is_empty() => None,

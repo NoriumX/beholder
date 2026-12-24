@@ -55,6 +55,53 @@ pub fn test_run_dir(dir: &Path, test: &str) -> PathBuf {
     dir.join("runs").join("_tests").join(slug)
 }
 
+const NO_NAME: &str = "-";
+
+fn stem(file: &str) -> &str {
+    match file.rsplit('/').next().unwrap_or(file).trim_end_matches(".toml") {
+        "" => NO_NAME,
+        name => name,
+    }
+}
+
+pub fn column_out(dir: &Path, out: &Path, environment: &str, profile: &str) -> PathBuf {
+    let runs = dir.join("runs");
+    let rest = out.strip_prefix(&runs).unwrap_or(out);
+    runs.join("_on").join(stem(environment)).join(stem(profile)).join(rest)
+}
+
+fn columns(dir: &Path) -> Vec<(String, String)> {
+    let inside = |path: &Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(path)
+            .map(|entries| entries.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .unwrap_or_default();
+        names.sort();
+        names
+    };
+    let on = dir.join("runs").join("_on");
+    inside(&on).into_iter().flat_map(|env| inside(&on.join(&env)).into_iter().map(move |profile| (env.clone(), profile)).collect::<Vec<_>>()).collect()
+}
+
+fn attach_results(dir: &Path, item: &mut Value, out: &Path, columns: &[(String, String)], revision: Option<&str>) {
+    let file = |kind: &str, name: &str| if name == NO_NAME { String::new() } else { format!("{kind}/{name}.toml") };
+    let mut last = baseline::review(last_run(out), revision);
+    let mut results = Vec::new();
+    for (env, profile) in columns {
+        let run = baseline::review(last_run(&column_out(dir, out, env, profile)), revision);
+        if run.is_null() {
+            continue;
+        }
+        if last["startedAt"].as_f64().unwrap_or_default() <= run["startedAt"].as_f64().unwrap_or_default() {
+            last = run.clone();
+        }
+        results.push(json!({ "environment": file("environments", env), "profile": file("profiles", profile), "last": run }));
+    }
+    item["last"] = last;
+    if !results.is_empty() {
+        item["results"] = json!(results);
+    }
+}
+
 fn last_run(out: &Path) -> Value {
     std::fs::read_to_string(out.join("run.json"))
         .ok()
@@ -326,6 +373,7 @@ fn execution_prerequisite(text: &str) -> Option<String> {
 pub fn read(dir: &Path) -> Value {
     let mut paths = Vec::new();
     tests_under(dir, &dir.join(".argent").join("e2e"), &mut paths);
+    let columns = columns(dir);
     let tests: Vec<Value> = paths
         .iter()
         .map(|path| {
@@ -333,11 +381,13 @@ pub fn read(dir: &Path) -> Value {
             let revision = source.as_deref().map(baseline::revision);
             let text = source.unwrap_or_default();
             let info = test_info(&text);
-            json!({
-                "path": path, "last": baseline::review(last_run(&test_run_dir(dir, path)), revision.as_deref()), "revision": revision, "vars": info["vars"], "app": info["app"],
+            let mut test = json!({
+                "path": path, "revision": revision, "vars": info["vars"], "app": info["app"],
                 "steps": info["steps"], "values": test_values(&text), "plan": test_plan(&text),
                 "prerequisite": execution_prerequisite(&text),
-            })
+            });
+            attach_results(dir, &mut test, &test_run_dir(dir, path), &columns, revision.as_deref());
+            test
         })
         .collect();
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("matrices"))
@@ -357,8 +407,8 @@ pub fn read(dir: &Path) -> Value {
                 let revision = tests.iter().find(|item| item["path"] == matrix["test"]).and_then(|item| item["revision"].as_str());
                 if let Some(rows) = matrix["rows"].as_array_mut() {
                     for row in rows {
-                        let last = row["name"].as_str().map(|r| last_run(&row_dir(dir, &name, r))).unwrap_or(Value::Null);
-                        row["last"] = baseline::review(last, revision);
+                        let out = row_dir(dir, &name, row["name"].as_str().unwrap_or_default());
+                        attach_results(dir, row, &out, &columns, revision);
                     }
                 }
                 if matrix.get("run").is_some() {
@@ -377,6 +427,10 @@ pub fn read(dir: &Path) -> Value {
     }
     let (suites, suite_problems) = crate::lab_suite::list(dir);
     problems.extend(suite_problems);
+    let (profiles, profile_problems) = crate::lab_plan::list(dir, crate::lab_plan::PROFILES);
+    problems.extend(profile_problems);
+    let (plans, plan_problems) = crate::lab_plan::list(dir, crate::lab_plan::PLANS);
+    problems.extend(plan_problems);
     let (catalog, catalog_problems) = crate::lab_catalog::list(dir);
     problems.extend(catalog_problems);
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -386,6 +440,8 @@ pub fn read(dir: &Path) -> Value {
         "matrices": matrices,
         "environments": environments,
         "suites": suites,
+        "profiles": profiles,
+        "plans": plans,
         "catalog": catalog,
         "secretsSet": crate::lab_env::secrets_set(dir, home.as_deref()),
         "problems": problems,
@@ -425,6 +481,13 @@ fn run_summary(last: &Value) -> Value {
     summary
 }
 
+fn summarize_item(item: &mut Value) {
+    item["last"] = run_summary(&item["last"]);
+    for result in item.get_mut("results").and_then(Value::as_array_mut).into_iter().flatten() {
+        result["last"] = run_summary(&result["last"]);
+    }
+}
+
 pub fn summarize(lab: &mut Value) {
     for module in lab.get_mut("catalog").and_then(Value::as_array_mut).into_iter().flatten() {
         for scenario in module["scenarios"].as_array_mut().into_iter().flatten() {
@@ -432,11 +495,11 @@ pub fn summarize(lab: &mut Value) {
         }
     }
     for test in lab["tests"].as_array_mut().into_iter().flatten() {
-        test["last"] = run_summary(&test["last"]);
+        summarize_item(test);
     }
     for matrix in lab["matrices"].as_array_mut().into_iter().flatten() {
         for row in matrix["rows"].as_array_mut().into_iter().flatten() {
-            row["last"] = run_summary(&row["last"]);
+            summarize_item(row);
         }
     }
 }
@@ -1428,6 +1491,40 @@ mod tests {
         let lab = read(&dir);
         assert_eq!(lab["matrices"], json!([]));
         assert_eq!(lab["tests"], json!([]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn each_environment_and_profile_keeps_its_own_result() {
+        let dir = std::env::temp_dir().join(format!("bh-lab-columns-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".argent/e2e")).unwrap();
+        let test = ".argent/e2e/flow.yaml";
+        std::fs::write(dir.join(test), "version: 2\n").unwrap();
+        let file = create_matrix(&dir, "flow", test).unwrap();
+        let write = |out: &Path, at: f64, ok: bool| {
+            std::fs::create_dir_all(out).unwrap();
+            std::fs::write(out.join("run.json"), json!({ "ok": ok, "startedAt": at }).to_string()).unwrap();
+        };
+        let (alone, row) = (test_run_dir(&dir, test), row_dir(&dir, &file, "default"));
+        write(&alone, 1.0, true);
+        let seller = column_out(&dir, &alone, "environments/qa.toml", "profiles/seller.toml");
+        assert_eq!(seller, dir.join("runs/_on/qa/seller/_tests/flow"));
+        write(&seller, 3.0, false);
+        write(&column_out(&dir, &alone, "qa", ""), 2.0, true);
+        write(&column_out(&dir, &row, "", "seller"), 5.0, true);
+
+        let mut lab = read(&dir);
+        let flow = &lab["tests"][0];
+        assert_eq!((&flow["last"]["ok"], &flow["last"]["startedAt"]), (&json!(false), &json!(3.0)));
+        let seen: Vec<(&str, &str, bool)> = flow["results"].as_array().unwrap().iter()
+            .map(|r| (r["environment"].as_str().unwrap(), r["profile"].as_str().unwrap(), r["last"]["ok"] == true)).collect();
+        assert_eq!(seen, [("environments/qa.toml", "", true), ("environments/qa.toml", "profiles/seller.toml", false)]);
+        let row = &lab["matrices"][0]["rows"][0];
+        assert_eq!((&row["last"]["startedAt"], &row["results"][0]["environment"]), (&json!(5.0), &json!("")));
+        summarize(&mut lab);
+        assert_eq!(lab["tests"][0]["results"][1]["last"]["ok"], false);
+        assert!(lab["tests"][0]["results"][1]["last"]["steps"].is_null());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
