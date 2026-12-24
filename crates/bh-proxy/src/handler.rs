@@ -496,22 +496,33 @@ impl HttpHandler for RecordingHttpHandler {
         };
 
         let forward = resolve_forward(&self.shared.routes, &uri, &parts.headers);
-        let destination = self.shared.host_stats.guard.destination(
-            parts.method.as_str(), &guard_host(&uri, &parts.headers), uri.path(), forward.as_ref().map(|f| &f.routed),
-            self.run.as_deref(),
-        );
+        let guard = &self.shared.host_stats.guard;
+        let websocket = is_websocket_upgrade(&parts.headers);
+        let device = self.shared.host_stats.device();
+        let asked_host = guard_host(&uri, &parts.headers);
+        let ask = crate::mocks::Ask {
+            method: parts.method.as_str(), host: &asked_host, path: uri.path(), query: uri.query().unwrap_or_default(), body: &sent, device: &device,
+        };
+        let today = chrono::Local::now().date_naive();
+        let answer = || self.shared.host_stats.data.answer(&ask, websocket, forward.is_some(), today);
+        let own = match (self.run.is_none() && !request_failed && guard.only_refuses()).then(answer).flatten() {
+            Some(Answer::Reply(reply)) => Some(reply),
+            _ => None,
+        };
+        let destination = if own.is_some() {
+            guard.saw(uri.path());
+            Ok(crate::guard::Destination::Normal)
+        } else {
+            guard.destination(ask.method, ask.host, ask.path, forward.as_ref().map(|f| &f.routed), self.run.as_deref())
+        };
         let lookup = matches!(destination, Ok(crate::guard::Destination::Status));
         let simulation = lookup || matches!(destination, Ok(crate::guard::Destination::Simulation));
         let redact = simulation || (destination.is_err() && (self.run.is_some() || self.shared.host_stats.guard.local_only()));
         let mut unknown = false;
-        let mock = if matches!(destination, Ok(crate::guard::Destination::Normal)) && !request_failed {
-            let websocket = is_websocket_upgrade(&parts.headers);
-            let device = self.shared.host_stats.device();
-            let ask = crate::mocks::Ask {
-                method: parts.method.as_str(), host: &guard_host(&uri, &parts.headers), path: uri.path(), query: uri.query().unwrap_or_default(), body: &sent, device: &device,
-            };
-            let today = chrono::Local::now().date_naive();
-            match self.shared.host_stats.data.answer(&ask, websocket, forward.is_some(), today) {
+        let mock = if own.is_some() {
+            own
+        } else if matches!(destination, Ok(crate::guard::Destination::Normal)) && !request_failed {
+            match answer() {
                 Some(Answer::Reply(reply)) => Some(reply),
                 Some(Answer::Pass) => None,
                 Some(Answer::Unknown) => {

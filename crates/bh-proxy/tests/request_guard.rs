@@ -394,3 +394,36 @@ async fn only_a_dropped_submission_allows_a_scoped_status_lookup() {
     server.await.unwrap();
     handle.stop().await;
 }
+
+#[tokio::test]
+async fn the_mocks_of_a_run_answer_before_the_guard_refuses() {
+    let stats = Arc::new(bh_proxy::HostStats::default());
+    stats.guard.set(vec![bh_proxy::GuardRule { method: "POST".into(), path: "/*order*".into(), host: None }]);
+    let mock: bh_proxy::Mock = serde_json::from_value(serde_json::json!({ "id": "created", "method": "POST", "path": "/orders", "status": 201, "body": { "id": 7 } })).unwrap();
+    stats.data.only("Orders", vec![mock]).unwrap();
+    let ca = bh_ca::generate_ca().unwrap();
+    let handle = bh_proxy::start_mitm_with_stats(
+        0,
+        &ca,
+        2_000_000,
+        Arc::new(bh_core::RecordingSink::default()),
+        bh_proxy::MetroBypass { port: 8081, enabled: false },
+        Default::default(),
+        stats.clone(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let client = reqwest::Client::builder()
+        .proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{}", handle.port)).unwrap())
+        .build()
+        .unwrap();
+
+    let mocked = client.post("http://shop.invalid/orders").body("{}").send().await.unwrap();
+    assert_eq!(mocked.status(), 201);
+    assert!(stats.guard.take_hits().is_empty());
+    let other = client.post("http://shop.invalid/orders/9").body("{}").send().await.unwrap();
+    assert_eq!(other.status(), 403);
+    assert_eq!(stats.guard.take_hits(), ["POST /orders/9"]);
+    handle.stop().await;
+}

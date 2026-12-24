@@ -116,6 +116,17 @@ impl RequestGuard {
         self.lock().local.is_some()
     }
 
+    pub(crate) fn only_refuses(&self) -> bool {
+        let state = self.lock();
+        !state.catalog && state.local.is_none() && state.simulation.is_none() && state.run.is_none()
+    }
+
+    pub(crate) fn saw(&self, path: &str) {
+        if let Some(seen) = self.lock().seen.as_mut() {
+            seen.push(path.to_string());
+        }
+    }
+
     pub(crate) fn simulation_run(&self) -> Option<String> {
         self.lock().run.clone()
     }

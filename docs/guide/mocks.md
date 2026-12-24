@@ -95,4 +95,6 @@ In `body`, `{{today}}`, `{{today+1}}` and `{{today-7}}` become dates as `YYYY-MM
 - `beholder_mocks` lists each mock with the number of requests it answered
 - `beholder_mock_enable` turns one mock on or off and keeps its definition. A mock that is off answers nothing. Turning it on starts its answers from the first one, and turns off another mock for the same request and devices
 - Mocks and their on or off state are saved in `mocks.json`, in the folder that holds `config.toml`, and loaded when Beholder starts. The file holds the answers in plain text. There are at most 100 mocks
-- Mocks do not answer WebSocket upgrades, hosts that are not intercepted, or requests that the Lab guard blocks. They cannot be changed during a Lab run
+- Mocks do not answer WebSocket upgrades or hosts that are not intercepted
+- During a Lab run, only the mocks of its environment answer. A mock you left on for something else does not. They answer before the Lab guard, so an order with a mock gets its answer and never leaves this computer. An order without one is still blocked
+- Mocks cannot be changed during a Lab run
