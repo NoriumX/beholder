@@ -2,9 +2,11 @@
 
 A catalog module groups reusable actions and scenarios for one Android app. A scenario defines which actions to run, the values to check and the starting conditions. The Lab compiles the selection into an Argent test and reports the result for that definition.
 
-## Lab overview
+## Library and catalog overview
 
-This page covers the **Library** of Lab. Open it from the three dots in [Lab](./lab). **Back to Lab** returns to your tests.
+This page covers the **Library** of Lab. Open it from the three dots in [Lab](./lab). It lists suites, environments, tests and the action catalog. **Back to Lab** returns to your runs.
+
+Choose **Catalog overview** under **Action catalog** for the views below. **Back to Library** returns to your tests.
 
 Open **Set up Lab** to check your device, Argent, folder, app build and service routes. A route listed in a file still needs a service check. Choose a module and select **Connect & check services** to verify its targets and fixture before navigation.
 
@@ -12,7 +14,7 @@ Open **Set up Lab** to check your device, Argent, folder, app build and service 
 
 **Results** shows the latest verdict per case. **Needs review** groups failed, blocked, mixed and outdated results. Filter by name or group and open a case to inspect its evidence. **Coverage & performance** compares runs under matching conditions.
 
-**Library** contains suites, environments, tests and the action catalog. **Live devices** opens the [canvas](./lab#canvas) to compare screens.
+**Live devices** opens the [canvas](./lab#canvas) to compare screens.
 
 Choose **View steps** on a saved scenario or select a module and scenario in **Scenario canvas**. Drag the background to pan, zoom to inspect a path and select a node to see its transition. **Review run settings** opens the scenario in the catalog. Check the target and services there before running. **Use as template** copies the path, inputs and matching expectations for review. Saving creates a separate scenario. Draft-only repairs stay in their original approval flow.
 
@@ -224,10 +226,10 @@ Lab must confirm the process is absent and the startup file is missing before la
 Write your request in the [MCP client](./agent-bridge#connect-a-lab-client). For the sample cart, ask the agent to open the cart, verify a total of $50.00 and propose the test without running it.
 
 1. The agent reads the current catalog and supplies an ordered list of action IDs, the revision and explicit synthetic values. Ask the agent to flag missing actions or ambiguous expectations.
-2. Open **Lab → Start → Agent review → Review proposal**. Select each node to inspect its entry and exit screens, checks and inputs. Verify the starting state, protected controls and business expectations. Request a new proposal if the sequence is wrong.
+2. Open **Lab → Library → Catalog overview → Agent review → Review proposal**. Select each node to inspect its entry and exit screens, checks and inputs. Verify the starting state, protected controls and business expectations. Request a new proposal if the sequence is wrong.
 3. Choose **Accept & save** to add a separate case. Run it from the catalog after reviewing the target and services.
 
-For manual composition, choose **Lab → Start → Compose scenario**. Pick **First action**, then choose each next action from the reachable transitions. Check the ID beside each option. Enter the required parameters and review the steps before saving.
+For manual composition, choose **Lab → Library → Catalog overview → Compose scenario**. Pick **First action**, then choose each next action from the reachable transitions. Check the ID beside each option. Enter the required parameters and review the steps before saving.
 
 ### Record an action
 
@@ -977,7 +979,7 @@ For command-line launches without this section, set `ADB_SERVER_SOCKET` to `tcp:
 
 Keep this file outside the repository. Use the dedicated server's `adb devices -l` output and verify each AVD with `adb -s SERIAL emu avd name` and `adb -s SERIAL emu avd id`. Update the file after every restart. The four-device checkout uses a separate manifest.
 
-Open **Lab → Start → Practice → Synthetic checkout**. Select **Refresh devices** after updating the fleet. Confirm the two serials before choosing **Run both devices**. Each row follows the emulator connection, sign-in, catalog and payment preview. Select any node to inspect its checks. Use the stop control on a device to cancel just its run.
+Open **Lab → Library → Catalog overview → Practice → Synthetic checkout**. Select **Refresh devices** after updating the fleet. Confirm the two serials before choosing **Run both devices**. Each row follows the emulator connection, sign-in, catalog and payment preview. Select any node to inspect its checks. Use the stop control on a device to cancel just its run.
 
 **Both previews verified** requires overlapping sessions, four matched receipts and no outstanding work. A stopped device leaves the pair incomplete even when its peer passes. Expand **Run folder** to locate the independent results and shared counters in `summary.json`. This control exercises the service through Android shell clients. It never installs an APK or submits an order.
 

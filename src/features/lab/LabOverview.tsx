@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
-  ArrowUpRight, Bot, Boxes, ChevronRight, CircleCheck, CopyPlus,
-  Database, FlaskConical, FolderOpen, Globe, LayoutDashboard, LayoutGrid, Network,
+  ArrowLeft, ArrowUpRight, Bot, Boxes, ChevronRight, CircleCheck, CopyPlus,
+  Database, Globe, LayoutDashboard, LayoutGrid, Network,
   Plus, Settings2, Smartphone, Waypoints, Wrench,
 } from "lucide-react";
 import { Button } from "../../components/ui/Button";
@@ -150,10 +150,10 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
   </section>;
   return <div className="lab-overview min-h-0 flex-1 overflow-auto bg-bg text-[13px] tabular-nums">
     <header className="lab-header">
-      <h1 className="flex items-center gap-2 text-[19px] font-semibold tracking-tight"><FlaskConical size={18} />Lab</h1>
-      <SegmentedControl ariaLabel="Lab views" options={views} value={page} onChange={(value) => patch({ page: value })} />
+      <h1 className="flex items-center gap-2 text-[19px] font-semibold tracking-tight"><Waypoints size={18} />Action catalog</h1>
+      <SegmentedControl ariaLabel="Catalog views" options={views} value={page} onChange={(value) => patch({ page: value })} />
       <div className="ml-auto flex flex-wrap items-center gap-2">
-        <Button icon={FolderOpen} onClick={library}>Library</Button>
+        <Button icon={ArrowLeft} onClick={library}>Back to Library</Button>
         <Button icon={LayoutGrid} onClick={() => useLabSession.getState().show("canvas")}>Live devices</Button>
         <Button size="icon" icon={Settings2} aria-label="Set up Lab" title="Set up Lab" onClick={setup} />
       </div>

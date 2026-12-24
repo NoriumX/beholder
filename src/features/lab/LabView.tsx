@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ChartNoAxesCombined, Copy, ExternalLink, FileText, FlaskConical, FolderOpen, Layers, LogIn, Play, Plus, Search, ShieldX, Square, Trash2, Wand2, Waypoints } from "lucide-react";
+import { ChartNoAxesCombined, Copy, ExternalLink, FileText, FlaskConical, FolderOpen, Layers, LayoutDashboard, LogIn, Play, Plus, Search, ShieldX, Square, Trash2, Wand2, Waypoints } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 import { Input } from "../../components/ui/Input";
@@ -678,7 +678,7 @@ export function LabView() {
   const lab = useLab(true);
   const serial = useTraffic((s) => s.targetSerial);
   const impact = useTraffic((s) => s.uiConfig?.lab?.impact);
-  const [selection, setSelection] = useState<Selection>({ kind: "overview" });
+  const [selection, setSelection] = useState<Selection>(null);
   const [search, setSearch] = useState("");
   const [newModule, setNewModule] = useState(false);
   const [overview, setOverview] = useState<OverviewState>({});
@@ -792,7 +792,6 @@ export function LabView() {
   return (
     <div className="flex h-full min-h-0">
       {!compose && <aside className="w-[260px] shrink-0 overflow-auto border-r border-line px-3 py-4">
-        <Button icon={FlaskConical} className="mb-2 w-full" onClick={home}>Lab overview</Button>
         <SectionTitle>Lab folder</SectionTitle>
         <FolderCard dir={data.dir} />
         <button type="button" onClick={showSetup} className="focus-ring mt-1 flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[12px] text-muted hover:bg-surface-2">
@@ -840,6 +839,7 @@ export function LabView() {
         })}
 
         <SectionTitle onAdd={() => setNewModule(true)} addLabel="New module">Action catalog</SectionTitle>
+        <Button icon={LayoutDashboard} variant="subtle" className="mb-2 w-full text-accent" onClick={home}>Catalog overview</Button>
         {!modules.length && <button type="button" className="focus-ring w-full rounded-lg border border-dashed border-line p-2 text-left text-[12px] text-muted hover:bg-surface-2" onClick={() => setNewModule(true)}>Create a module to reuse actions across scenarios</button>}
         {modules.map((m) => (
           <button key={m.file} title={m.name} aria-current={catalog === m ? "page" : undefined}
@@ -960,7 +960,7 @@ export function LabView() {
       {newModule && <NewModule modules={modules} onClose={() => setNewModule(false)} onCreated={(id) => { setNewModule(false); setSelection({ kind: "catalog", id }); }} />}
       {compose && selection?.kind === "compose" ? (
         <ScenarioAssistant key={compose.file} module={compose} serial={serial} busy={proposalBusy(data)}
-          templateId={selection.template} suggestion={selection.suggestion} backLabel="Back to Lab" onClose={home}
+          templateId={selection.template} suggestion={selection.suggestion} backLabel="Back to catalog" onClose={home}
           onSaved={(scenario) => {
             setOverview({ ...overview, dir: data.dir, file: compose.file, scenario, page: "canvas" });
             setSelection({ kind: "catalog", id: compose.file, scenario });
