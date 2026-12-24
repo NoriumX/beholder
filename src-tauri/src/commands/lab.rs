@@ -404,6 +404,29 @@ fn mock_group(mocks: &[bh_proxy::mocks::ActiveMock], group: Option<&str>) -> Res
     Ok(found)
 }
 
+async fn missing_routes(app: &tauri::AppHandle, state: &AppState, wanted: &[String]) -> Vec<String> {
+    let missing = crate::route_lease::missing(&state.routes, wanted);
+    if missing.is_empty() || state.route_leases.lock().unwrap_or_else(|e| e.into_inner()).holders() != 0 {
+        return missing;
+    }
+    if let Ok(files) = super::routes::configured_route_files(app) {
+        state.refresh_routes(&files, true).await;
+    }
+    crate::route_lease::missing(&state.routes, wanted)
+}
+
+fn services_loaded(missing: &[String]) -> Result<(), String> {
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!("Services not loaded: {}. Their requests would go to the real server. Add their file in Routes or change the environment.", missing.join(", ")))
+}
+
+async fn ready(app: &tauri::AppHandle, state: &AppState, plan: &Plan) -> Result<(), String> {
+    services_loaded(&missing_routes(app, state, &plan.base.routes).await)?;
+    mock_group(&state.routes.read().unwrap_or_else(|e| e.into_inner()).mocks, some(&plan.base.mocks)).map(drop)
+}
+
 struct RunMocks<'a>(Option<&'a bh_proxy::DataSession>);
 
 impl RunMocks<'_> {
@@ -423,6 +446,9 @@ impl Drop for RunMocks<'_> {
 
 async fn begin(app: tauri::AppHandle, state: &AppState, store: Arc<AgentStore>, dir: PathBuf, mut plans: Vec<Plan>) -> Result<Vec<std::thread::JoinHandle<()>>, String> {
     let lab = configured_lab(&app)?;
+    for plan in &plans {
+        ready(&app, state, plan).await.map_err(|e| plan_error(plan, e))?;
+    }
     for job in plans.iter_mut().flat_map(|p| &mut p.jobs) {
         configure_job(&dir, job, &lab)?;
         job.options.answers = mock_group(&state.routes.read().unwrap_or_else(|e| e.into_inner()).mocks, some(&job.options.mocks))?;
@@ -1718,6 +1744,7 @@ fn check(id: &str, title: &str, ok: bool, detail: String) -> Value {
 
 #[tauri::command]
 pub async fn lab_ready(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     agent: State<'_, AgentState>,
     environment: String,
@@ -1727,7 +1754,6 @@ pub async fn lab_ready(
     let env = bh_agent::lab_env::load(&dir, &environment)?;
     let runner = state.get_runner().await.ok();
     let lab = agent.store.lab().unwrap_or(Value::Null);
-    let loaded: Vec<String> = state.routes.read().unwrap_or_else(|e| e.into_inner()).routes.iter().map(|r| r.id.clone()).collect();
     let mut checks = tauri::async_runtime::spawn_blocking(move || readiness(&dir, &env, &lab, runner, serial)).await.map_err(|e| e.to_string())?;
     let wanted: Vec<String> = bh_agent::lab_env::load(&lab_dir(&agent.store)?, &environment)?["routes"]
         .as_array()
@@ -1736,7 +1762,7 @@ pub async fn lab_ready(
         .filter_map(|v| v.as_str().map(String::from))
         .collect();
     if !wanted.is_empty() {
-        let missing: Vec<&str> = wanted.iter().filter(|id| !loaded.contains(id)).map(String::as_str).collect();
+        let missing = missing_routes(&app, &state, &wanted).await;
         checks.push(check(
             "routes",
             "Routes",
@@ -1993,6 +2019,13 @@ mod tests {
         drop(run);
         assert_eq!(stats.data.report(), None);
         assert!(needs_capture(&RunOptions { mocks: Some("No orders".into()), ..Default::default() }, &[]));
+    }
+
+    #[test]
+    fn a_run_never_starts_with_a_service_that_is_not_loaded() {
+        assert!(services_loaded(&[]).is_ok());
+        let error = services_loaded(&["cart".into(), "session".into()]).unwrap_err();
+        assert!(error.contains("cart, session") && error.contains("real server") && error.contains("Routes"));
     }
 
     #[test]

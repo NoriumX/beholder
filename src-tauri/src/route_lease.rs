@@ -1,5 +1,11 @@
 use std::collections::{BTreeSet, HashSet};
 
+pub fn missing(table: &bh_proxy::SharedRoutes, ids: &[String]) -> Vec<String> {
+    let active = table.read().unwrap_or_else(|e| e.into_inner());
+    let absent: BTreeSet<String> = ids.iter().filter(|id| !active.routes.iter().any(|r| &r.id == *id)).cloned().collect();
+    absent.into_iter().collect()
+}
+
 #[derive(Debug, Default)]
 pub struct RouteLeases {
     holders: usize,
@@ -92,6 +98,14 @@ mod tests {
         let mut keys: Vec<String> = table.read().unwrap().enabled.iter().cloned().collect();
         keys.sort();
         keys
+    }
+
+    #[test]
+    fn names_the_routes_that_no_file_provides() {
+        let table = table();
+        assert!(missing(&table, &ids(&["a", "b"])).is_empty());
+        assert_eq!(missing(&table, &ids(&["gone", "a", "gone", "away"])), ["away", "gone"]);
+        assert_eq!(missing(&bh_proxy::SharedRoutes::default(), &ids(&["a"])), ["a"]);
     }
 
     #[test]

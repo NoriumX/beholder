@@ -360,7 +360,7 @@ async fn execute(app: &tauri::AppHandle, op: Action, args: Value) -> Result<Valu
             app.state::<lab::catalog::Proposals>().handle(&root, op, args)
         }
         Action::LabReady => Ok(json!(
-            lab::lab_ready(state, agent, text("environment"), Some(serial.into())).await?
+            lab::lab_ready(app.clone(), state, agent, text("environment"), Some(serial.into())).await?
         )),
         Action::LabTest => Ok(json!({"file":lab::lab_create_test(agent,name(),package)?})),
         Action::LabMatrix => Ok(json!({"file":lab::lab_create_matrix(agent,name(),text("test"))?})),

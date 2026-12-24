@@ -161,6 +161,7 @@ fn work(app: &tauri::AppHandle, store: &Arc<AgentStore>, dir: &Path, scenarios: 
 #[tauri::command]
 pub async fn lab_run_columns(
     app: tauri::AppHandle,
+    state: State<'_, AppState>,
     agent: State<'_, AgentState>,
     tests: Vec<String>,
     columns: Vec<Column>,
@@ -178,6 +179,7 @@ pub async fn lab_run_columns(
         if plan.running["exclusive"] == true {
             return Err("These tests need the whole app to themselves. Run them from the Library.".into());
         }
+        ready(&app, &state, &plan).await?;
         let avd = some(&plan.base.avd).map(str::to_owned);
         listed.push(json!({
             "environment": column.environment, "profile": column.profile, "avd": avd, "state": "waiting", "total": plan.jobs.len()
