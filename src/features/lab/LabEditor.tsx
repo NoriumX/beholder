@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import clsx from "clsx";
-import { KeyRound, Laptop, Replace, Server, Sparkles, Trash2, X } from "lucide-react";
+import { Check, KeyRound, Laptop, Replace, Sparkles, Trash2, X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import { Drawer } from "../../components/ui/Drawer";
@@ -16,7 +16,7 @@ import { useMocks } from "../../queries/mocks";
 import { useRouteFiles } from "../../queries/routes";
 import { useTraffic } from "../../store/traffic";
 import { fileName, readable } from "./combos";
-import { answers, environmentTitle, newEnvironment, protects, refuses, stored, withProtection, type Answers } from "./environment";
+import { environmentTitle, newEnvironment, protects, refuses, stored, whoAnswers, withMocks, withProtection, withServices } from "./environment";
 import { buildLabel, useRemoteBuilds, VersionPicker } from "./RunSettings";
 import { useLabSession } from "./setupStore";
 import { testName } from "./summary";
@@ -24,21 +24,29 @@ import type { Lab, LabEnvironment, LabProfile, LabTest } from "./types";
 
 const fail = (fallback: string) => (e: unknown) => toast(qError(e) ?? fallback, "danger");
 
-function Cards<T extends string>({ legend, value, options, onChange }: { legend: string; value: T; options: { value: T; label: string; hint: string; icon: MenuIcon }[]; onChange: (value: T) => void }) {
-  const name = useId();
+interface CardProps {
+  label: string;
+  hint: string;
+  icon: MenuIcon;
+}
+
+function Card({ label, hint, icon: Icon, name, checked, onChange }: CardProps & { name?: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className={clsx("flex cursor-pointer items-start gap-2.5 rounded-[10px] p-3 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent",
+      checked ? "bg-accent/14 shadow-[inset_0_0_0_1px_var(--accent)]" : "bg-surface-2 hover:brightness-110")}>
+      <input type={name ? "radio" : "checkbox"} name={name} className="sr-only" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <Icon size={16} className={clsx("mt-0.5 shrink-0", checked ? "text-accent" : "text-muted")} />
+      <span className="min-w-0 flex-1"><span className="block font-semibold text-txt">{label}</span><span className="mt-0.5 block text-muted">{hint}</span></span>
+      {!name && <Check size={14} aria-hidden="true" className={clsx("mt-0.5 shrink-0 text-accent", !checked && "invisible")} />}
+    </label>
+  );
+}
+
+function Cards({ legend, children }: { legend: string; children: ReactNode }) {
   return (
     <fieldset>
       <legend className="mb-2 font-medium text-txt">{legend}</legend>
-      <div className="grid grid-cols-2 gap-2">
-        {options.map(({ value: option, label, hint, icon: Icon }) => (
-          <label key={option} className={clsx("flex cursor-pointer items-start gap-2.5 rounded-[10px] p-3 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent",
-            value === option ? "bg-accent/14 shadow-[inset_0_0_0_1px_var(--accent)]" : "bg-surface-2 hover:brightness-110")}>
-            <input type="radio" name={name} className="sr-only" checked={value === option} onChange={() => onChange(option)} />
-            <Icon size={16} className={clsx("mt-0.5 shrink-0", value === option ? "text-accent" : "text-muted")} />
-            <span><span className="block font-semibold text-txt">{label}</span><span className="mt-0.5 block text-muted">{hint}</span></span>
-          </label>
-        ))}
-      </div>
+      <div className="grid grid-cols-2 gap-2">{children}</div>
     </fieldset>
   );
 }
@@ -123,7 +131,7 @@ interface EditorProps<T> {
 export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: EditorProps<LabEnvironment> & { base?: LabEnvironment }) {
   const [name, setName] = useState("");
   const [env, setEnv] = useState<LabEnvironment>(() => before ?? newEnvironment(base?.app ?? lab.tests.find((t) => t.app)?.app ?? "", base));
-  const [server, setServer] = useState<Answers>(answers(env));
+  const start = useId();
   const [picking, setPicking] = useState(false);
   const create = useLabCommand<{ name: string; app: string; environment: object }, string>("lab_create_environment");
   const save = useLabCommand<{ file: string; environment: object }, string>("lab_save_environment");
@@ -133,7 +141,8 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
   const remote = useRemoteBuilds().find((b) => b.url === env.apk);
   const change = (patch: Partial<LabEnvironment>) => setEnv((current) => ({ ...current, ...patch }));
   const slug = fileName(name);
-  const ready = (before || slug) && env.app && (server !== "mocks" || env.mocks) && (server !== "local" || env.routes?.length);
+  const [mocked, local] = [env.mocks !== undefined, env.routes !== undefined];
+  const ready = (before || slug) && env.app && (!mocked || env.mocks) && (!local || env.routes?.length);
   async function submit() {
     try {
       const environment = stored(env);
@@ -141,10 +150,6 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
     } catch (e) {
       fail("Could not save the environment")(e);
     }
-  }
-  function answer(next: Answers) {
-    setServer(next);
-    change({ mocks: next === "mocks" ? (env.mocks ?? groups[0]) : undefined, routes: next === "local" ? (env.routes ?? []) : undefined });
   }
   return (
     <Shell kind="environment" title={before ? environmentTitle(before.file) : name} file={before?.file} disabled={!ready || create.isPending || save.isPending}
@@ -162,31 +167,32 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
         {picking && <div className="mt-3"><VersionPicker value={env.apk} onPick={(apk) => change({ apk })} /></div>}
       </div>
       <div>
-        <Cards legend="Who answers your app?" value={server} onChange={answer} options={[
-          { value: "server", label: "Real server", hint: "The one in this build", icon: Server },
-          { value: "mocks", label: "Your mocks", hint: "The answers you wrote", icon: Replace },
-          { value: "local", label: "Local service", hint: "One running on this Mac", icon: Laptop },
-        ]} />
-        {server === "mocks" && (groups.length || env.mocks ? (
+        <Cards legend="Who answers your app?">
+          <Card label="Your mocks" hint="The answers you wrote" icon={Replace} checked={mocked} onChange={(on) => setEnv(withMocks(env, on, groups))} />
+          <Card label="Local service" hint="One running on this Mac" icon={Laptop} checked={local} onChange={(on) => setEnv(withServices(env, on, services))} />
+        </Cards>
+        <p aria-live="polite" className="mt-2 text-muted">{whoAnswers(env)}</p>
+        {mocked && (groups.length || env.mocks ? (
           <div className="mt-3">
             <Select label="Group of mocks" value={env.mocks ?? ""} onChange={(e) => change({ mocks: e.target.value })}>
               {[...new Set([...groups, ...(env.mocks ? [env.mocks] : [])])].map((group) => <option key={group}>{group}</option>)}
             </Select>
-            <p className="mt-2 text-muted">Anything without a mock goes to the real server.</p>
           </div>
         ) : <Missing text="Put your mocks in a group first." action="Open Mocks" view="mocks" onClose={onClose} />)}
-        {server === "local" && (services.length ? (
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {services.map((id) => (
-              <Chip key={id} selected={env.routes?.includes(id)} onClick={() => change({ routes: env.routes?.includes(id) ? env.routes.filter((r) => r !== id) : [...(env.routes ?? []), id] })}>{id}</Chip>
-            ))}
+        {local && (services.length ? (
+          <div className="mt-3">
+            <Chips label="Services">
+              {services.map((id) => (
+                <Chip key={id} selected={env.routes?.includes(id)} onClick={() => change({ routes: env.routes?.includes(id) ? env.routes.filter((r) => r !== id) : [...(env.routes ?? []), id] })}>{id}</Chip>
+              ))}
+            </Chips>
           </div>
         ) : <Missing text="Add the service in Routes first." action="Open Routes" view="routes" onClose={onClose} />)}
       </div>
-      <Cards legend="How does each test start?" value={env.clear_data ? "clean" : "kept"} onChange={(start) => change({ clear_data: start === "clean" })} options={[
-        { value: "kept", label: "Signed in", hint: "Keeps the saved session", icon: KeyRound },
-        { value: "clean", label: "Clean app", hint: "Like a new install", icon: Sparkles },
-      ]} />
+      <Cards legend="How does each test start?">
+        <Card name={start} label="Signed in" hint="Keeps the saved session" icon={KeyRound} checked={!env.clear_data} onChange={() => change({ clear_data: false })} />
+        <Card name={start} label="Clean app" hint="Like a new install" icon={Sparkles} checked={Boolean(env.clear_data)} onChange={() => change({ clear_data: true })} />
+      </Cards>
       <SignIn lab={lab} value={env.sign_in} none="Nobody, the tests do it if they need to" onChange={(sign_in) => change({ sign_in })} />
       <div className="flex items-center gap-3 rounded-[10px] bg-surface-2 p-3">
         <span className="min-w-0 flex-1">

@@ -95,10 +95,19 @@ export function recordPrompt(dir: string, test: string, env?: LabEnvironment): s
   return `Use Argent to record the e2e test ${test} in ${dir} on the running Android emulator: walk the flow${app} once while recording, check each screen as it appears, and save it to that file.${signIn}`;
 }
 
-export type Answers = "server" | "mocks" | "local";
+export function withMocks(env: LabEnvironment, on: boolean, groups: string[]): LabEnvironment {
+  return { ...env, mocks: on ? (groups[0] ?? "") : undefined };
+}
 
-export function answers(env: LabEnvironment): Answers {
-  return env.mocks ? "mocks" : env.routes?.length ? "local" : "server";
+export function withServices(env: LabEnvironment, on: boolean, services: string[]): LabEnvironment {
+  return { ...env, routes: on ? (services.length === 1 ? services : []) : undefined };
+}
+
+export function whoAnswers(env: LabEnvironment): string {
+  const [mocks, local] = [env.mocks !== undefined, env.routes !== undefined];
+  if (!mocks && !local) return "Every request goes to the real server.";
+  const first = mocks && local ? "Your mocks answer first, then the local service." : mocks ? "Your mocks answer first." : "The local service answers first.";
+  return `${first} Everything else goes to the real server.`;
 }
 
 const WRITES: LabGuardRequest[] = [

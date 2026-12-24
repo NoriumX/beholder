@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountFields, accountState, answers, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, newEnvironment, protects, recordPrompt, refuses, scenarioName, stored, suiteEnvironment, toRecipe, withProtection } from "./environment";
+import { accountFields, accountState, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, newEnvironment, protects, recordPrompt, refuses, scenarioName, stored, suiteEnvironment, toRecipe, whoAnswers, withMocks, withProtection, withServices } from "./environment";
 import type { LabEnvironment } from "./types";
 
 const env: LabEnvironment = {
@@ -18,7 +18,7 @@ describe("environments made from the new Lab", () => {
     const base = { ...env, guard: { allow_writes: true, requests: own }, mocks: "Errors", routes: ["orders"] };
     const next = newEnvironment("com.example.shop", base);
     expect(next.guard).toEqual({ allow_writes: false, requests: own });
-    expect([next.file, next.sign_in, answers(next), protects(next)]).toEqual(["", env.sign_in, "server", true]);
+    expect([next.file, next.sign_in, next.mocks, next.routes, protects(next)]).toEqual(["", env.sign_in, undefined, undefined, true]);
     expect(newEnvironment("com.example.shop").guard?.requests).toContainEqual({ method: "POST", path: "/*order*" });
   });
 
@@ -38,8 +38,18 @@ describe("environments made from the new Lab", () => {
     expect(refuses(next)).toBe("POST /*order*, * /telemetry/*, PUT /* and 2 more");
   });
 
+  it("keep the local service when the mocks change, and the other way around", () => {
+    const both = { ...env, mocks: "Errors", routes: ["orders"] };
+    expect(withMocks(both, false, ["Errors"])).toEqual({ ...env, mocks: undefined, routes: ["orders"] });
+    expect(withServices(both, false, ["orders"])).toEqual({ ...env, mocks: "Errors", routes: undefined });
+    expect([withMocks(env, true, ["Errors", "Late"]).mocks, withMocks(env, true, []).mocks]).toEqual(["Errors", ""]);
+    expect([withServices(env, true, ["orders"]).routes, withServices(env, true, ["orders", "cart"]).routes]).toEqual([["orders"], []]);
+  });
+
   it("say who answers the app", () => {
-    expect([answers(env), answers({ ...env, routes: ["a"] }), answers({ ...env, routes: ["a"], mocks: "b" })]).toEqual(["server", "local", "mocks"]);
+    expect(whoAnswers(env)).toBe("Every request goes to the real server.");
+    expect(whoAnswers({ ...env, routes: ["orders"] })).toBe("The local service answers first. Everything else goes to the real server.");
+    expect(whoAnswers({ ...env, routes: ["orders"], mocks: "Errors" })).toBe("Your mocks answer first, then the local service. Everything else goes to the real server.");
   });
 });
 

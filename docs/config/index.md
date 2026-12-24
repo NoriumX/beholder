@@ -195,7 +195,7 @@ With `checkpoint`, the first test of a suite folder prepares the rest: when it p
 
 `routes` lists the ids of [local routes](/guide/routes) to turn on during a Lab run; Beholder restores their previous state when the run ends. If an id is not in your route files, Beholder reads the files again and, if it is still missing, the run does not start. A request sent to a route goes to your local service and is never refused by protection.
 
-`mocks` names the group of [mocks](/guide/mocks) that answers during the run. Requests without a mock in that group go to the real server.
+`mocks` names the group of [mocks](/guide/mocks) that answers during the run. Requests without a mock in that group go to the routes above, if you set them, or to the real server.
 
 `[[guard.requests]]` lists requests the proxy refuses with `403` during a Lab run while `allow_writes` is `false`. `method` is exact or `*` for any method, `path` is a pattern where `*` matches anything, and an optional `host` takes the same forms as host rules. A refused request never leaves your machine, is still recorded, and shows in the report as "Blocked by Protection". In the Protection card each loaded route can be Off, Local or Block: Local sends its requests to your local service; Block adds a `*` rule for its path. The Let blocked requests through switch lets them through for the next runs without editing the file. From a request's detail, Block in Lab adds its method and path to an environment.
 

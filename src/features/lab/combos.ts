@@ -65,7 +65,7 @@ export function columnTitle({ environment, profile }: LabColumn): string {
 }
 
 export function environmentHint(env: LabEnvironment): string {
-  const server = env.mocks ? `mocks “${env.mocks}”` : env.routes?.length ? "local service" : "real server";
+  const server = joined([...(env.mocks ? [`mocks “${env.mocks}”`] : []), ...(env.routes?.length ? ["local service"] : [])]) || "real server";
   const build = env.apk ? (env.apk.split("/").pop() ?? env.apk).replace(/\.apk$/, "") : env.app;
   const open = protects(env) ? "" : ", real orders allowed";
   return `${build}, ${server}, ${env.clear_data ? "clean app" : "keeps the session"}${open}`;

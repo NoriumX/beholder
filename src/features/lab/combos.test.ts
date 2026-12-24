@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { columnsOf, columnTitle, expected, explain, fileName, happened, joined, OTHER, progress, rowsOf, runTests, samePick, savedPick, stepLine, suiteChoices, suiteItems, validPick, withTests } from "./combos";
+import { columnsOf, columnTitle, environmentHint, expected, explain, fileName, happened, joined, OTHER, progress, rowsOf, runTests, samePick, savedPick, stepLine, suiteChoices, suiteItems, validPick, withTests } from "./combos";
 import type { Lab, LabRun, LabStep } from "./types";
 
 const qa = "environments/shop-qa.toml";
@@ -59,6 +59,11 @@ describe("choosing what to run", () => {
     expect(withTests({ ...lab, suites }, pick, ["suites/b.toml"]).environments).toEqual([clean]);
     expect(withTests({ ...lab, suites }, pick, ["suites/a.toml", "suites/b.toml"]).environments).toEqual([qa]);
     expect(withTests({ ...lab, suites }, { ...pick, environments: [clean] }, ["suites/a.toml", OTHER]).environments).toEqual([clean]);
+  });
+
+  it("says everything that answers the app in an environment", () => {
+    const hint = (more: object) => environmentHint({ file: qa, app: "shop", ...more }).split(", ")[1];
+    expect([hint({}), hint({ routes: ["a"] }), hint({ routes: ["a"], mocks: "Late" })]).toEqual(["real server", "local service", "mocks “Late” and local service"]);
   });
 
   it("turns a name into a file name", () => {
