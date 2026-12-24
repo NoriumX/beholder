@@ -29,7 +29,7 @@ export async function resolveApk(apk: string | undefined, builds: ApkEntry[]): P
   });
 }
 
-function buildLabel(b: ApkEntry): string {
+export function buildLabel(b: ApkEntry): string {
   return [b.version, b.env, b.flavor, b.build != null ? `build ${b.build}` : null].filter(Boolean).join(" ") || b.name;
 }
 
@@ -82,7 +82,7 @@ function Option({
   );
 }
 
-function VersionPicker({ value, onPick }: { value?: string; onPick: (apk?: string) => void }) {
+export function VersionPicker({ value, onPick }: { value?: string; onPick: (apk?: string) => void }) {
   const local = useLocalApksQuery(true).data ?? [];
   const remote = useRemoteBuilds();
   const [query, setQuery] = useState("");

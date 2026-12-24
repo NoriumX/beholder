@@ -687,7 +687,7 @@ export function LabView() {
   useEffect(() => {
     const { pendingTest, selectTest } = useLabSession.getState();
     if (pendingTest) {
-      setSelection({ kind: "test", id: pendingTest });
+      setSelection({ kind: pendingTest.startsWith("environments/") ? "environment" : "test", id: pendingTest });
       selectTest(null);
     }
   }, []);
