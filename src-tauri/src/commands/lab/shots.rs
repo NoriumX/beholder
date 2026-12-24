@@ -10,6 +10,7 @@ pub(super) struct Shots {
     serial: String,
     last: Option<std::thread::JoinHandle<Option<(u64, PathBuf)>>>,
     taken: BTreeMap<u64, PathBuf>,
+    seen: Vec<Value>,
 }
 
 fn grab(runner: &dyn CommandRunner, serial: &str, file: &Path) -> Result<(), String> {
@@ -28,6 +29,17 @@ fn settled(step: &Value) -> Option<u64> {
     (step["status"] == "pass" && SETTLED.contains(&kind)).then(|| step["index"].as_u64()).flatten()
 }
 
+fn acts(step: &Value) -> bool {
+    step["status"] != "skip" && ACTIONS.contains(&step["kind"].as_str().unwrap_or_default())
+}
+
+fn trail(seen: &[Value], taken: &BTreeMap<u64, PathBuf>) -> Vec<PathBuf> {
+    let Some(last) = seen.iter().rposition(acts) else { return vec![] };
+    let mut steps = seen[..=last].to_vec();
+    let current = steps[last]["index"].as_u64().and_then(|index| taken.get(&index));
+    place(&mut steps, taken).into_iter().filter(|path| Some(path) != current).collect()
+}
+
 fn place(steps: &mut [Value], taken: &BTreeMap<u64, PathBuf>) -> Vec<PathBuf> {
     let mut used = Vec::new();
     let mut shown: Option<(usize, &PathBuf)> = None;
@@ -37,7 +49,7 @@ fn place(steps: &mut [Value], taken: &BTreeMap<u64, PathBuf>) -> Vec<PathBuf> {
         if failed && !step["artifacts"]["screen"].is_null() {
             shown = None;
         }
-        if step["status"] != "skip" && ACTIONS.contains(&step["kind"].as_str().unwrap_or_default()) {
+        if acts(step) {
             if let Some((_, path)) = shown.take() {
                 steps[at]["shot"] = json!(path);
                 used.push(path.clone());
@@ -60,7 +72,7 @@ impl Shots {
         let _ = std::fs::remove_dir_all(&dir);
         let (runner, serial) = runner.zip(serial)?;
         std::fs::create_dir_all(&dir).ok()?;
-        Some(Shots { dir, runner: runner.clone(), serial: serial.into(), last: None, taken: BTreeMap::new() })
+        Some(Shots { dir, runner: runner.clone(), serial: serial.into(), last: None, taken: BTreeMap::new(), seen: vec![] })
     }
 
     fn collect(&mut self) {
@@ -69,14 +81,16 @@ impl Shots {
         }
     }
 
-    pub(super) fn after(&mut self, step: &Value) {
-        let Some(index) = settled(step) else { return };
-        if self.last.as_ref().is_some_and(|thread| !thread.is_finished()) {
-            return;
+    pub(super) fn after(&mut self, step: &Value) -> Vec<PathBuf> {
+        self.seen.push(step.clone());
+        if self.last.as_ref().is_none_or(|thread| thread.is_finished()) {
+            self.collect();
+            if let Some(index) = settled(step) {
+                let (runner, serial, file) = (self.runner.clone(), self.serial.clone(), self.dir.join(format!("{index}.png")));
+                self.last = Some(std::thread::spawn(move || grab(runner.as_ref(), &serial, &file).ok().map(|()| (index, file))));
+            }
         }
-        self.collect();
-        let (runner, serial, file) = (self.runner.clone(), self.serial.clone(), self.dir.join(format!("{index}.png")));
-        self.last = Some(std::thread::spawn(move || grab(runner.as_ref(), &serial, &file).ok().map(|()| (index, file))));
+        trail(&self.seen, &self.taken)
     }
 
     pub(super) fn attach(mut self, run: &mut Value) {
@@ -121,6 +135,18 @@ mod tests {
         assert_eq!(placed(&mut steps, &[0, 2]), [(1, "0.png".into())]);
         let mut steps = [step(0, "await", "pass"), step(1, "tap", "fail"), step(2, "tap", "skip")];
         assert_eq!(placed(&mut steps, &[0]), [(1, "0.png".into())]);
+    }
+
+    #[test]
+    fn the_live_trail_leaves_out_the_screen_the_test_is_on() {
+        let taken: BTreeMap<u64, PathBuf> = [0, 2, 4].map(|i| (i, PathBuf::from(format!("{i}.png")))).into();
+        let steps = [step(0, "launch", "pass"), step(1, "tap", "pass"), step(2, "await", "pass"), step(3, "tap", "pass"), step(4, "idle", "pass")];
+        let at = |n: usize| trail(&steps[..n], &taken).iter().map(|p| p.display().to_string()).collect::<Vec<_>>();
+        assert!(at(0).is_empty());
+        assert!(at(1).is_empty());
+        assert_eq!(at(2), ["0.png"]);
+        assert_eq!(at(3), ["0.png"]);
+        assert_eq!(at(5), ["0.png", "2.png"]);
     }
 
     #[test]

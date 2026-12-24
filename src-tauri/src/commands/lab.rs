@@ -1454,7 +1454,10 @@ fn argent(
         _ => context::Boundary::Running,
     };
     let mut failed_screen = Value::Null;
-    store.update_lab_run(|r| r["stepFailure"] = Value::Null);
+    store.update_lab_run(|r| {
+        r["stepFailure"] = Value::Null;
+        r["trail"] = json!([]);
+    });
     let began = now_ms();
     let monitor = device.and_then(|(adb, target)| resources::Monitor::start(adb, target, context.app.as_deref()?));
     let result = bh_agent::lab::run_test(
@@ -1468,7 +1471,8 @@ fn argent(
         &mut |p| {
             store.report_step(p);
             if let Some(shots) = &mut shots {
-                shots.after(p);
+                let trail = shots.after(p);
+                store.update_lab_run(|r| r["trail"] = json!(trail));
             }
             if after_launch && marker.is_none() {
                 marker = device.and_then(|(adb, target)| context::first_screen(context, adb.as_ref(), target, p));

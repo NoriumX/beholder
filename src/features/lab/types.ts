@@ -247,6 +247,7 @@ export interface LabRunning {
   queue: string[];
   step: number;
   target?: string;
+  trail?: string[];
   startedAt: number;
   error?: string;
   done?: boolean;
