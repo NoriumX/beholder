@@ -16,6 +16,7 @@ const VIEWS: View[] = [
   "database",
   "console",
   "screenmap",
+  "data",
   "canvas",
 ];
 

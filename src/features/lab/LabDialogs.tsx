@@ -3,7 +3,7 @@ import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
 
-function DialogShell({
+export function DialogShell({
   title,
   onClose,
   onSubmit,
