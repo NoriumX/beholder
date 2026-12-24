@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "initial": {
+    "visible.cart_total": true,
+    "text.cart_total": "$49.00",
+    "visible.submit_order": true
+  },
+  "attempts": [],
+  "complete": true
+}

@@ -747,6 +747,22 @@ screens = ["Cart", "Review"]
 "#;
 
     #[test]
+    fn offline_cart_examples_match_the_documented_verdicts() {
+        use bh_engine::{replay_recording, Verdict};
+        let module = parse(include_str!("../../../docs/public/lab/cart.toml")).unwrap();
+        for (case, recording, verdict) in [
+            ("read-total", include_str!("../../../docs/public/lab/total-pass.json"), Verdict::Pass),
+            ("read-total", include_str!("../../../docs/public/lab/total-fail.json"), Verdict::Fail),
+            ("read-total", include_str!("../../../docs/public/lab/total-missing.json"), Verdict::Inconclusive),
+            ("open-cart", include_str!("../../../docs/public/lab/open-cart.json"), Verdict::Pass),
+        ] {
+            let plan = module.replay_plan(case).unwrap();
+            let result = replay_recording(recording.as_bytes(), Some(plan)).unwrap();
+            assert_eq!(result.verdict, verdict, "{case} · {}", result.reason);
+        }
+    }
+
+    #[test]
     fn proposals_use_exact_catalog_paths_and_do_not_disclose_evidence() {
         let dir = std::env::temp_dir().join(crate::generate_token());
         std::fs::create_dir_all(dir.join("catalog")).unwrap();

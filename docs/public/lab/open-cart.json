@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "initial": {
+    "visible.open_cart": true,
+    "text.open_cart": "Cart",
+    "visible.cart_title": false
+  },
+  "attempts": [{
+    "atMs": 100,
+    "action": { "tap": "open_cart" },
+    "ack": "confirmed",
+    "observations": [{
+      "atMs": 220,
+      "facts": {
+        "visible.cart_title": true,
+        "text.cart_title": "Cart",
+        "visible.cart_total": true,
+        "text.cart_total": "$50.00",
+        "visible.submit_order": true
+      }
+    }]
+  }],
+  "complete": true
+}

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "initial": {
+    "visible.cart_total": true,
+    "visible.submit_order": true
+  },
+  "attempts": [],
+  "complete": true
+}

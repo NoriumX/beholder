@@ -30,6 +30,19 @@ The foreground package is verified. The starting conditions are instructions for
 
 Choose **Compare with saved Screen Map** in the last result if needed, then expand **Screen Map** to compare the distinct IDs that passed visibility checks with the current map for this package. An empty map or one without named visits cannot establish missing IDs. Record a visit in Screen Map first. Unique IDs occur on one named screen. Shared IDs appear on multiple screens and may need a second check to identify the right one. For missing IDs, capture the screen or verify that the ID is still current. Failed checks, text labels and unnamed screens do not add matches. The comparison cannot establish which screens the run visited.
 
+## Practice with a sample cart
+
+Save <a href="../lab/cart.toml" download>cart.toml</a> as a new file in the `catalog` folder of a disposable Lab. Keep the JSON files outside `catalog`. Refresh the catalog and open **Cart review**. Select a scenario, choose **Replay scenario → Open trace** and load the matching recording. This exercise works offline without an APK, a running emulator or services.
+
+| Scenario | Recording | Expected result |
+| --- | --- | --- |
+| Verify a prepared cart | <a href="../lab/total-pass.json" download>total-pass.json</a> | Pass. The visible total is $50.00. |
+| Verify a prepared cart | <a href="../lab/total-fail.json" download>total-fail.json</a> | Fail. The observed total is $49.00. |
+| Verify a prepared cart | <a href="../lab/total-missing.json" download>total-missing.json</a> | Inconclusive. The control is visible but the recording lacks its text. |
+| Open and verify the cart | <a href="../lab/open-cart.json" download>open-cart.json</a> | Pass. A confirmed tap leads to the expected cart. |
+
+To reproduce the last case, choose **Describe scenario**, enter `Open cart, then check total equals "$50.00".` and select **Build plan**. Open **Business checks** to review the inherited request count and time limit. Replay checks the recorded UI steps only. The HTTP rule and scenario time budget need a live run against a matching test app and fixture.
+
 ## Replay a recorded test offline
 
 In the desktop Lab sidebar choose **Replay trace**. Try **Healthy cart**, **Already at goal** and **Split observations**. The last example reaches quantity 2 and total 100 at different times. Only a single final observation containing both values can pass. The table shows the start and up to four updates from the last attempted action, with up to eight goal fields. The engine checks every required field.
