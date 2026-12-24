@@ -77,7 +77,7 @@ const views = {
   database: deferredView(() => import("./features/database/DatabasesView").then((m) => ({ default: m.DatabasesView }))),
   console: deferredView(() => import("./features/console/ConsoleView").then((m) => ({ default: m.ConsoleView }))),
   screenmap: deferredView(() => import("./features/screenmap/ScreenMapView").then((m) => ({ default: m.ScreenMapView }))),
-  lab: deferredView(() => import("./features/lab/LabView").then((m) => ({ default: m.LabView }))),
+  lab: deferredView(() => import("./features/lab/LabHome").then((m) => ({ default: m.LabHome }))),
   canvas: deferredView(() => import("./features/canvas/CanvasView").then((m) => ({ default: m.CanvasView }))),
   uitree: deferredView(() => import("./features/uitree/UiTreeView").then((m) => ({ default: m.UiTreeView }))),
   settings: deferredView(() => import("./features/settings/SettingsView").then((m) => ({ default: m.SettingsView }))),
@@ -86,7 +86,7 @@ const views = {
 const SettingsView = views.settings.component;
 const DatabaseView = views.database.component;
 const CanvasView = views.canvas.component;
-const LabView = views.lab.component;
+const LabHome = views.lab.component;
 const ScreenMapView = views.screenmap.component;
 const loading = <div role="status" className="p-5 text-[12px] text-muted">Loading…</div>;
 
@@ -427,7 +427,7 @@ export default function App() {
             {(labOpened || displayed === "lab") && (
               <Activity mode={displayed === "lab" ? "visible" : "hidden"}>
                 <div className="anim-view-enter min-h-0 flex-1">
-                  <LabView />
+                  <LabHome />
                 </div>
               </Activity>
             )}

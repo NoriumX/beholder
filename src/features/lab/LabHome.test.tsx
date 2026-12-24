@@ -1,0 +1,54 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it } from "vitest";
+import { labQueryKey } from "../../queries/lab";
+import { LabHome } from "./LabHome";
+import { useLabSession } from "./setupStore";
+import type { Lab } from "./types";
+
+const qa = "environments/shop-qa-mx.toml";
+const test = "shop/checkout/apply-discount.yaml";
+const lab = {
+  dir: "/lab", running: null, matrices: [], problems: [],
+  suites: [{ file: "suites/checkout.toml", scenarios: [test, "shop/checkout/search.yaml"], environment: qa }],
+  environments: [{ file: qa, app: "dev.sample" }],
+  tests: [{ path: test, last: null }, { path: "shop/checkout/search.yaml", last: null }],
+} as unknown as Lab;
+
+function page(data: Lab = lab) {
+  const client = new QueryClient();
+  client.setQueryData(labQueryKey, data);
+  return renderToStaticMarkup(<QueryClientProvider client={client}><LabHome /></QueryClientProvider>);
+}
+
+afterEach(() => useLabSession.setState({ library: false, pendingTest: null }));
+
+describe("the Lab screen", () => {
+  it("reads as one sentence with one main action", () => {
+    const html = page();
+    expect(html).toContain("What do you want to test? Checkout");
+    expect(html).toContain("Which app and server? Shop QA MX");
+    expect(html).toContain("Who is using the app? Default profile");
+    expect(html).toContain("Run 2 tests");
+    expect(html).toContain("Not run");
+  });
+
+  it("says what is missing instead of offering an impossible run", () => {
+    const html = page({ ...lab, environments: [] });
+    expect(html).toContain("Choose an environment");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*?Run 2 tests/);
+  });
+
+  it("offers Stop and the progress while the queue runs", () => {
+    const queue = { startedAt: 5, done: false, tests: ["suites/checkout.toml"], columns: [{ environment: qa, profile: "", state: "running", total: 2 }] };
+    const html = page({ ...lab, queue } as unknown as Lab);
+    expect(html).toContain("0 of 2 done");
+    expect(html).toContain("Stop");
+    expect(html).not.toContain("Run 2 tests");
+  });
+
+  it("opens the Library for a test chosen elsewhere", () => {
+    useLabSession.getState().selectTest(test);
+    expect(useLabSession.getState().library).toBe(true);
+  });
+});
