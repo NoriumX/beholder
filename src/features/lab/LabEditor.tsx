@@ -16,7 +16,7 @@ import { useMocks } from "../../queries/mocks";
 import { useRouteFiles } from "../../queries/routes";
 import { useTraffic } from "../../store/traffic";
 import { fileName, readable } from "./combos";
-import { environmentTitle, named, newEnvironment, protects, refuses, stored, whoAnswers, withMocks, withProtection, withServices } from "./environment";
+import { environmentTitle, missingFrom, named, newEnvironment, ordersRule, protects, stored, whoAnswers, withMocks, withProtection, withServices } from "./environment";
 import { buildLabel, useRemoteBuilds, VersionPicker } from "./RunSettings";
 import { useLabSession } from "./setupStore";
 import { testName } from "./summary";
@@ -70,10 +70,12 @@ function Missing({ text, action, view, onClose }: { text: string; action: string
   );
 }
 
-function Shell({ kind, title, file, note, children, disabled, onClose, onSubmit, onDelete }: {
-  kind: string; title: string; file?: string; note?: ReactNode; children: ReactNode; disabled: boolean; onClose: () => void; onSubmit: () => void; onDelete: () => void;
+function Shell({ kind, title, file, note, children, missing, busy, onClose, onSubmit, onDelete }: {
+  kind: string; title: string; file?: string; note?: ReactNode; children: ReactNode; missing?: string; busy: boolean; onClose: () => void; onSubmit: () => void; onDelete: () => void;
 }) {
   const [asking, setAsking] = useState(false);
+  const reason = useId();
+  const disabled = busy || Boolean(missing);
   const heading = file ? `Edit ${title}` : `New ${kind}`;
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -97,8 +99,9 @@ function Shell({ kind, title, file, note, children, disabled, onClose, onSubmit,
           ) : (
             <div className="flex items-center gap-2">
               {file && <Button variant="danger" icon={Trash2} onClick={() => setAsking(true)}>Delete</Button>}
-              <span className="min-w-0 flex-1 text-muted">{note}</span>
-              <Button type="submit" variant="primary" disabled={disabled}>{file ? "Save" : `Create ${kind}`}</Button>
+              {note}
+              <span id={reason} aria-live="polite" className="min-w-0 flex-1 text-right text-muted">{missing}</span>
+              <Button type="submit" variant="primary" disabled={disabled} aria-describedby={reason}>{file ? "Save" : `Create ${kind}`}</Button>
             </div>
           )}
         </footer>
@@ -142,7 +145,6 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
   const change = (patch: Partial<LabEnvironment>) => setEnv((current) => ({ ...current, ...patch }));
   const slug = fileName(name);
   const [mocked, local] = [env.mocks !== undefined, env.routes !== undefined];
-  const ready = name.trim() && (before || slug) && env.app && (!mocked || env.mocks) && (!local || env.routes?.length);
   async function submit() {
     try {
       const environment = stored(named({ ...env, file: before?.file ?? slug }, name));
@@ -152,7 +154,7 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
     }
   }
   return (
-    <Shell kind="environment" title={before ? environmentTitle(before) : name} file={before?.file} disabled={!ready || create.isPending || save.isPending}
+    <Shell kind="environment" title={before ? environmentTitle(before) : name} file={before?.file} missing={missingFrom(env, before ? name.trim() : slug)} busy={create.isPending || save.isPending}
       note={before && <Button onClick={() => { onClose(); useLabSession.getState().selectTest(before.file); }}>More settings</Button>}
       onClose={onClose} onSubmit={submit}
       onDelete={() => before && remove.mutate({ file: before.file }, { onSuccess: onClose, onError: fail("Could not delete the environment") })}>
@@ -197,7 +199,7 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
       <div className="flex items-center gap-3 rounded-[10px] bg-surface-2 p-3">
         <span className="min-w-0 flex-1">
           <span className="block font-semibold text-txt">Block real orders</span>
-          <span className="mt-0.5 block break-words text-muted">{protects(env) ? `Refuses ${refuses(env)}` : "A test can send real orders"}</span>
+          <span className="mt-0.5 block break-words text-muted">{ordersRule(env)}</span>
         </span>
         <Toggle checked={protects(env)} label="Block real orders" onChange={(on) => setEnv(withProtection(env, on))} />
       </div>
@@ -218,7 +220,7 @@ export function ProfileEditor({ lab, before, onClose, onSaved }: EditorProps<Lab
   const slug = fileName(name);
   const lists = useId();
   return (
-    <Shell kind="profile" title={before ? environmentTitle(before) : name} file={before?.file} disabled={!name.trim() || !(before || slug) || save.isPending}
+    <Shell kind="profile" title={before ? environmentTitle(before) : name} file={before?.file} missing={(before ? name.trim() : slug) ? undefined : "Give it a name"} busy={save.isPending}
       onClose={onClose}
       onSubmit={() => save.mutate({ kind: "profiles", file: before?.file ?? slug, value: named({ ...profile, file: before?.file ?? slug }, name), create: !before }, { onSuccess: onSaved, onError: fail("Could not save the profile") })}
       onDelete={() => before && remove.mutate({ kind: "profiles", file: before.file }, { onSuccess: onClose, onError: fail("Could not delete the profile") })}>

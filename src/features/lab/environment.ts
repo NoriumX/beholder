@@ -127,6 +127,13 @@ export function whoAnswers(env: LabEnvironment): string {
   return `${first} Everything else goes to the real server.`;
 }
 
+export function missingFrom(env: LabEnvironment, title: string): string | undefined {
+  if (!title) return "Give it a name";
+  if (!env.app) return "Add the app package";
+  if (env.mocks === "") return "Choose a group of mocks";
+  if (env.routes?.length === 0) return "Choose a service";
+}
+
 const WRITES: LabGuardRequest[] = [
   { method: "PUT", path: "/*" },
   { method: "PATCH", path: "/*" },
@@ -143,6 +150,13 @@ export function protects(env: LabEnvironment): boolean {
 export function refuses(env: LabEnvironment): string {
   const rules = [...(env.guard?.requests ?? [])].sort((a, b) => Number(stopsOrders(b)) - Number(stopsOrders(a))).map((r) => `${r.method} ${r.path}`);
   return rules.length > 3 ? `${rules.slice(0, 3).join(", ")} and ${rules.length - 3} more` : rules.join(", ");
+}
+
+export function ordersRule(env: LabEnvironment): string {
+  if (!protects(env)) return "A test can send real orders";
+  const [mocks, local] = [env.mocks !== undefined, env.routes !== undefined];
+  const first = mocks && local ? ", unless your mocks or the local service answer first" : mocks ? ", unless your mocks answer first" : local ? ", unless the local service answers first" : "";
+  return `Refuses ${refuses(env)}${first}`;
 }
 
 export function withProtection(env: LabEnvironment, on: boolean): LabEnvironment {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountFields, accountState, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, named, newEnvironment, protects, recordPrompt, refuses, scenarioName, stored, suiteEnvironment, toRecipe, whoAnswers, withMocks, withProtection, withServices } from "./environment";
+import { accountFields, accountState, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingFrom, missingSecrets, named, newEnvironment, ordersRule, protects, recordPrompt, refuses, scenarioName, stored, suiteEnvironment, toRecipe, whoAnswers, withMocks, withProtection, withServices } from "./environment";
 import type { LabEnvironment } from "./types";
 
 const env: LabEnvironment = {
@@ -44,6 +44,23 @@ describe("environments made from the new Lab", () => {
     expect(withServices(both, false, ["orders"])).toEqual({ ...env, mocks: "Errors", routes: undefined });
     expect([withMocks(env, true, ["Errors", "Late"]).mocks, withMocks(env, true, []).mocks]).toEqual(["Errors", ""]);
     expect([withServices(env, true, ["orders"]).routes, withServices(env, true, ["orders", "cart"]).routes]).toEqual([["orders"], []]);
+  });
+
+  it("say what they still need before they can be saved", () => {
+    expect(missingFrom(env, "")).toBe("Give it a name");
+    expect(missingFrom({ ...env, app: "" }, "QA")).toBe("Add the app package");
+    expect(missingFrom({ ...env, mocks: "" }, "QA")).toBe("Choose a group of mocks");
+    expect(missingFrom({ ...env, routes: [] }, "QA")).toBe("Choose a service");
+    expect(missingFrom({ ...env, mocks: "Errors", routes: ["orders"] }, "QA")).toBeUndefined();
+  });
+
+  it("say that mocks and the local service answer orders even when they are blocked", () => {
+    const blocked = { ...env, guard: { requests: [{ method: "POST", path: "/*order*" }] } };
+    expect(ordersRule({ ...env, guard: { allow_writes: true } })).toBe("A test can send real orders");
+    expect(ordersRule(blocked)).toBe("Refuses POST /*order*");
+    expect(ordersRule({ ...blocked, mocks: "Errors" })).toBe("Refuses POST /*order*, unless your mocks answer first");
+    expect(ordersRule({ ...blocked, routes: ["a"] })).toBe("Refuses POST /*order*, unless the local service answers first");
+    expect(ordersRule({ ...blocked, mocks: "Errors", routes: ["a"] })).toBe("Refuses POST /*order*, unless your mocks or the local service answer first");
   });
 
   it("say who answers the app", () => {
