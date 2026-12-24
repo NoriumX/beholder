@@ -525,7 +525,7 @@ function TestPanel({
         subtitle={
           <>
             {suiteEnv ? (
-              <span className={clsx("shrink-0", !env && "text-danger")}>{env ? `Runs in ${environmentTitle(env.file)}, set by its suite` : `${suiteEnv} does not exist`}</span>
+              <span className={clsx("shrink-0", !env && "text-danger")}>{env ? `Runs in ${environmentTitle(env)}, set by its suite` : `${suiteEnv} does not exist`}</span>
             ) : (
               <RunInPicker environments={lab.environments ?? []} value={env} />
             )}
@@ -870,7 +870,7 @@ export function LabView() {
               )}
             >
               <span className={clsx("h-[7px] w-[7px] shrink-0 rounded-full", missing ? "bg-warn" : "bg-ok")} aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate">{environmentTitle(e.file)}</span>
+              <span className="min-w-0 flex-1 truncate">{environmentTitle(e)}</span>
               <span className={clsx("text-[11px]", missing ? "text-warn" : "text-muted")}>{missing ? "secret missing" : active ? "running in" : ""}</span>
             </button>
           );

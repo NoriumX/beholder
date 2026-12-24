@@ -353,7 +353,7 @@ function EnvironmentStep({
                 setCreating(false);
                 onChoose(env.file);
               }}
-              title={environmentTitle(env.file)}
+              title={environmentTitle(env)}
               detail={env.app}
             />
           ))}
@@ -553,7 +553,7 @@ export function LabSetup() {
             {step === 4 && <ServiceStep routes={routes} required={required} close={hide} />}
             {step === 5 && (
               <>
-                <Heading title="Test account">{env ? environmentTitle(env.file) : "Choose an environment first."}</Heading>
+                <Heading title="Test account">{env ? environmentTitle(env) : "Choose an environment first."}</Heading>
                 {env && <TestAccount key={env.file} env={env} saved={secretsSet} />}
               </>
             )}

@@ -50,7 +50,7 @@ describe("choosing what to run", () => {
   it("crosses environments with profiles, or uses the environment alone", () => {
     expect(columnsOf({ tests: [], environments: [qa, clean], profiles: [seller, manager] })).toHaveLength(4);
     expect(alone).toEqual([{ environment: qa, profile: "" }]);
-    expect([columnTitle(both[0]), columnTitle(alone[0])]).toEqual(["Shop QA, Seller MX", "Shop QA"]);
+    expect([columnTitle(lab, both[0]), columnTitle(lab, alone[0])]).toEqual(["Shop QA, Seller MX", "Shop QA"]);
   });
 
   it("follows the environment a suite was made for until you choose another", () => {
@@ -98,6 +98,11 @@ describe("results per environment and profile", () => {
   it("says what a saved combination lost", () => {
     const plan = { file: "plans/release.toml", tests: ["suites/checkout.toml"], environments: [qa], profiles: ["profiles/gone.toml"] };
     expect(savedPick(lab, plan)).toEqual({ pick: { tests: plan.tests, environments: [qa], profiles: [] }, gone: ["Gone"] });
+  });
+
+  it("shows the name you gave to an environment or a profile", () => {
+    const renamed = { ...lab, environments: [{ file: qa, app: "shop", name: "Shop without stock" }, lab.environments![1]], profiles: [{ file: seller, name: "Ana" }] };
+    expect([columnTitle(renamed, both[0]), columnTitle(renamed, both[1])]).toEqual(["Shop without stock, Ana", "Shop without stock, Manager MX"]);
   });
 
   it("names the variant that failed", () => {

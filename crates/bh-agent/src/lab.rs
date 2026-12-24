@@ -137,8 +137,18 @@ impl SetupOf {
     }
 }
 
+fn without_name(text: &str) -> String {
+    let mut top = true;
+    text.split_inclusive('\n')
+        .filter(|line| {
+            top &= !line.starts_with('[');
+            !top || line.split_once('=').is_none_or(|(key, _)| key.trim() != "name")
+        })
+        .collect()
+}
+
 fn setup_revision(dir: &Path, environment: &str, profile: &str) -> String {
-    let text = |file: &str| if file.is_empty() { String::new() } else { std::fs::read_to_string(dir.join(file)).unwrap_or_default() };
+    let text = |file: &str| if file.is_empty() { String::new() } else { without_name(&std::fs::read_to_string(dir.join(file)).unwrap_or_default()) };
     baseline::revision(&format!("{}\0{}", text(environment), text(profile)))
 }
 
@@ -1577,6 +1587,10 @@ mod tests {
         std::fs::write(seller.join("run.json"), json!({ "ok": true, "startedAt": 6.0, "runContext": context }).to_string()).unwrap();
         let changed = |dir: &Path| read(dir)["tests"][0]["results"][1]["last"]["revisionMatches"] == false;
         assert!(!changed(&dir));
+        std::fs::write(dir.join("environments/qa.toml"), "app = 'a.b'\nname = 'Shop without stock'\n").unwrap();
+        assert!(!changed(&dir));
+        std::fs::write(dir.join("environments/qa.toml"), "app = 'a.b'\n[vars]\nname = 'Ana'\n").unwrap();
+        assert!(changed(&dir));
         std::fs::write(dir.join("environments/qa.toml"), "app = 'a.b'\napk = '/new.apk'\n").unwrap();
         assert!(changed(&dir));
         let library = SetupOf::new(&dir, Some("qa"), None);

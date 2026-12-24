@@ -1,4 +1,4 @@
-import type { LabEnvironment, LabGuardRequest, LabMatrix, LabRunOptions, LabSuite } from "./types";
+import type { Lab, LabEnvironment, LabGuardRequest, LabMatrix, LabRunOptions, LabSuite } from "./types";
 
 export const PERMISSIONS: { id: string; label: string }[] = [
   { id: "android.permission.ACCESS_FINE_LOCATION", label: "Precise location" },
@@ -12,12 +12,29 @@ export function environmentName(file: string): string {
   return file.replace(/^(environments|profiles|plans)\//, "").replace(/\.toml$/, "");
 }
 
-export function environmentTitle(file: string): string {
+const SHORT_WORDS = new Set(["a", "all", "and", "for", "in", "new", "no", "not", "of", "old", "on", "the", "to"]);
+
+export function fileTitle(file: string): string {
   return environmentName(file)
     .split(/[-_]/)
     .filter(Boolean)
-    .map((w) => (w.length <= 3 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
+    .map((w) => (w.length <= 3 && !SHORT_WORDS.has(w.toLowerCase()) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
     .join(" ");
+}
+
+export function environmentTitle({ file, name }: { file: string; name?: string }): string {
+  return name || fileTitle(file);
+}
+
+export function named<T extends { file: string; name?: string }>(value: T, title: string): T {
+  const name = title.trim();
+  return { ...value, name: name === fileTitle(value.file) ? undefined : name };
+}
+
+export type Named = Partial<Pick<Lab, "environments" | "profiles">>;
+
+export function titleOf(lab: Named, file: string): string {
+  return environmentTitle([...(lab.environments ?? []), ...(lab.profiles ?? [])].find((x) => x.file === file) ?? { file });
 }
 
 export function belongsTo(matrix: LabMatrix, env: LabEnvironment): boolean {
@@ -135,6 +152,6 @@ export function withProtection(env: LabEnvironment, on: boolean): LabEnvironment
 }
 
 export function newEnvironment(app: string, base?: LabEnvironment): LabEnvironment {
-  const start = base ? { ...base, role: undefined, mocks: undefined, routes: undefined, secrets: base.secrets?.filter(isSecretName) } : { sync_clock: true };
+  const start = base ? { ...base, name: undefined, role: undefined, mocks: undefined, routes: undefined, secrets: base.secrets?.filter(isSecretName) } : { sync_clock: true };
   return withProtection({ ...start, file: "", app, capture: true }, true);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountFields, accountState, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, newEnvironment, protects, recordPrompt, refuses, scenarioName, stored, suiteEnvironment, toRecipe, whoAnswers, withMocks, withProtection, withServices } from "./environment";
+import { accountFields, accountState, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, named, newEnvironment, protects, recordPrompt, refuses, scenarioName, stored, suiteEnvironment, toRecipe, whoAnswers, withMocks, withProtection, withServices } from "./environment";
 import type { LabEnvironment } from "./types";
 
 const env: LabEnvironment = {
@@ -79,7 +79,15 @@ describe("environment helpers", () => {
   });
 
   it("titles an environment from its file name", () => {
-    expect(environmentTitle(env.file)).toBe("Shop QA MX");
+    expect(environmentTitle(env)).toBe("Shop QA MX");
+    expect(environmentTitle({ file: "environments/shop-no-products.toml" })).toBe("Shop No Products");
+  });
+
+  it("takes a new name without touching the file, and forgets one that says the same", () => {
+    const renamed = named(env, "  Shop without stock ");
+    expect([environmentTitle(renamed), renamed.file]).toEqual(["Shop without stock", env.file]);
+    expect(named(renamed, "Shop QA MX").name).toBeUndefined();
+    expect(newEnvironment("com.example.shop", renamed).name).toBeUndefined();
   });
 
   it("keeps setup incomplete until numeric references are explicitly unlinked", () => {

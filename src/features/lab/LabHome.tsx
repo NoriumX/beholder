@@ -15,7 +15,7 @@ import {
   columnsOf, columnTitle, environmentHint, fileName, isProblem, joined, mainCell, profileHint, planTitle, progress, rowsOf, runTests, samePick, savedPick, suiteChoices, suiteItems, suiteTitle,
   validPick, withTests, type Picked, type Row,
 } from "./combos";
-import { environmentTitle } from "./environment";
+import { environmentTitle, titleOf } from "./environment";
 import { LabDetail } from "./LabDetail";
 import { LabCanvas, LabLive } from "./LabDevices";
 import { EnvironmentEditor, ProfileEditor } from "./LabEditor";
@@ -114,7 +114,7 @@ function QueueProblems({ lab }: { lab: Lab }) {
   const [hidden, setHidden] = useState(0);
   const { queue } = lab;
   if (!queue || hidden === queue.startedAt) return null;
-  const errors = [...(queue.error ? [queue.error] : []), ...queue.columns.flatMap((c) => (c.error ? [`${columnTitle(c)}: ${c.error}`] : []))];
+  const errors = [...(queue.error ? [queue.error] : []), ...queue.columns.flatMap((c) => (c.error ? [`${columnTitle(lab, c)}: ${c.error}`] : []))];
   if (!errors.length) return null;
   return (
     <div role="alert" className="flex shrink-0 items-start gap-2 border-b border-line bg-danger/10 py-2 pl-4 pr-2 text-danger">
@@ -265,18 +265,18 @@ function LabScreen({ lab }: { lab: Lab }) {
             choices={suiteChoices(lab).map((file) => {
               const made = lab.suites?.find((s) => s.file === file)?.environment;
               const total = suiteItems(lab, file).length;
-              return { id: file, title: suiteTitle(file), hint: `${total} ${total === 1 ? "test" : "tests"}${made ? `, made for ${environmentTitle(made)}` : ""}` };
+              return { id: file, title: suiteTitle(file), hint: `${total} ${total === 1 ? "test" : "tests"}${made ? `, made for ${titleOf(lab, made)}` : ""}` };
             })}
             onChange={(tests) => setStored(withTests(lab, pick, tests))}
             newLabel="New test from the screen map" onNew={() => useTraffic.getState().setActiveView("screenmap")} />
           {word("on")}
-          <LabPicker label="Which app and server?" empty="Choose an environment" summary={few(pick.environments.map(environmentTitle), "environments")} disabled={busy} picked={pick.environments}
-            choices={(lab.environments ?? []).map((e) => ({ id: e.file, title: environmentTitle(e.file), hint: environmentHint(e) }))}
+          <LabPicker label="Which app and server?" empty="Choose an environment" summary={few(pick.environments.map((file) => titleOf(lab, file)), "environments")} disabled={busy} picked={pick.environments}
+            choices={(lab.environments ?? []).map((e) => ({ id: e.file, title: environmentTitle(e), hint: environmentHint(e) }))}
             onChange={(environments) => setStored({ ...pick, environments })}
             onEdit={(file) => setEditing({ kind: "environment", file })} newLabel="New environment" onNew={() => setEditing({ kind: "environment" })} />
           {word("as")}
-          <LabPicker label="Who is using the app?" empty="Default profile" summary={few(pick.profiles.map(environmentTitle), "profiles") || "Default profile"} disabled={busy} picked={pick.profiles}
-            choices={(lab.profiles ?? []).map((p) => ({ id: p.file, title: environmentTitle(p.file), hint: profileHint(p) }))}
+          <LabPicker label="Who is using the app?" empty="Default profile" summary={few(pick.profiles.map((file) => titleOf(lab, file)), "profiles") || "Default profile"} disabled={busy} picked={pick.profiles}
+            choices={(lab.profiles ?? []).map((p) => ({ id: p.file, title: environmentTitle(p), hint: profileHint(p) }))}
             onChange={(profiles) => setStored({ ...pick, profiles })}
             onEdit={(file) => setEditing({ kind: "profile", file })} newLabel="New profile" onNew={() => setEditing({ kind: "profile" })} />
           <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -306,12 +306,12 @@ function LabScreen({ lab }: { lab: Lab }) {
                 { value: "all", label: `All ${rows.length}` }, { value: "failed", label: `Failed ${count((r) => isProblem(r.state))}` }, { value: "passed", label: `Passed ${count((r) => r.state === "passed")}` },
               ]} />,
             )}
-            <LabList groups={groups.map((g) => ({ ...g, shown: g.rows.filter(visible) }))} columns={columns} open={detail ? detail.id : null} onOpen={(id, column) => setOpen({ id, column })} />
+            <LabList lab={lab} groups={groups.map((g) => ({ ...g, shown: g.rows.filter(visible) }))} columns={columns} open={detail ? detail.id : null} onOpen={(id, column) => setOpen({ id, column })} />
           </>
         )}
         {naming && <SaveForm pick={pick} onClose={() => setNaming(false)} />}
       </section>
-      {detail && <LabDetail key={`${detail.id}|${open?.column ? columnTitle(open.column) : ""}|${mainCell(detail)?.run?.startedAt}`} row={detail} column={open?.column} busy={busy || pending} onClose={() => setOpen(null)} onRun={() => run([detail.id])} />}
+      {detail && <LabDetail key={`${detail.id}|${open?.column ? columnTitle(lab, open.column) : ""}|${mainCell(detail)?.run?.startedAt}`} lab={lab} row={detail} column={open?.column} busy={busy || pending} onClose={() => setOpen(null)} onRun={() => run([detail.id])} />}
       {!detail && busy && mode === "list" && <LabLive lab={lab} rows={rows} columns={columns} />}
       {editing?.kind === "environment" && (
         <EnvironmentEditor lab={lab} before={lab.environments?.find((e) => e.file === editing.file)} base={lab.environments?.find((e) => e.file === pick.environments[0]) ?? lab.environments?.[0]}

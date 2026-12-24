@@ -1,5 +1,5 @@
 import { textMismatch } from "../canvas/canvas";
-import { environmentTitle, protects } from "./environment";
+import { protects, titleOf, type Named } from "./environment";
 import { activeRuns, directTests, failedStep, lastVerdict, matrixName, requestFailed, suiteName, testName, visibleSteps, type Verdict } from "./summary";
 import type { Lab, LabColumn, LabColumnResult, LabEnvironment, LabMatrix, LabPlan, LabProfile, LabRun, LabRunning, LabStep } from "./types";
 
@@ -60,8 +60,8 @@ export function planTitle(file: string): string {
   return readable(file.replace(/^plans\/|\.toml$/g, ""));
 }
 
-export function columnTitle({ environment, profile }: LabColumn): string {
-  return [environment ? environmentTitle(environment) : "No environment", profile && environmentTitle(profile)].filter(Boolean).join(", ");
+export function columnTitle(lab: Named, { environment, profile }: LabColumn): string {
+  return [environment ? titleOf(lab, environment) : "No environment", profile && titleOf(lab, profile)].filter(Boolean).join(", ");
 }
 
 export function environmentHint(env: LabEnvironment): string {
@@ -116,7 +116,7 @@ export function savedPick(lab: Lab, plan: LabPlan): { pick: Picked; gone: string
   const all = { tests: plan.tests, environments: plan.environments ?? [], profiles: plan.profiles ?? [] };
   const pick = validPick(lab, all);
   const lost = (key: keyof Picked) => all[key].filter((file) => !pick[key].includes(file));
-  return { pick, gone: [...lost("tests").map(suiteTitle), ...[...lost("environments"), ...lost("profiles")].map(environmentTitle)] };
+  return { pick, gone: [...lost("tests").map(suiteTitle), ...[...lost("environments"), ...lost("profiles")].map((file) => titleOf(lab, file))] };
 }
 
 const sameFiles = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));

@@ -16,7 +16,7 @@ import { useMocks } from "../../queries/mocks";
 import { useRouteFiles } from "../../queries/routes";
 import { useTraffic } from "../../store/traffic";
 import { fileName, readable } from "./combos";
-import { environmentTitle, newEnvironment, protects, refuses, stored, whoAnswers, withMocks, withProtection, withServices } from "./environment";
+import { environmentTitle, named, newEnvironment, protects, refuses, stored, whoAnswers, withMocks, withProtection, withServices } from "./environment";
 import { buildLabel, useRemoteBuilds, VersionPicker } from "./RunSettings";
 import { useLabSession } from "./setupStore";
 import { testName } from "./summary";
@@ -129,7 +129,7 @@ interface EditorProps<T> {
 }
 
 export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: EditorProps<LabEnvironment> & { base?: LabEnvironment }) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(before ? environmentTitle(before) : "");
   const [env, setEnv] = useState<LabEnvironment>(() => before ?? newEnvironment(base?.app ?? lab.tests.find((t) => t.app)?.app ?? "", base));
   const start = useId();
   const [picking, setPicking] = useState(false);
@@ -142,21 +142,21 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
   const change = (patch: Partial<LabEnvironment>) => setEnv((current) => ({ ...current, ...patch }));
   const slug = fileName(name);
   const [mocked, local] = [env.mocks !== undefined, env.routes !== undefined];
-  const ready = (before || slug) && env.app && (!mocked || env.mocks) && (!local || env.routes?.length);
+  const ready = name.trim() && (before || slug) && env.app && (!mocked || env.mocks) && (!local || env.routes?.length);
   async function submit() {
     try {
-      const environment = stored(env);
+      const environment = stored(named({ ...env, file: before?.file ?? slug }, name));
       onSaved(await (before ? save.mutateAsync({ file: before.file, environment }) : create.mutateAsync({ name: slug, app: env.app, environment })));
     } catch (e) {
       fail("Could not save the environment")(e);
     }
   }
   return (
-    <Shell kind="environment" title={before ? environmentTitle(before.file) : name} file={before?.file} disabled={!ready || create.isPending || save.isPending}
+    <Shell kind="environment" title={before ? environmentTitle(before) : name} file={before?.file} disabled={!ready || create.isPending || save.isPending}
       note={before && <Button onClick={() => { onClose(); useLabSession.getState().selectTest(before.file); }}>More settings</Button>}
       onClose={onClose} onSubmit={submit}
       onDelete={() => before && remove.mutate({ file: before.file }, { onSuccess: onClose, onError: fail("Could not delete the environment") })}>
-      {!before && <Input label="Name" autoFocus maxLength={60} placeholder="Shop QA with mocks" value={name} onChange={(e) => setName(e.target.value)} />}
+      <Input label="Name" autoFocus={!before} maxLength={60} placeholder="Shop QA with mocks" value={name} onChange={(e) => setName(e.target.value)} />
       {!before && !base && <Input label="App package" mono placeholder="com.example.app" value={env.app} onChange={(e) => change({ app: e.target.value.trim() })} />}
       <div>
         <p className="mb-2 font-medium text-txt">App</p>
@@ -206,7 +206,7 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
 }
 
 export function ProfileEditor({ lab, before, onClose, onSaved }: EditorProps<LabProfile>) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(before ? environmentTitle(before) : "");
   const [profile, setProfile] = useState<LabProfile>(before ?? { file: "" });
   const save = useLabCommand<{ kind: string; file: string; value: LabProfile; create: boolean }, string>("lab_save_file");
   const remove = useLabCommand<{ kind: string; file: string }>("lab_delete_file");
@@ -218,11 +218,11 @@ export function ProfileEditor({ lab, before, onClose, onSaved }: EditorProps<Lab
   const slug = fileName(name);
   const lists = useId();
   return (
-    <Shell kind="profile" title={before ? environmentTitle(before.file) : name} file={before?.file} disabled={!(before || slug) || save.isPending}
+    <Shell kind="profile" title={before ? environmentTitle(before) : name} file={before?.file} disabled={!name.trim() || !(before || slug) || save.isPending}
       onClose={onClose}
-      onSubmit={() => save.mutate({ kind: "profiles", file: before?.file ?? slug, value: profile, create: !before }, { onSuccess: onSaved, onError: fail("Could not save the profile") })}
+      onSubmit={() => save.mutate({ kind: "profiles", file: before?.file ?? slug, value: named({ ...profile, file: before?.file ?? slug }, name), create: !before }, { onSuccess: onSaved, onError: fail("Could not save the profile") })}
       onDelete={() => before && remove.mutate({ kind: "profiles", file: before.file }, { onSuccess: onClose, onError: fail("Could not delete the profile") })}>
-      {!before && <Input label="Name" autoFocus maxLength={60} placeholder="Preseller MX" value={name} onChange={(e) => setName(e.target.value)} />}
+      <Input label="Name" autoFocus={!before} maxLength={60} placeholder="Preseller MX" value={name} onChange={(e) => setName(e.target.value)} />
       <div className="grid grid-cols-2 gap-3">
         <Input label="Role" list={`${lists}r`} value={profile.role ?? ""} onChange={(e) => change({ role: e.target.value })} />
         <Input label="Country" list={`${lists}c`} value={profile.vars?.country ?? ""} onChange={(e) => change({ vars: { ...profile.vars, country: e.target.value } })} />

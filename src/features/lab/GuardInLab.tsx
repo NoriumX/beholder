@@ -20,14 +20,14 @@ export function GuardInLab({ method, path }: { method: string; path: string }) {
         const has = requests.some((r) => r.method === rule.method && r.path === rule.path);
         return {
           key: env.file,
-          label: has ? `${environmentTitle(env.file)} (already blocked)` : `Block in ${environmentTitle(env.file)}`,
+          label: has ? `${environmentTitle(env)} (already blocked)` : `Block in ${environmentTitle(env)}`,
           icon: Shield,
           disabled: has,
           onSelect: () =>
             save.mutate(
               { file: env.file, environment: stored({ ...env, guard: { ...env.guard, requests: [...requests, rule] } }) },
               {
-                onSuccess: () => toast(`Lab runs in ${environmentTitle(env.file)} now refuse ${rule.method} ${rule.path}`),
+                onSuccess: () => toast(`Lab runs in ${environmentTitle(env)} now refuse ${rule.method} ${rule.path}`),
                 onError: (e) => toast(qError(e) ?? "Could not block the request", "danger"),
               },
             ),

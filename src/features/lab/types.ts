@@ -296,6 +296,7 @@ export interface LabSuite {
 
 export interface LabProfile {
   file: string;
+  name?: string;
   role?: string;
   avd?: string;
   sign_in?: string;
@@ -313,6 +314,7 @@ export interface LabEnvironment {
   routes?: string[];
   mocks?: string;
   file: string;
+  name?: string;
   app: string;
   apk?: string;
   avd?: string;

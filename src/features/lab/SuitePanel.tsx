@@ -144,7 +144,7 @@ export function SuitePanel({
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
             {suite.environment ? (
               <span className={clsx("shrink-0", env ? "text-muted" : "text-danger")}>
-                {env ? `Runs in ${environmentTitle(env.file)}, set by the suite` : `${suite.environment} does not exist`}
+                {env ? `Runs in ${environmentTitle(env)}, set by the suite` : `${suite.environment} does not exist`}
               </span>
             ) : (
               <RunInPicker environments={lab.environments ?? []} value={env} />

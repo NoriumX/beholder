@@ -8,7 +8,7 @@ const device = { serial: "emulator-5554", name: "Pixel", emulator: true, busy: f
 const run: LabRunning = { serial: device.serial, phase: "Launching", matrix: null, step: 3, queue: [], startedAt: 1, row: "cart", suite: suite.file };
 
 function render(running: LabRunning) {
-  return renderToStaticMarkup(<DeviceList suites={[suite, { file: "suites/other.toml", scenarios: ["cart.yaml"] }]} suite={suite.file} choose={vi.fn()} onOpen={vi.fn()} onStop={vi.fn()} pending={false}
+  return renderToStaticMarkup(<DeviceList lab={{}} suites={[suite, { file: "suites/other.toml", scenarios: ["cart.yaml"] }]} suite={suite.file} choose={vi.fn()} onOpen={vi.fn()} onStop={vi.fn()} pending={false}
     devices={[
       { ...device, busy: !running.done, run: running },
       { ...device, serial: "emulator-5556", name: "Pixel 2", file: suite.file, lane: { ms: 1300, parts: [{ name: "cart", ms: 1300 }] } },

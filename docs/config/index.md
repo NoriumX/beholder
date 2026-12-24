@@ -193,6 +193,8 @@ Each run boots `avd` unless the chosen device already runs it or a copy of it ma
 
 With `checkpoint`, the first test of a suite folder prepares the rest: when it passes, Beholder saves the emulator's state, and goes back to it (about 2 seconds) before each of the other tests. Those tests need no cleanup steps, and a failed one cannot affect the next. Going back restarts Argent's connection to the screen, so Beholder waits until Argent can read the screen again (30 seconds at most) before the test starts, and a test that fails because Argent lost the screen mid-run runs once more from the starting point, with a warning that names the first failure. If the first test fails, the rest of the folder is skipped. A test you run on its own runs the first test of its folder before it. It works on emulators only, takes about the emulator's RAM size on disk during the run, and is deleted when the run ends. Leave it off for a folder whose tests depend on what the previous one left.
 
+`name` is the title Lab shows for an environment or a profile. Without it, the title comes from the file name. Suites, plans and results refer to the file, so changing `name` does not affect them.
+
 `routes` lists the ids of [local routes](/guide/routes) to turn on during a Lab run; Beholder restores their previous state when the run ends. If an id is not in your route files, Beholder reads the files again and, if it is still missing, the run does not start. A request sent to a route goes to your local service and is never refused by protection.
 
 `mocks` names the group of [mocks](/guide/mocks) that answers during the run. Requests without a mock in that group go to the routes above, if you set them, or to the real server.

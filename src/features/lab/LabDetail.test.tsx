@@ -36,7 +36,7 @@ const rows = rowsOf(lab, suiteItems(lab, "suites/checkout.toml"), columns);
 
 describe("the results table", () => {
   it("names every mark and puts one column per profile", () => {
-    const page = html(<LabList groups={[{ file: "suites/checkout.toml", title: "Checkout", rows, shown: rows }]} columns={columns} open={null} onOpen={vi.fn()} />);
+    const page = html(<LabList lab={lab} groups={[{ file: "suites/checkout.toml", title: "Checkout", rows, shown: rows }]} columns={columns} open={null} onOpen={vi.fn()} />);
     expect(page).toContain("Passed on Shop QA MX, Seller MX");
     expect(page).toContain("Failed on Shop QA MX, Manager MX");
     expect(page).toContain("“order_placed” never appeared");
@@ -45,7 +45,7 @@ describe("the results table", () => {
 });
 
 describe("the detail of a test", () => {
-  const detail = (column?: (typeof columns)[number]) => html(<LabDetail row={rows[0]} column={column} busy={false} onClose={vi.fn()} onRun={vi.fn()} />);
+  const detail = (column?: (typeof columns)[number]) => html(<LabDetail lab={lab} row={rows[0]} column={column} busy={false} onClose={vi.fn()} onRun={vi.fn()} />);
 
   it("starts on the failure and explains it", () => {
     const page = detail();
@@ -59,7 +59,7 @@ describe("the detail of a test", () => {
     const client = new QueryClient();
     client.setQueryData(["lab-artifact", "/shots/bad.png", 1000], "data:old");
     client.setQueryData(["lab-artifact", "/shots/bad.png", 2000], "data:new");
-    const page = renderToStaticMarkup(<QueryClientProvider client={client}><LabDetail row={rows[0]} busy={false} onClose={vi.fn()} onRun={vi.fn()} /></QueryClientProvider>);
+    const page = renderToStaticMarkup(<QueryClientProvider client={client}><LabDetail lab={lab} row={rows[0]} busy={false} onClose={vi.fn()} onRun={vi.fn()} /></QueryClientProvider>);
     expect(page).toContain("data:new");
     expect(page).not.toContain("data:old");
   });
