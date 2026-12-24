@@ -14,6 +14,7 @@ mod fresh;
 pub mod queue;
 pub mod replay;
 mod resources;
+mod shots;
 
 fn argent_program() -> Vec<String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
@@ -1126,7 +1127,7 @@ fn run_job(
             phase(store, "Signing in".into());
             let out = setup_out(dir, setup, serial);
             let mut setup_context = context::for_test(dir, setup, options, &context.driver["version"]);
-            let result = argent(store, dir, program, setup, &fixed_vars(&job.vars), &out, serial, runner, &mut setup_context, false).map_err(JobError::Fatal)?;
+            let result = argent(store, dir, program, setup, &fixed_vars(&job.vars), &out, serial, runner, &mut setup_context, false, None).map_err(JobError::Fatal)?;
             if stopped(store) {
                 return Ok(Value::Null);
             }
@@ -1182,7 +1183,8 @@ fn run_job(
         (Some((install, _)), Some(adb), Some(target), Some(stats)) => install.outbox(adb.as_ref(), target, &stats.guard),
         _ => None,
     };
-    let mut drive = || argent(store, dir, program, &job.test, &vars, &job.out, serial, runner, context, options.fresh.is_some());
+    let shots = if catalog { None } else { shots::Shots::new(&job.out, runner, serial) };
+    let drive = || argent(store, dir, program, &job.test, &vars, &job.out, serial, runner, context, options.fresh.is_some(), shots);
     let result = match &mut audit {
         Some(audit) => audit.observe(drive),
         None => drive(),
@@ -1442,6 +1444,7 @@ fn argent(
     runner: Option<&Arc<RealRunner>>,
     context: &mut RunContext,
     fresh: bool,
+    mut shots: Option<shots::Shots>,
 ) -> Result<Value, String> {
     let device = runner.zip(serial);
     let mut marker = device.and_then(|(adb, target)| context::observe(context, adb.as_ref(), target));
@@ -1464,6 +1467,9 @@ fn argent(
         context,
         &mut |p| {
             store.report_step(p);
+            if let Some(shots) = &mut shots {
+                shots.after(p);
+            }
             if after_launch && marker.is_none() {
                 marker = device.and_then(|(adb, target)| context::first_screen(context, adb.as_ref(), target, p));
             }
@@ -1486,6 +1492,9 @@ fn argent(
         }));
     }
     let mut result = result?;
+    if let Some(shots) = shots {
+        shots.attach(&mut result);
+    }
     let resources = monitor.and_then(|m| m.finish(&result));
     if let (Some((adb, target)), Some(before)) = (device, marker) {
         context::confirm(context, adb.as_ref(), target, before, boundary);
@@ -2170,7 +2179,7 @@ mod tests {
         let slot = LabSlot::new(store, Some("a"));
         let dir = std::env::temp_dir().join(bh_routes::share::new_uuid());
         let mut context = RunContext::new(&dir, "plan.yaml");
-        let mut run = argent(&slot, &dir, &[], "plan.yaml", &Value::Null, &dir, Some("a"), None, &mut context, false).unwrap();
+        let mut run = argent(&slot, &dir, &[], "plan.yaml", &Value::Null, &dir, Some("a"), None, &mut context, false, None).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(run["skipped"], 1);
         assert_eq!(run["passed"], 0);
