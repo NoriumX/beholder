@@ -1,4 +1,4 @@
-import type { LabEnvironment, LabMatrix, LabRunOptions, LabSuite } from "./types";
+import type { LabEnvironment, LabGuardRequest, LabMatrix, LabRunOptions, LabSuite } from "./types";
 
 export const PERMISSIONS: { id: string; label: string }[] = [
   { id: "android.permission.ACCESS_FINE_LOCATION", label: "Precise location" },
@@ -93,4 +93,31 @@ export function recordPrompt(dir: string, test: string, env?: LabEnvironment): s
   const secrets = (env?.secrets ?? []).filter(isSecretName).map((s) => `{{secret:${s}}}`).join(", ");
   const signIn = env?.sign_in && env.sign_in !== test ? ` It starts already signed in (${env.sign_in} runs first).` : secrets ? ` Use ${secrets} for the account.` : "";
   return `Use Argent to record the e2e test ${test} in ${dir} on the running Android emulator: walk the flow${app} once while recording, check each screen as it appears, and save it to that file.${signIn}`;
+}
+
+export type Answers = "server" | "mocks" | "local";
+
+export function answers(env: LabEnvironment): Answers {
+  return env.mocks ? "mocks" : env.routes?.length ? "local" : "server";
+}
+
+const WRITES: LabGuardRequest[] = [
+  { method: "PUT", path: "/*" },
+  { method: "PATCH", path: "/*" },
+  { method: "DELETE", path: "/*" },
+  { method: "POST", path: "/*order*" },
+];
+
+export function protects(env: LabEnvironment): boolean {
+  return Boolean(env.guard?.requests?.length) && !env.guard?.allow_writes;
+}
+
+export function withProtection(env: LabEnvironment, on: boolean): LabEnvironment {
+  const requests = env.guard?.requests?.length ? env.guard.requests : WRITES;
+  return { ...env, guard: on ? { ...env.guard, requests, allow_writes: false } : { ...env.guard, allow_writes: true } };
+}
+
+export function newEnvironment(app: string, base?: LabEnvironment): LabEnvironment {
+  const start = base ? { ...base, role: undefined, mocks: undefined, routes: undefined } : { sync_clock: true };
+  return withProtection({ ...start, file: "", app, capture: true }, true);
 }

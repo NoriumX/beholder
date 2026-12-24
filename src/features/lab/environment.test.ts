@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountFields, accountState, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, recordPrompt, scenarioName, stored, suiteEnvironment, toRecipe } from "./environment";
+import { accountFields, accountState, answers, belongsTo, environmentTitle, fromRecipe, guardPath, isSecretName, missingSecrets, newEnvironment, protects, recordPrompt, scenarioName, stored, suiteEnvironment, toRecipe, withProtection } from "./environment";
 import type { LabEnvironment } from "./types";
 
 const env: LabEnvironment = {
@@ -11,6 +11,28 @@ const env: LabEnvironment = {
   secretsNeeded: ["U", "P"],
   role: "preseller",
 };
+
+describe("environments made from the new Lab", () => {
+  it("start protected, with the rules of the environment they copy", () => {
+    const own = [{ method: "POST", path: "/pedidos" }];
+    const base = { ...env, guard: { allow_writes: true, requests: own }, mocks: "Errors", routes: ["orders"] };
+    const next = newEnvironment("com.example.shop", base);
+    expect(next.guard).toEqual({ allow_writes: false, requests: own });
+    expect([next.file, next.sign_in, answers(next), protects(next)]).toEqual(["", env.sign_in, "server", true]);
+    expect(newEnvironment("com.example.shop").guard?.requests).toContainEqual({ method: "POST", path: "/*order*" });
+  });
+
+  it("only count as protected when a rule is really in force", () => {
+    expect([protects(env), protects({ ...env, guard: { allow_writes: false } })]).toEqual([false, false]);
+    const open = withProtection(withProtection(env, true), false);
+    expect([protects(open), open.guard?.requests?.length]).toEqual([false, 4]);
+    expect(protects(withProtection(open, true))).toBe(true);
+  });
+
+  it("say who answers the app", () => {
+    expect([answers(env), answers({ ...env, routes: ["a"] }), answers({ ...env, routes: ["a"], mocks: "b" })]).toEqual(["server", "local", "mocks"]);
+  });
+});
 
 describe("environment helpers", () => {
   it("suggests separate login fields and keeps existing account references", () => {
