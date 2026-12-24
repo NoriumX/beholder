@@ -291,13 +291,17 @@ export function UiTreeView() {
   }
 
   if (!serial) {
-    return <EmptyState icon={<Search size={18} />} title="No device selected" hint="Pick an emulator or device to read its UI tree." />;
+    return (
+      <div className="panel h-full">
+        <EmptyState icon={<Search size={18} />} title="Open a device to read its UI tree" hint="Choose its tab above, or start one with +." />
+      </div>
+    );
   }
 
   const error = query.error ? (qError(query.error) ?? "Could not read the UI tree") : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="panel flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2.5">
         <Button variant="primary" size="sm" icon={RefreshCw} onClick={refresh} disabled={query.isFetching}>
           {query.isFetching ? "Reading..." : "Refresh"}
