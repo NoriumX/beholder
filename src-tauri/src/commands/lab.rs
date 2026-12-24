@@ -718,12 +718,19 @@ fn launch_jobs(
     })
 }
 
-fn setup_out(dir: &Path, setup: &str, serial: Option<&str>) -> PathBuf {
-    let out = bh_agent::lab::test_run_dir(dir, setup);
-    match serial {
-        Some(serial) => out.join(serial.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect::<String>()),
-        None => out,
-    }
+fn sign_in_failed(mut run: Value, setup: &str, context: &RunContext) -> Value {
+    run["signIn"] = json!(setup);
+    run["runContext"] = json!(context);
+    baseline::diagnose(&mut run);
+    run
+}
+
+fn sign_in_error(run: &Value) -> Option<String> {
+    let setup = run["signIn"].as_str()?;
+    let reason = run["steps"].as_array().into_iter().flatten()
+        .find(|s| matches!(s["status"].as_str(), Some("fail" | "error")))
+        .and_then(|s| s["reason"].as_str()?.lines().next());
+    Some(format!("Could not sign in with {setup}: {}", reason.unwrap_or("it did not pass")))
 }
 
 fn guarded(run: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
@@ -978,7 +985,10 @@ fn run_jobs(
             return Ok(());
         }
         let (report, error) = match outcome {
-            Ok(report) => (report, None),
+            Ok(report) => {
+                let error = sign_in_error(&report);
+                (report, error)
+            }
             Err(JobError::Fatal(error)) => {
                 write_fatal(&job.out, &error, began, &context);
                 record(store, job, false, Some(&error));
@@ -1001,7 +1011,8 @@ fn run_jobs(
         } else {
             baseline::classify(&report).or(Some("unknown"))
         };
-        let _ = bh_agent::lab::log_run(dir, &history_entry(job, &report, serial, began, now_ms(), &context, failure));
+        let measured = if error.is_some() { &Value::Null } else { &report };
+        let _ = bh_agent::lab::log_run(dir, &history_entry(job, measured, serial, began, now_ms(), &context, failure));
         let Some(group) = job.group.as_deref() else { continue };
         let waiting = tests_prepared(jobs, index);
         if !ok && (waiting > 0 || !job.continue_on_failure) {
@@ -1158,14 +1169,24 @@ fn run_job(
     if let Some(setup) = some(&options.setup) {
         if prepared.signed_in.as_deref() != app_id.or(Some("")) {
             phase(store, "Signing in".into());
-            let out = setup_out(dir, setup, serial);
+            let out = job.out.join("_sign-in");
+            let started = now_ms();
+            let shots = shots::Shots::new(&out, runner, serial);
             let mut setup_context = context::for_test(dir, setup, options, &context.driver["version"]);
-            let result = argent(store, dir, program, setup, &fixed_vars(&job.vars), &out, serial, runner, &mut setup_context, false, None).map_err(JobError::Fatal)?;
+            let mut result = argent(store, dir, program, setup, &fixed_vars(&job.vars), &out, serial, runner, &mut setup_context, false, shots).map_err(JobError::Fatal)?;
             if stopped(store) {
                 return Ok(Value::Null);
             }
             if result["ok"] != true {
-                return Err(JobError::Failed(format!("sign-in test {setup} failed; its report is in {}", out.display())));
+                bh_agent::lab_data::attach_traffic(store, &mut result, serial, context.app.as_deref(), started as f64, now_ms() as f64);
+                let failed_screen = result.as_object_mut().and_then(|r| r.remove("failedScreen"));
+                if let Some((adb, target)) = runner.zip(serial) {
+                    result["evidence"] = evidence(store, adb.as_ref(), target, failed_screen, started);
+                }
+                let result = sign_in_failed(result, setup, context);
+                let report = serde_json::to_vec_pretty(&result).map_err(|e| JobError::Fatal(e.to_string()))?;
+                std::fs::write(job.out.join("run.json"), report).map_err(|e| JobError::Fatal(e.to_string()))?;
+                return Ok(result);
             }
             prepared.signed_in = Some(app_id.unwrap_or("").to_string());
         }
@@ -1256,9 +1277,7 @@ fn run_job(
     }
     let evidence = match (runner, serial) {
         (Some(runner), Some(target)) if !catalog && result["ok"] != true && !stopped(store) => {
-            phase(store, "Saving what the screen shows".into());
-            let screen = failed_screen.map_or_else(|| store.ui_tree(Some(target), false), Ok);
-            failure_evidence(screen, crash_lines(runner.as_ref(), target, started as u64))
+            evidence(store, runner.as_ref(), target, failed_screen, started as u64)
         }
         _ => Value::Null,
     };
@@ -1279,6 +1298,12 @@ fn run_job(
     }
     verdict.map_err(JobError::Fatal)?;
     Ok(result)
+}
+
+fn evidence(store: &LabSlot, runner: &dyn CommandRunner, serial: &str, failed_screen: Option<Value>, since: u64) -> Value {
+    phase(store, "Saving what the screen shows".into());
+    let screen = failed_screen.map_or_else(|| store.ui_tree(Some(serial), false), Ok);
+    failure_evidence(screen, crash_lines(runner, serial, since))
 }
 
 fn failure_evidence(tree: Result<Value, String>, crashes: Vec<String>) -> Value {
@@ -2200,13 +2225,33 @@ mod tests {
     }
 
     #[test]
-    fn setup_reports_are_kept_per_device() {
-        let dir = Path::new("/lab");
-        let a = setup_out(dir, ".argent/e2e/login.yaml", Some("emulator-5554"));
-        let b = setup_out(dir, ".argent/e2e/login.yaml", Some("192.168.1.5:5555"));
-        assert_ne!(a, b);
-        assert!(a.ends_with("emulator-5554") && b.ends_with("192_168_1_5_5555"));
-        assert_eq!(setup_out(dir, ".argent/e2e/login.yaml", None), bh_agent::lab::test_run_dir(dir, ".argent/e2e/login.yaml"));
+    fn a_failed_sign_in_stays_in_the_report_of_its_own_test() {
+        let dir = std::env::temp_dir().join(format!("bh-sign-in-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(AgentStore::new(Default::default()));
+        store.try_start_lab_run(None, json!({ "results": [] })).unwrap();
+        let slot = LabSlot::new(store, None);
+        let result = json!({ "event": "result", "data": { "ok": false, "passed": 1, "failed": 1, "errored": 0, "skipped": 0, "startedAt": 5, "durationMs": 9, "steps": [
+            { "index": 0, "kind": "launch", "status": "pass" },
+            { "index": 1, "kind": "await", "target": "visible id=home", "status": "fail", "reason": "no element matched id=home\nseen 3 times" },
+        ] } });
+        let program = vec!["/bin/sh".to_string(), "-c".into(), format!("printf '%s\\n' '{result}'"), "sh".into()];
+        let options = RunOptions { setup: Some(".argent/e2e/sign-in.yaml".into()), ..Default::default() };
+        for name in ["cart", "order"] {
+            let mut job = job_for(&format!(".argent/e2e/{name}.yaml"), options.clone());
+            job.out = dir.join("runs").join(name);
+            let mut context = RunContext::new(&dir, &job.test);
+            let report = run_job(&slot, &dir, &program, None, None, None, &job, &mut Prepared::default(), &mut context).unwrap_or_else(|_| panic!("the sign-in failure was not kept"));
+            let saved: Value = serde_json::from_str(&std::fs::read_to_string(job.out.join("run.json")).unwrap()).unwrap();
+            assert_eq!(saved, report);
+            assert_eq!((&saved["signIn"], &saved["failureClass"]), (&json!(".argent/e2e/sign-in.yaml"), &json!("setup")));
+            assert_eq!((&saved["steps"][1]["target"], &saved["runContext"]), (&json!("visible id=home"), &json!(context)));
+            assert!(job.out.join("_sign-in/run.json").is_file());
+            assert_eq!(sign_in_error(&report).unwrap(), "Could not sign in with .argent/e2e/sign-in.yaml: no element matched id=home");
+        }
+        assert_eq!(sign_in_error(&json!({ "ok": false })), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -17,6 +17,9 @@ pub fn classify(run: &Value) -> Option<&'static str> {
     {
         return Some("unknown");
     }
+    if run["signIn"].is_string() {
+        return Some("setup");
+    }
     let Some(step) = steps
         .iter()
         .find(|s| matches!(s["status"].as_str(), Some("error" | "fail")))
@@ -97,6 +100,8 @@ mod tests {
         run["steps"][0]["reason"] =
             json!(r#"element matched id="price" but its text was "50" (wanted to equal "100")"#);
         assert_eq!(classify(&run), Some("product"));
+        run["signIn"] = json!(".argent/e2e/sign-in.yaml");
+        assert_eq!(classify(&run), Some("setup"));
         run["baseline"] = json!({"verifiedAfter":false});
         assert_eq!(classify(&run), Some("unknown"));
         run["steps"][0]["status"] = json!("skip");

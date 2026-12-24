@@ -217,6 +217,9 @@ pub fn merge_runs(out: &Path, tests: &[(&str, &Path)]) -> Result<(), String> {
             merged[key] = run[key].clone();
         }
     }
+    if let Some((_, run)) = runs.iter().find(|(_, run)| run["ok"] != true).filter(|(_, run)| run["signIn"].is_string()) {
+        merged["signIn"] = run["signIn"].clone();
+    }
     let guard: Vec<&Value> = runs.iter().filter_map(|(_, run)| run["guard"].as_array()).flatten().collect();
     if !guard.is_empty() {
         merged["guard"] = json!(guard);
@@ -516,7 +519,7 @@ fn run_summary(last: &Value) -> Value {
         })
         .collect();
     let mut summary = json!({ "failures": failures });
-    for key in ["ok", "passed", "failed", "skipped", "errored", "shutdownFailed", "durationMs", "startedAt", "device", "vars", "runContext", "runContexts", "failureClass", "revisionMatches"] {
+    for key in ["ok", "passed", "failed", "skipped", "errored", "shutdownFailed", "durationMs", "startedAt", "device", "vars", "runContext", "runContexts", "failureClass", "revisionMatches", "signIn"] {
         if !last[key].is_null() {
             summary[key] = last[key].clone();
         }

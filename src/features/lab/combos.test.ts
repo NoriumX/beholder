@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { columnsOf, columnTitle, environmentHint, expected, explain, fileName, happened, joined, OTHER, progress, rowsOf, runTests, samePick, savedPick, stepLine, suiteChoices, suiteItems, validPick, withTests } from "./combos";
+import { resultText } from "./summary";
 import type { Lab, LabRun, LabStep } from "./types";
 
 const qa = "environments/shop-qa.toml";
@@ -128,6 +129,12 @@ describe("what happened", () => {
     expect(explain(bad({ guard: ["POST /orders"] })).line).toBe("Blocked POST /orders");
   });
 
+  it("says when the app could not sign in, and what the sign-in was waiting for", () => {
+    const run = bad({ signIn: ".argent/e2e/sign-in.yaml", failureClass: "setup", steps: [step(1, { kind: "await", target: "visible id=home", status: "fail", reason: "no element matched id=home" })] });
+    expect(explain(run).line).toBe("Could not sign in: “home” never appeared");
+    expect(resultText(run)).toBe("Sign-in failed at step 1 of 1");
+  });
+
   it("points at the last request that failed before the problem, and its mock", () => {
     const steps = [
       step(1, { requests: ["GET /cart 200", "POST /pay 500"], mocks: { "POST /pay 500": "m1" } }),
@@ -144,6 +151,7 @@ describe("what happened", () => {
     const [row] = rows({ tests: [{ path: cart, last: wrong, results: [on(qa, seller, wrong), on(qa, manager, right)] }, ...lab.tests.slice(1)] });
     expect(expected(row, wrong, wrong.steps![0])?.path).toBe("/b.png");
     expect(expected({ ...row, holders: [{ last: wrong }] }, wrong, wrong.steps![0])).toBeUndefined();
+    expect(expected(row, { ...wrong, signIn }, wrong.steps![0])).toBeUndefined();
   });
 
   it("reads the steps as actions", () => {

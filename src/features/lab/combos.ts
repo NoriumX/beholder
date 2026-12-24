@@ -237,7 +237,7 @@ export function explain(run: LabRun): Problem {
     : run.attempt?.status === "stopped" || run.steps?.some((s) => s.kind === "interrupted") ? "Stopped before it finished"
     : step ? reasonLine(step)
     : run.attempt?.error ?? (run.skipped ? "Skipped because an earlier test failed" : "Failed");
-  return { line, step, request };
+  return { line: run.signIn ? `Could not sign in: ${line}` : line, step, request };
 }
 
 export function happened(row: Row): string {
@@ -260,7 +260,7 @@ export interface Picture {
 }
 
 export function expected(row: Row, bad: LabRun, step: LabStep | null): Picture | undefined {
-  if (!step) return undefined;
+  if (!step || bad.signIn) return undefined;
   const good = row.holders.flatMap((h) => [h.last, ...(h.results ?? []).map((r) => r.last)])
     .filter((run): run is LabRun => Boolean(run) && run !== bad && lastVerdict(run) === "passed");
   return good.flatMap((run) => pictures(run).filter((s) => s.index >= step.index).slice(0, 1).map((s) => ({ path: picture(s)!, taken: run.startedAt })))[0];

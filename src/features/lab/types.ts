@@ -88,6 +88,7 @@ export interface LabRun {
   runContexts?: { test: string; runContext: RunContext | null }[];
   revisionMatches?: boolean;
   failureClass?: "setup" | "product" | "driver" | "unknown";
+  signIn?: string;
   ok: boolean;
   passed: number;
   failed: number;

@@ -175,7 +175,7 @@ export function resultText(run: LabRun): string {
   const broken = failedStep(run);
   if (!broken) return "Failed";
   if (broken.kind === "prepare") return "Failed before the first step";
-  return `Failed at step ${stepNumber(run.steps, broken.index)} of ${visibleSteps(run.steps ?? []).length}`;
+  return `${run.signIn ? "Sign-in failed" : "Failed"} at step ${stepNumber(run.steps, broken.index)} of ${visibleSteps(run.steps ?? []).length}`;
 }
 
 export function valueName(text: string, taken: string[]): string {

@@ -69,7 +69,7 @@ function Steps({ run }: { run: LabRun }) {
   if (!steps.length) return null;
   return (
     <div>
-      <p className={heading}>Steps</p>
+      <p className={heading}>{run.signIn ? "Sign-in steps" : "Steps"}</p>
       <ol className="overflow-hidden rounded-[10px] border border-line">
         {steps.map((step) => {
           const failed = step.status === "fail" || step.status === "error";
