@@ -31,6 +31,10 @@ export function isTarget(tab: DeviceTab, target: Target): boolean {
   return target.avd ? tab.avd === target.avd : target.serial != null && tab.serial === target.serial;
 }
 
+export function sameDevice(a: DeviceTab | null, b: DeviceTab | null): boolean {
+  return a?.id === b?.id && a?.serial === b?.serial;
+}
+
 export function deviceTabs(
   { devices, avds, sessions, target, readAt }:
   { devices: Device[]; avds: AvdInfo[]; sessions: DeviceSession[]; target: Target; readAt: number },

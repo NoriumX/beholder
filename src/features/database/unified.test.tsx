@@ -5,6 +5,7 @@ import { cellMenuItems } from "./queryResults";
 import { beginRun } from "./tabResults";
 import { TableFilters } from "./TableFilters";
 import { PendingBar } from "./PendingBar";
+import { OtherDeviceBar } from "./OtherDeviceBar";
 
 describe("visual SQL", () => {
   it("keeps search, projection, filters and order together and pages after filtering", () => {
@@ -43,9 +44,31 @@ describe("visual SQL", () => {
 describe("apply changes", () => {
   it("shows the exact target, conflict recovery and preserves the running app", () => {
     const html = renderToStaticMarkup(<PendingBar writePanel="apply" setWritePanel={vi.fn()}
-      pendingWrites={[{ sql: "UPDATE orders", changes: 2, at: 1 }]} serial="emulator-5554" selectedDb="shop.db" pkg="com.shop"
+      pendingWrites={[{ sql: "UPDATE orders", changes: 2, at: 1 }]} device="Pixel 9" selectedDb="shop.db" pkg="com.shop"
       applying={false} pulling={false} onRevert={vi.fn()} onApplyToDevice={vi.fn()} error="Conflict on orders" />);
-    for (const text of ["Apply changes", "2 row changes", "emulator-5554", "shop.db", "com.shop", "Conflict on orders", "stays open"]) expect(html).toContain(text);
+    for (const text of ["Apply changes", "2 row changes", "Apply to Pixel 9", "shop.db", "com.shop", "Conflict on orders", "stays open"]) expect(html).toContain(text);
     expect(html).not.toMatch(/force-stop|restart|Push to device|Clear this list/);
+  });
+});
+
+describe("edits of a device that is not the chosen tab", () => {
+  const bar = (patch: Partial<Parameters<typeof OtherDeviceBar>[0]>) => renderToStaticMarkup(
+    <OtherDeviceBar device="Pixel 9" chosen="Pixel 10" dirty onGoBack={vi.fn()} onDiscard={vi.fn()} {...patch} />,
+  );
+
+  it("names their device and offers the way back", () => {
+    expect(bar({})).toContain("Apply or revert them to see Pixel 10.");
+    expect(bar({})).toContain("Back to Pixel 9</button>");
+    expect(bar({})).not.toContain("Discard edits");
+  });
+
+  it("offers to discard them once their device is gone, because nothing can be applied there", () => {
+    expect(bar({ onGoBack: null })).toContain("which is not connected.");
+    expect(bar({ onGoBack: null })).toContain("Discard edits</button>");
+  });
+
+  it("only says what is still running when nothing was edited", () => {
+    expect(bar({ dirty: false })).toContain("Still working on");
+    expect(bar({ dirty: false })).not.toContain("<button");
   });
 });

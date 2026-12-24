@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DeviceSession } from "../../queries/deviceSessions";
 import type { AvdInfo, Device } from "../../store/types";
-import { deviceTabs, nextTarget, type Target } from "./deviceTabs";
+import { deviceTabs, nextTarget, sameDevice, type Target } from "./deviceTabs";
 
 const emulator = (serial: string): Device => ({ serial, state: "Online", is_emulator: true, model: "sdk gphone64" });
 const phone: Device = { serial: "R5CT91", state: "Online", is_emulator: false, model: "SM S911B" };
@@ -49,6 +49,14 @@ describe("deviceTabs", () => {
     expect(tabs({ target: { ...pixel, chosenAt: 20 } })).toHaveLength(1);
     expect(tabs({ target: pixel })).toEqual([]);
   });
+});
+
+it("tells apart two emulators that used the same port", () => {
+  const on = (name: string) => tabs({ devices: [emulator("emulator-5554")], avds: [avd(name, "emulator-5554")] })[0]!;
+  expect(sameDevice(on("Pixel_9"), on("Pixel_9"))).toBe(true);
+  expect(sameDevice(on("Pixel_9"), on("Pixel_10"))).toBe(false);
+  expect(sameDevice(null, on("Pixel_9"))).toBe(false);
+  expect(sameDevice(null, null)).toBe(true);
 });
 
 describe("nextTarget", () => {

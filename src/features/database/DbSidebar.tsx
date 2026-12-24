@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { EmptyState } from "../../components/ui/primitives";
 import { Button } from "../../components/ui/Button";
 import { ErrorBox } from "../../components/ui/ErrorBox";
-import { DevicePicker } from "../apks/DevicePicker";
 import type { AppProcess } from "../../store/console-types";
 import type { DbFile, SnapshotInfo } from "../../queries/databases";
 import { resolvePaneWidth } from "../../lib/pane";
@@ -17,7 +16,6 @@ export function DbSidebar({
   setLayout,
   dbs,
   serial,
-  onSelectSerial,
   pkg,
   onSelectPkg,
   apps,
@@ -40,7 +38,6 @@ export function DbSidebar({
   setLayout: (update: (l: DbLayout) => DbLayout) => void;
   dbs: DbFile[];
   serial: string;
-  onSelectSerial: (serial: string) => void;
   pkg: string | null;
   onSelectPkg: (pkg: string) => void;
   apps: AppProcess[];
@@ -94,20 +91,6 @@ export function DbSidebar({
     >
       <div className="flex shrink-0 flex-col gap-1.5 px-2.5 pb-1.5 pt-2.5">
         <div className="flex min-w-0 items-center gap-1">
-          <div className="min-w-0 flex-1">
-            <DevicePicker serial={serial} onSelect={onSelectSerial} />
-          </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setLayout((l) => ({ ...l, dbsCollapsed: true }))}
-            title="Collapse the databases sidebar"
-            aria-label="Collapse databases sidebar"
-          >
-            <ChevronLeft size={14} />
-          </Button>
-        </div>
-        <div className="flex min-w-0 items-center gap-1">
           <div className="min-w-0 flex-1" title={pkg ?? undefined}>
             <PackagePicker
               pkg={pkg}
@@ -126,6 +109,15 @@ export function DbSidebar({
             aria-label="Refetch the lists and re-pull the selected database snapshot"
           >
             <RefreshCw size={13} className={refreshing || pulling ? "animate-spin" : ""} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setLayout((l) => ({ ...l, dbsCollapsed: true }))}
+            title="Collapse the databases sidebar"
+            aria-label="Collapse databases sidebar"
+          >
+            <ChevronLeft size={14} />
           </Button>
         </div>
       </div>

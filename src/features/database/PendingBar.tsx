@@ -6,14 +6,14 @@ import type { PendingWrite } from "./writes";
 export type WritePanel = "none" | "history" | "apply";
 
 export function PendingBar({
-  writePanel, setWritePanel, pendingWrites, selectedDb, pkg, serial, applying, pulling, onRevert, onApplyToDevice, error, localOnly,
+  writePanel, setWritePanel, pendingWrites, selectedDb, pkg, device, applying, pulling, onRevert, onApplyToDevice, error, localOnly,
 }: {
   writePanel: WritePanel;
   setWritePanel: (panel: WritePanel) => void;
   pendingWrites: PendingWrite[];
   selectedDb: string | null;
   pkg: string | null;
-  serial: string;
+  device: string;
   applying: boolean;
   pulling: boolean;
   onRevert: () => void;
@@ -32,7 +32,7 @@ export function PendingBar({
             <strong className="font-semibold">{confirming ? "Apply changes" : "Pending changes"}</strong>
             <Button size="icon" icon={X} aria-label="Close review" disabled={busy} onClick={() => setWritePanel("none")} />
           </header>
-          <div className="break-all rounded-md bg-surface-2 px-2 py-1.5 font-mono text-[11px]">{serial} · {pkg} · {selectedDb}</div>
+          <div className="break-all rounded-md bg-surface-2 px-2 py-1.5 font-mono text-[11px]">{device} · {pkg} · {selectedDb}</div>
           <ul className="flex max-h-36 shrink-0 flex-col gap-1 overflow-y-auto">
             {pendingWrites.map((w, i) => (
               <li key={i} className="flex items-baseline gap-2 text-[11px]">
@@ -50,7 +50,7 @@ export function PendingBar({
             <div className="flex items-center justify-end gap-2">
               <Button size="sm" disabled={busy} onClick={() => setWritePanel("none")}>Cancel</Button>
               <Button variant="primary" size="sm" icon={applying ? Loader2 : Check} onClick={onApplyToDevice} disabled={busy || !!error}>
-                {applying ? "Applying…" : `Apply to ${serial}`}
+                {applying ? "Applying…" : `Apply to ${device}`}
               </Button>
             </div>
           )}
@@ -58,7 +58,7 @@ export function PendingBar({
       )}
       <div role="status" className="flex flex-wrap items-center gap-2">
         <span className="mr-auto min-w-0 truncate font-medium">
-          {localOnly ? "Local schema edits · Revert to resume device edits" : `${formatRowCount(count)} row ${count === 1 ? "change" : "changes"}`} · <span className="font-mono text-muted">{serial}</span>
+          {localOnly ? "Local schema edits · Revert to resume device edits" : `${formatRowCount(count)} row ${count === 1 ? "change" : "changes"}`} · <span className="font-mono text-muted">{device}</span>
           {error && <span className="text-danger"> · Review needed</span>}
         </span>
         <Button size="sm" disabled={busy} onClick={() => setWritePanel(writePanel === "history" ? "none" : "history")}>Review</Button>
