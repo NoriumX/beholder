@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import clsx from "clsx";
-import { Check, ChevronDown, ChevronRight, ClipboardCopy, ClipboardList, FileJson, Link2, Terminal, TextQuote, Type, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ClipboardCopy, ClipboardList, FileJson, Link2, Replace, Terminal, TextQuote, Type, X } from "lucide-react";
 import type { Header, HttpExchange } from "../../store/types";
 import { invoke } from "../../lib/tauri";
 import { formatBytes, formatMs, formatTime } from "../../lib/format";
@@ -13,6 +13,9 @@ import { BodyView } from "./BodyView";
 import { StatusPill } from "./RequestRow";
 import { timingPhases } from "./timing";
 import { GuardInLab } from "../lab/GuardInLab";
+import { useMocks } from "../../queries/mocks";
+import { isMocked, mockFor } from "../mocks/mocks";
+import { useMockEditor } from "../mocks/store";
 
 type Tab = "headers" | "cookies" | "body" | "timing";
 
@@ -163,6 +166,8 @@ const PHASE_OPACITY = ["opacity-100", "opacity-60", "opacity-35"];
 
 export function DetailPane({ ex, onClose }: { ex: HttpExchange; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("headers");
+  const mocks = useMocks();
+  const openRequest = useMockEditor((s) => s.openRequest);
 
   const cookies = useMemo(() => {
     const rows: Header[] = [];
@@ -194,8 +199,6 @@ export function DetailPane({ ex, onClose }: { ex: HttpExchange; onClose: () => v
           <span className="shrink-0 font-mono text-muted">{ex.request.method}</span>
           <span className="min-w-0 truncate font-mono text-[11px] text-muted/70">{ex.protocol}</span>
           <span className="flex-1" />
-          <GuardInLab method={ex.request.method} path={ex.request.path} />
-          <CopyMenu ex={ex} />
           <IconButton title="Close" onClick={onClose}>
             <X size={14} />
           </IconButton>
@@ -209,7 +212,10 @@ export function DetailPane({ ex, onClose }: { ex: HttpExchange; onClose: () => v
           <span className="font-normal text-muted">{ex.request.host}</span>
           {ex.request.path}
         </button>
-        {ex.request.routed && (
+        {isMocked(ex) && (
+          <p className="mt-1.5 text-[12px] text-accent">{ex.error ? "A mock cut this connection." : "Answered by a mock, not by the real server."}</p>
+        )}
+        {ex.request.routed && !isMocked(ex) && (
           <p className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-muted">
             <span>Routed to</span>
             <span className="font-semibold text-accent">{ex.request.routed.route_id}</span>
@@ -217,7 +223,14 @@ export function DetailPane({ ex, onClose }: { ex: HttpExchange; onClose: () => v
           </p>
         )}
         {ex.error && <p className="mt-1.5 font-mono text-[12px] text-danger">{ex.error}</p>}
-        <div className="mt-4 grid grid-cols-3 divide-x divide-line rounded-[10px] bg-surface-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button size="sm" icon={Replace} className="shrink-0 whitespace-nowrap" onClick={() => openRequest(ex)}>
+            {mockFor(mocks.data ?? [], ex) ? "Edit mock" : "Mock"}
+          </Button>
+          <CopyMenu ex={ex} />
+          <GuardInLab method={ex.request.method} path={ex.request.path} />
+        </div>
+        <div className="mt-3 grid grid-cols-3 divide-x divide-line rounded-[10px] bg-surface-2">
           <Fact label="Duration" value={t.total_ms == null ? "none" : formatMs(t.total_ms)} />
           <Fact label="Size" value={size == null ? "none" : formatBytes(size)} />
           <Fact label="Started at" value={formatTime(ex.request.started_at)} />

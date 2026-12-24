@@ -1,0 +1,81 @@
+# Mocks
+
+A mock makes Beholder answer one request instead of the real server. Use it to see how your app behaves with an empty list, an error or no connection. Every other request keeps going to its [route](./routes.md) or its real server.
+
+## Mock a request
+
+1. Start the capture and use your app, so that the request appears in **Requests**
+2. Select it and press **Mock**. The context menu of the row has the same option
+3. Choose what your app gets:
+
+| Option | Your app gets |
+| --- | --- |
+| **Your answer** | The JSON and status you write. It starts as a copy of the real answer |
+| **Empty** | The same answer with every list empty |
+| **Error** | The error you choose, once and then a good answer, or every time |
+| **No connection** | Nothing. Beholder cuts the connection |
+
+4. Press **Turn on** and repeat the action in your app
+
+**When?** appears if the request carries an id or parameters. Choose whether the mock answers only that one, any id, or only those parameters. **More conditions** changes the path, the server, or asks for a text in the request body. For GraphQL, Beholder fills that text with the name of the operation, so other operations are not affected.
+
+## See and turn off your mocks
+
+- Requests answered by a mock show a `mock` tag in the list
+- While any mock is on, the top bar shows how many. Press it to open **Mocks**
+- In **Mocks**, each switch turns one on or off, and **Turn all off** sends your app back to the real server
+- **Start again** makes an error that already happened happen once more
+- **New mock** creates one without a captured request. Paste the full URL or write the path
+
+Mocks stay after you close Beholder. They only work while you capture, and cannot change during a Lab run.
+
+## Mocks from an agent
+
+Agents manage the same mocks through the [agent bridge](./agent-bridge.md) once `mocks` is in `[agent].controls`:
+
+```json
+{
+  "id": "complementary-order",
+  "method": "POST",
+  "path": "/edb-02/v1/orders/getOrderTracking",
+  "body_contains": "7110312371",
+  "status": 200,
+  "body": { "orders": [{ "status": "Criado", "deliveryDate": "{{today+1}}" }] }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | 1 to 64 lowercase letters, digits or dashes. Setting a mock with an existing id replaces it |
+| `method` | HTTP method |
+| `path` | Request path without the query. `*` matches any text. Letter case is ignored |
+| `query` | Optional. Names and exact values that the query must carry, such as `{ "page": "2" }`. Other names in the query are ignored |
+| `host` | Optional. A host name, or `*.example.com` for its subdomains. Without it the mock matches every host |
+| `body_contains` | Optional. The mock only answers requests whose body holds this text, such as a client id |
+| `status` | Optional, 200 to 599. Default 200 |
+| `body` | The JSON object to answer with, at most 1 MiB |
+| `lost` | Optional. `true` drops the connection instead of answering |
+| `then` | Optional. Up to 20 answers for the requests after the first one, each with its own `status`, `body` and `lost`. The last one repeats |
+| `enabled` | Optional. `false` saves the mock turned off. Default `true` |
+
+This mock fails once and then recovers, to test a retry:
+
+```json
+{
+  "id": "orders-recover",
+  "method": "GET",
+  "path": "/edb-02/v1/orders",
+  "status": 500,
+  "body": {},
+  "then": [{ "body": { "orders": [] } }]
+}
+```
+
+In `body`, `{{today}}`, `{{today+1}}` and `{{today-7}}` become dates as `YYYY-MM-DD` in the time zone of the computer, so a mock that depends on the date keeps working on later days.
+
+- Mocks win over routes. When several mocks match, one with `body_contains` wins over one without it, then the one that names more of the query, and then the oldest
+- The answer carries `content-type: application/json` and an `x-beholder-mock` header with the id
+- `beholder_mocks` lists each mock with the number of requests it answered
+- `beholder_mock_enable` turns one mock on or off and keeps its definition. A mock that is off answers nothing. Turning it on starts its answers from the first one
+- Mocks and their on or off state are saved in `mocks.json`, in the folder that holds `config.toml`, and loaded when Beholder starts. The file holds the answers in plain text. There are at most 100 mocks
+- Mocks do not answer WebSocket upgrades, hosts that are not intercepted, or requests that the Lab guard blocks. They cannot be changed during a Lab run

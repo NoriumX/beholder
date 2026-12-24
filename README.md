@@ -12,6 +12,7 @@ Non-invasive network traffic inspector for React Native apps on Android emulator
 
 - **HTTPS and WebSocket inspection** — bodies, headers, timing, JSON tree with click-to-copy paths, inline image previews
 - **Zero changes to your app** — certificate and proxy are applied when a capture starts and reverted when it stops ([how it works](https://JavierGaMa.github.io/beholder/guide/capture))
+- **Mocks** — press Mock on any request to give your app an empty list, an error, no connection or your own JSON, while everything else keeps using the real server ([mocks](https://JavierGaMa.github.io/beholder/guide/mocks))
 - **Local routes** — connect a local stack or a route file from the app and send selected path prefixes to your machine without touching the app ([local routes](https://JavierGaMa.github.io/beholder/guide/routes))
 - **Screen map** — screens, transitions and the endpoints each screen calls, built from your screen view analytics and optionally your React Native source ([screen map](https://JavierGaMa.github.io/beholder/guide/screen-map))
 - **Metrics** — downloaded/uploaded wire bytes per session and per domain, p50/p95 latency, slowest requests, media and download breakdowns, saved snapshots to compare runs

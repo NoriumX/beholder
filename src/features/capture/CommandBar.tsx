@@ -10,6 +10,7 @@ import { MappingControl } from "../screenmap/MappingControl";
 import { startCapture, stopCapture } from "./startCapture";
 import { useDeviceWizard } from "../devices/store";
 import { useCaptureHealthQuery, type CaptureCheckT } from "../../queries/captureHealth";
+import { useMocks } from "../../queries/mocks";
 import { useRoutesStatus } from "../../queries/routes";
 import { useShareStatus } from "../../queries/share";
 import { peerName } from "../routes/share";
@@ -221,6 +222,8 @@ export function CommandBar() {
 
         <SharedChip />
 
+        <MocksChip />
+
         <LocalRoutesChip />
 
         <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
@@ -282,6 +285,25 @@ function SharedChip() {
       )}
     >
       {sharedChipLabel(data)}
+    </button>
+  );
+}
+
+function MocksChip() {
+  const { data } = useMocks();
+  const on = data?.filter((m) => m.enabled).length ?? 0;
+  if (on === 0) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        useTraffic.getState().setActiveView("mocks");
+        useTraffic.getState().setSettingsOpen(false);
+      }}
+      title="Beholder answers some requests. Open Mocks"
+      className="press focus-ring h-6 shrink-0 whitespace-nowrap rounded-full border border-accent/30 bg-accent/10 px-2.5 text-[11px] font-medium tabular-nums text-accent"
+    >
+      {on === 1 ? "1 mock on" : `${on} mocks on`}
     </button>
   );
 }

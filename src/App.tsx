@@ -7,6 +7,7 @@ import {
   Gauge,
   MonitorSmartphone,
   Package,
+  Replace,
   Route,
   ShieldOff,
   Settings,
@@ -36,6 +37,7 @@ import { syncSnapshots } from "./features/metrics/syncSnapshots";
 import { listenAgentEvents } from "./features/settings/agentEvents";
 import { useRoutes } from "./features/routes/store";
 import { ConnectWizard } from "./features/routes/ConnectWizard";
+import { MockEditor } from "./features/mocks/MockEditor";
 import { refreshShare } from "./features/routes/shareStore";
 import { useRefreshRoutesOnCapture } from "./queries/routes";
 import {
@@ -66,6 +68,7 @@ function deferredView(load: () => Promise<{ default: ComponentType }>) {
 const views = {
   websockets: deferredView(() => import("./features/websockets/WebSocketsView").then((m) => ({ default: m.WebSocketsView }))),
   metrics: deferredView(() => import("./features/metrics/MetricsView").then((m) => ({ default: m.MetricsView }))),
+  mocks: deferredView(() => import("./features/mocks/MocksView").then((m) => ({ default: m.MocksView }))),
   routes: deferredView(() => import("./features/routes/RoutesView").then((m) => ({ default: m.RoutesView }))),
   hosts: deferredView(() => import("./features/hostRules/HostsView").then((m) => ({ default: m.HostsView }))),
   emulators: deferredView(() => import("./features/emulators/EmulatorsView").then((m) => ({ default: m.EmulatorsView }))),
@@ -93,6 +96,7 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
       { id: "requests", label: "Requests", icon: ArrowLeftRight },
       { id: "websockets", label: "WebSockets", icon: Waves },
       { id: "metrics", label: "Metrics", icon: Gauge },
+      { id: "mocks", label: "Mocks", icon: Replace },
       { id: "routes", label: "Routes", icon: Route },
       { id: "hosts", label: "Hosts", icon: ShieldOff },
     ],
@@ -486,6 +490,7 @@ export default function App() {
 
       <ConnectWizard />
 
+      <MockEditor />
 
       <Palette commands={paletteCommands} />
 

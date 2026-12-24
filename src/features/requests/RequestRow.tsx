@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import clsx from "clsx";
 import type { HttpExchange } from "../../store/types";
 import { formatBytes, formatMs } from "../../lib/format";
+import { isMocked } from "../mocks/mocks";
 import { severity, waterfallBar, type Severity, type TimeWindow } from "./stripGeometry";
 
 export const ROW_GRID = "grid grid-cols-[50px_58px_minmax(0,1fr)_72px_minmax(150px,230px)] @max-[560px]/list:grid-cols-[50px_48px_minmax(0,1fr)_56px] items-center gap-2.5 px-2.5";
@@ -79,10 +80,10 @@ export function RequestRow({
       <span className="min-w-0 truncate">
         {ex.request.routed && (
           <span
-            title={ex.request.routed.target}
+            title={isMocked(ex) ? "Answered by a mock" : ex.request.routed.target}
             className="mr-1.5 rounded-[5px] bg-accent/14 px-1.5 py-px text-[10px] font-semibold leading-4 text-accent"
           >
-            local
+            {isMocked(ex) ? "mock" : "local"}
           </span>
         )}
         {!hideDomain && <span className="text-muted">{ex.request.host}</span>}

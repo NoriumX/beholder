@@ -14,6 +14,7 @@ export type View =
   | "requests"
   | "websockets"
   | "metrics"
+  | "mocks"
   | "routes"
   | "hosts"
   | "emulators"

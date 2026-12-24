@@ -10,6 +10,7 @@ const VIEWS: View[] = [
   "requests",
   "websockets",
   "metrics",
+  "mocks",
   "routes",
   "emulators",
   "apks",

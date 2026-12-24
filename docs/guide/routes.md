@@ -198,58 +198,6 @@ Health is checked every 5 seconds while the Routes view is visible or at least o
 
 The request list keeps the original URL, host, and path, and marks routed requests with a `local` tag. The detail pane shows the route id and target, and the **Local only** filter hides everything else.
 
-## Mocks
-
-A mock makes Beholder answer a request itself, for a case the real service cannot produce on demand. Agents manage mocks through the [agent bridge](./agent-bridge.md) once `mocks` is in `[agent].controls`:
-
-```json
-{
-  "id": "complementary-order",
-  "method": "POST",
-  "path": "/edb-02/v1/orders/getOrderTracking",
-  "body_contains": "7110312371",
-  "status": 200,
-  "body": { "orders": [{ "status": "Criado", "deliveryDate": "{{today+1}}" }] }
-}
-```
-
-| Field | Meaning |
-| --- | --- |
-| `id` | 1 to 64 lowercase letters, digits or dashes. Setting a mock with an existing id replaces it |
-| `method` | HTTP method |
-| `path` | Request path without the query. `*` matches any text. Letter case is ignored |
-| `query` | Optional. Names and exact values that the query must carry, such as `{ "page": "2" }`. Other names in the query are ignored |
-| `host` | Optional. A host name, or `*.example.com` for its subdomains. Without it the mock matches every host |
-| `body_contains` | Optional. The mock only answers requests whose body holds this text, such as a client id |
-| `status` | Optional, 200 to 599. Default 200 |
-| `body` | The JSON object to answer with, at most 1 MiB |
-| `lost` | Optional. `true` drops the connection instead of answering |
-| `then` | Optional. Up to 20 answers for the requests after the first one, each with its own `status`, `body` and `lost`. The last one repeats |
-| `enabled` | Optional. `false` saves the mock turned off. Default `true` |
-
-This mock fails once and then recovers, to test a retry:
-
-```json
-{
-  "id": "orders-recover",
-  "method": "GET",
-  "path": "/edb-02/v1/orders",
-  "status": 500,
-  "body": {},
-  "then": [{ "body": { "orders": [] } }]
-}
-```
-
-In `body`, `{{today}}`, `{{today+1}}` and `{{today-7}}` become dates as `YYYY-MM-DD` in the time zone of the computer, so a mock that depends on the date keeps working on later days.
-
-- A request that matches no mock goes on as before, to its route or its real destination
-- Mocks win over routes. When several mocks match, one with `body_contains` wins over one without it, then the one that names more of the query, and then the oldest
-- The answer carries `content-type: application/json` and an `x-beholder-mock` header with the id. In the request list the exchange shows `mock:<id>` as its route
-- `beholder_mocks` lists each mock with the number of requests it answered
-- `beholder_mock_enable` turns one mock on or off and keeps its definition. A mock that is off answers nothing
-- Mocks and their on or off state are saved in `mocks.json`, in the folder that holds `config.toml`, and loaded when Beholder starts. The file holds the answers in plain text. There are at most 100 mocks
-- Mocks do not answer WebSocket upgrades, hosts that are not intercepted, or requests that the Lab guard blocks. They cannot be changed during a Lab run
-
 ## Limitations
 
 - WebSocket connections that match an enabled route are refused with `502 Bad Gateway`, not routed to local services and not sent to their real destination
@@ -257,4 +205,4 @@ In `body`, `{{today}}`, `{{today+1}}` and `{{today-7}}` become dates as `YYYY-MM
 - Metro traffic relayed by the Metro pass-through is never routed
 - If an enabled target is down, the app receives `502 Bad Gateway` and the request is listed as failed with the connection error
 - A request that matches an enabled route is never sent to its real destination: if the target cannot be used, the app receives `502 Bad Gateway` and the request is listed as failed with `route target is invalid, request was not sent`
-- Routes cannot rewrite headers or bodies. To answer a request with fixed data, use a [mock](#mocks)
+- Routes cannot rewrite headers or bodies. To answer a request with fixed data, use a [mock](./mocks.md)

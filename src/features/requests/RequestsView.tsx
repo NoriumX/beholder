@@ -29,10 +29,12 @@ import {
   Link2,
   Package,
   Pin,
+  Replace,
   Terminal,
 } from "lucide-react";
 import { DetailPane } from "./DetailPane";
 import { togglePinned } from "./pins";
+import { useMockEditor } from "../mocks/store";
 import { followTarget, newIdsSince, PROGRAMMATIC_SCROLL_RESET_MS, shouldUnfollow } from "./follow";
 import {
   DEFAULT_DETAIL_WIDTH,
@@ -215,6 +217,7 @@ export function RequestsView({
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (document.querySelector('[aria-modal="true"]')) return;
       const target = e.target as HTMLElement;
       const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
       if (e.key === "Escape") {
@@ -252,6 +255,11 @@ export function RequestsView({
   function buildCtxItems(ex: HttpExchangeLike, close: () => void): MenuItem[] {
     void close;
     return [
+      {
+        label: "Mock this request",
+        icon: Replace,
+        onSelect: () => useMockEditor.getState().openRequest(ex),
+      },
       {
         label: "Copy URL",
         icon: Link2,

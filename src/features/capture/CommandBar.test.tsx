@@ -44,6 +44,7 @@ const ALL_VIEWS: View[] = [
   "apks",
   "database",
   "console",
+  "mocks",
   "routes",
 ];
 

@@ -35,6 +35,7 @@ export default defineConfig({
           items: [
             { text: "Getting started", link: "/guide/getting-started" },
             { text: "Capturing traffic", link: "/guide/capture" },
+            { text: "Mocks", link: "/guide/mocks" },
             { text: "Local routes", link: "/guide/routes" },
             { text: "Databases", link: "/guide/databases" },
             { text: "Screen map", link: "/guide/screen-map" },
