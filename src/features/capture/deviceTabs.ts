@@ -40,7 +40,7 @@ export function deviceTabs(
     if (!device.is_emulator) {
       return { id: serial, serial, avd: null, name: device.model ?? serial, kind: "device", session: sessionOf(sessions, serial, null) };
     }
-    const avd = avds.find((a) => a.serial === serial)?.name ?? null;
+    const avd = avds.find((a) => a.serial === serial)?.name ?? (serial === target.serial ? target.avd : null);
     return { id: avd ?? serial, serial, avd, name: spaced(avd) ?? device.model ?? serial, kind: "emulator", session: sessionOf(sessions, serial, avd) };
   });
   for (const session of sessions) {

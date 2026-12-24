@@ -68,6 +68,12 @@ describe("nextTarget", () => {
     expect(nextTarget(open, { ...pixel, avd: "Gone", serial: "emulator-5560" })?.id).toBe("R5CT91");
   });
 
+  it("keeps the chosen emulator when its name could not be read this time", () => {
+    const unnamed = tabs({ devices: [phone, emulator("emulator-5554")], avds: [avd("Pixel_9", null)], target: pixel });
+    expect(unnamed.map((t) => t.id)).toEqual(["R5CT91", "Pixel_9"]);
+    expect(nextTarget(unnamed, pixel)).toBeNull();
+  });
+
   it("keeps the last device when none is connected", () => {
     expect(nextTarget([], pixel)).toBeNull();
   });
