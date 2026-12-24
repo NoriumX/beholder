@@ -43,19 +43,18 @@ fn trail(seen: &[Value], taken: &BTreeMap<u64, PathBuf>) -> Vec<PathBuf> {
 fn place(steps: &mut [Value], taken: &BTreeMap<u64, PathBuf>) -> Vec<PathBuf> {
     let mut used = Vec::new();
     let mut shown: Option<(usize, &PathBuf)> = None;
-    for at in 0..steps.len() {
-        let step = &steps[at];
+    for (at, step) in steps.iter_mut().enumerate() {
         let failed = matches!(step["status"].as_str(), Some("fail" | "error"));
         if failed && !step["artifacts"]["screen"].is_null() {
             shown = None;
         }
         if acts(step) {
             if let Some((_, path)) = shown.take() {
-                steps[at]["shot"] = json!(path);
+                step["shot"] = json!(path);
                 used.push(path.clone());
             }
         }
-        if let Some(path) = steps[at]["index"].as_u64().and_then(|index| taken.get(&index)) {
+        if let Some(path) = step["index"].as_u64().and_then(|index| taken.get(&index)) {
             shown = Some((at, path));
         }
     }
