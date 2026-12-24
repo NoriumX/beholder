@@ -7,6 +7,25 @@ export function startupBundle(context?: RunContext | null) {
 }
 
 export type RowState = "pass" | "fail" | "running" | "queued" | "never";
+export type Verdict = "passed" | "failed" | "blocked" | "stale" | "untested";
+
+export function verdict(run?: LabRun | null): Verdict {
+  if (!run) return "untested";
+  if (run.revisionMatches === false) return "stale";
+  if (run.attempt?.status === "stopped" || run.failureClass === "setup" || run.failureClass === "driver" || run.businessIncomplete
+    || (run.skipped > 0 && !run.failed && !run.errored)) return "blocked";
+  if (!run.ok || run.failed || run.errored || run.guard?.length || run.attempt?.status === "failed"
+    || run.baseline?.verifiedAfter === false || run.baseline?.simulation?.verified === false
+    || run.delivery?.verified === false || run.androidOutbox?.verified === false) return "failed";
+  return run.passed ? "passed" : "blocked";
+}
+
+const ROW_STATES: Record<Verdict, RowState> = { passed: "pass", failed: "fail", blocked: "fail", stale: "never", untested: "never" };
+
+function lastState(run?: LabRun | null): RowState {
+  const state = verdict(run);
+  return state === "stale" && !run?.ok ? "fail" : ROW_STATES[state];
+}
 
 export function matrixName(file: string): string {
   return file.replace(/^matrices\//, "").replace(/\.toml$/, "");
@@ -17,8 +36,7 @@ export function rowState(matrix: LabMatrix, row: LabRow, running: LabRunning | n
     if (running.row === row.name) return "running";
     if (running.queue.includes(row.name)) return "queued";
   }
-  if (!row.last) return "never";
-  return row.last.ok ? "pass" : "fail";
+  return lastState(row.last);
 }
 
 export function matrixStats(matrix: LabMatrix, running: LabRunning | null) {
@@ -65,8 +83,7 @@ export function seconds(ms: number): string {
 
 export function testState(test: LabTest, running: LabRunning | null): RowState {
   if (running && !running.done && running.test === test.path) return "running";
-  if (!test.last) return "never";
-  return test.last.ok ? "pass" : "fail";
+  return lastState(test.last);
 }
 
 export function overallState(test: LabTest, running: LabRunning | null, matrix?: LabMatrix): RowState {
