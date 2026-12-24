@@ -79,7 +79,7 @@ function RunSetup({ module, serial, setup, busy }: {
     <h3><Smartphone size={16} />Run setup</h3>
     <dl className="lab-facts">
       <dt>{module?.fresh_install ? "Clean install" : "Device"}</dt>
-      <dd>{module?.fresh_install?.avd ?? serial ?? "Select a target above"}</dd>
+      <dd>{module?.fresh_install?.avd ?? serial ?? "Start one in Emulators"}</dd>
       <dt>Argent</dt>
       <dd>{argent.data?.ok ? <span className="inline-flex items-center gap-1"><CircleCheck size={13} className="text-ok" />{argent.data.version || "Available"}</span>
         : argent.isLoading ? "Checking…" : "Check in setup"}</dd>

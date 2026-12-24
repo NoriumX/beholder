@@ -1825,7 +1825,7 @@ fn readiness(dir: &Path, env: &Value, lab: &Value, runner: Option<Arc<RealRunner
         (_, _, None) => check("device", "Device", false, "adb was not found; install the Android SDK platform tools".into()),
         (Some(avd), None, _) => check("device", "Device", true, format!("{} boots when the run starts", avd.replace('_', " "))),
         (_, Some(s), _) => check("device", "Device", true, format!("{s} is online")),
-        (None, None, _) => check("device", "Device", false, "Pick a device in the top bar or set an emulator for this environment".into()),
+        (None, None, _) => check("device", "Device", false, "Start an emulator in Emulators or choose one for this environment".into()),
     });
     let app = env["app"].as_str().unwrap_or_default();
     match env["apk"].as_str().filter(|a| !a.is_empty()) {

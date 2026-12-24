@@ -207,7 +207,7 @@ function DetailsCard({ env, save }: { env: LabEnvironment; save: (next: LabEnvir
         <Input label="Country" defaultValue={vars.country ?? ""} onBlur={(e) => e.target.value !== (vars.country ?? "") && commit({ vars: { ...vars, country: e.target.value } })} />
         <Input label="Role" defaultValue={env.role ?? ""} onBlur={(e) => e.target.value !== (env.role ?? "") && commit({ role: e.target.value })} />
         <Select label="Emulator to start" value={env.avd ?? ""} onChange={(e) => commit({ avd: e.target.value || undefined })}>
-          <option value="">The device in the top bar</option>
+          <option value="">Any that is connected</option>
           {avds.map((a) => (
             <option key={a.name} value={a.name}>
               {a.name.replace(/_/g, " ")}

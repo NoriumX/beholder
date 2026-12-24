@@ -529,7 +529,7 @@ function TestPanel({
             ) : (
               <RunInPicker environments={lab.environments ?? []} value={env} />
             )}
-            <span className="truncate">{serial ? `on ${serial}` : "no device picked in the top bar"}{app ? ` · ${app}` : ""}</span>
+            <span className="truncate">{serial ? `on ${serial}` : "no device connected"}{app ? ` · ${app}` : ""}</span>
           </>
         }
       >
