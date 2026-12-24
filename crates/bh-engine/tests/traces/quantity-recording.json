@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "initial": {"prompt": false, "quantity": 1},
+  "attempts": [
+    {
+      "atMs": 100,
+      "action": {"type": {"into": "quantity", "text": "2"}},
+      "ack": "confirmed",
+      "observations": [{"atMs": 125, "facts": {"draft": "2"}}]
+    },
+    {
+      "atMs": 140,
+      "action": {"tap": "apply"},
+      "ack": "confirmed",
+      "observations": [{"atMs": 215, "facts": {"quantity": 2, "total": 100}}]
+    }
+  ],
+  "complete": true
+}

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "plan": {
+    "name": "Increment the cart",
+    "mode": "regression",
+    "before": { "quantity": 1, "total": 50 },
+    "steps": [{ "action": { "tap": "add" } }],
+    "expect": { "quantity": 2, "total": 100 }
+  },
+  "initial": { "quantity": 2, "total": 100 },
+  "attempts": [],
+  "complete": true
+}

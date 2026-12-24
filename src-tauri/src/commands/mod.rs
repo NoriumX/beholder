@@ -1,0 +1,39 @@
+pub mod agent;
+pub mod apks;
+pub mod canvas;
+pub mod capture;
+pub mod checkout;
+pub mod config;
+pub mod console;
+pub mod controls;
+pub mod crawl;
+pub mod db;
+pub mod devices;
+pub mod doctor;
+pub mod export;
+pub mod host_rules;
+pub mod lab;
+pub mod lab_history;
+pub mod restore;
+pub mod routes;
+pub mod share;
+pub mod uitree;
+
+use bh_device::CommandRunner;
+
+pub(crate) fn emu_avd_name(runner: &std::sync::Arc<bh_device::RealRunner>, serial: &str) -> Option<String> {
+    let out = runner.run(&["-s", serial, "emu", "avd", "name"]).ok()?;
+    out.stdout
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && *l != "OK")
+        .map(|s| s.to_string())
+}
+
+pub(crate) fn port_alive(port: u16) -> bool {
+    std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        std::time::Duration::from_millis(300),
+    )
+    .is_ok()
+}

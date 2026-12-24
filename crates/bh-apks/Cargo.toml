@@ -1,0 +1,14 @@
+[package]
+name = "bh-apks"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bh-config = { workspace = true }
+serde = { workspace = true }
+reqwest = { workspace = true }
+futures-util = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

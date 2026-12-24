@@ -1,0 +1,64 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Beholder",
+  "version": "1.7.0",
+  "identifier": "dev.beholder.app",
+  "build": {
+    "beforeDevCommand": "node scripts/build-sidecar.mjs --dev && npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "node scripts/build-sidecar.mjs && npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "title": "Beholder",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 900,
+        "minHeight": 600,
+        "center": true,
+        "titleBarStyle": "Overlay",
+        "transparent": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "createUpdaterArtifacts": true,
+    "resources": {
+      "../skills/": "skills/",
+      "../scripts/lab-pilot/states.mjs": "lab-pilot/states.mjs",
+      "../scripts/lab-pilot/retry.mjs": "lab-pilot/retry.mjs",
+      "../scripts/lab-pilot/parallel.mjs": "lab-pilot/parallel.mjs",
+      "../scripts/lab-pilot/service.mjs": "lab-pilot/service.mjs",
+      "../scripts/lab-pilot/identity.mjs": "lab-pilot/identity.mjs",
+      "../scripts/lab-pilot/preview.mjs": "lab-pilot/preview.mjs",
+      "../scripts/lab-pilot/preview.sh": "lab-pilot/preview.sh",
+      "../scripts/lab-pilot/shared.mjs": "lab-pilot/shared.mjs",
+      "../scripts/lab-pilot/checkout-device.mjs": "lab-pilot/checkout-device.mjs",
+      "../scripts/lab-pilot/pack.mjs": "lab-pilot/pack.mjs",
+      "../scripts/lab-pilot/draft.mjs": "lab-pilot/draft.mjs"
+    },
+    "externalBin": ["binaries/beholder-mcp"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFDQTI2RUMxNzgwOUREMUUKUldRZTNRbDR3VzZpckNOV1R5eEYxMFVRSTdEQXd4N3VZRy8yelZFYW5IZjBHQ2N2R1JUdHlYcXcK",
+      "endpoints": [
+        "https://github.com/JavierGaMa/beholder/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

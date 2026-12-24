@@ -1,0 +1,12 @@
+[package]
+name = "bh-capture"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bh-ca = { workspace = true }
+bh-device = { workspace = true }
+bh-proxy = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }

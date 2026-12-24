@@ -1,0 +1,11 @@
+[package]
+name = "bh-core"
+version = "0.4.0"
+edition = "2021"
+
+[dependencies]
+base64 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+time = { version = "0.3", features = ["formatting", "macros", "parsing"] }

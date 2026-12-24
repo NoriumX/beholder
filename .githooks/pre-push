@@ -1,0 +1,59 @@
+#!/bin/sh
+set -eu
+
+reject() {
+  echo "Cannot push main: $1" >&2
+  exit 1
+}
+
+target=
+while read -r local_ref local_oid remote_ref remote_oid; do
+  [ "$remote_ref" = refs/heads/main ] || continue
+  target=$local_oid
+  base=$remote_oid
+done
+[ -n "$target" ] || exit 0
+
+case "$target" in
+  *[!0]*) ;;
+  *) reject "deletion is blocked." ;;
+esac
+
+case "$base" in
+  *[!0]*) git merge-base --is-ancestor "$base" "$target" || reject "only fast-forward updates are allowed." ;;
+  *) base=$(git hash-object -t tree --stdin </dev/null) ;;
+esac
+
+changes=$(git diff --no-renames --name-only "$base" "$target")
+web=false
+rust=false
+while IFS= read -r path; do
+  case "$path" in
+    docs/*|*.md|'') ;;
+    src/*|public/*|index.html|tsconfig*.json|vite.config.*|eslint.config.*) web=true ;;
+    crates/*|src-tauri/*|Cargo.toml|Cargo.lock) rust=true ;;
+    *) web=true; rust=true ;;
+  esac
+done <<FILES
+$changes
+FILES
+
+if ! "$web" && ! "$rust"; then exit 0; fi
+
+check_tree() {
+  [ "$(git rev-parse HEAD)" = "$target" ] || reject "check out the commit you want to push."
+  changes_in_tree=$(git status --porcelain --untracked-files=normal -- src public src-tauri crates scripts .githooks Cargo.toml Cargo.lock package.json package-lock.json index.html 'tsconfig*.json' 'vite.config.*' 'eslint.config.*')
+  [ -z "$changes_in_tree" ] || reject "commit or stash pending build inputs before running checks."
+}
+
+check_tree
+if "$web"; then
+  npm run check
+  npm run lint
+  npm test
+fi
+if "$rust"; then
+  cargo check --workspace --locked
+  cargo test --workspace --locked
+fi
+check_tree
