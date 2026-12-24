@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { columnsOf, columnTitle, expected, explain, fileName, happened, joined, OTHER, progress, rowsOf, runTests, samePick, stepLine, suiteChoices, suiteItems, validPick } from "./combos";
+import { columnsOf, columnTitle, expected, explain, fileName, happened, joined, OTHER, progress, rowsOf, runTests, samePick, stepLine, suiteChoices, suiteItems, validPick, withTests } from "./combos";
 import type { Lab, LabRun, LabStep } from "./types";
 
 const qa = "environments/shop-qa.toml";
@@ -49,6 +49,15 @@ describe("choosing what to run", () => {
     expect(columnsOf({ tests: [], environments: [qa, clean], profiles: [seller, manager] })).toHaveLength(4);
     expect(alone).toEqual([{ environment: qa, profile: "" }]);
     expect([columnTitle(both[0]), columnTitle(alone[0])]).toEqual(["Shop QA, Seller MX", "Shop QA"]);
+  });
+
+  it("follows the environment a suite was made for until you choose another", () => {
+    const suites = [{ file: "suites/a.toml", scenarios: [], environment: qa }, { file: "suites/b.toml", scenarios: [], environment: clean }];
+    const pick = withTests({ ...lab, suites }, { tests: [], environments: [], profiles: [] }, ["suites/a.toml"]);
+    expect(pick.environments).toEqual([qa]);
+    expect(withTests({ ...lab, suites }, pick, ["suites/b.toml"]).environments).toEqual([clean]);
+    expect(withTests({ ...lab, suites }, pick, ["suites/a.toml", "suites/b.toml"]).environments).toEqual([qa]);
+    expect(withTests({ ...lab, suites }, { ...pick, environments: [clean] }, ["suites/a.toml", OTHER]).environments).toEqual([clean]);
   });
 
   it("turns a name into a file name", () => {

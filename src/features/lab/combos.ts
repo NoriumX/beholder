@@ -1,5 +1,5 @@
 import { textMismatch } from "../canvas/canvas";
-import { environmentTitle } from "./environment";
+import { environmentTitle, protects } from "./environment";
 import { activeRuns, directTests, failedStep, lastVerdict, matrixName, requestFailed, suiteName, testName, visibleSteps, type Verdict } from "./summary";
 import type { Lab, LabColumn, LabColumnResult, LabEnvironment, LabMatrix, LabProfile, LabRun, LabRunning, LabStep } from "./types";
 
@@ -20,11 +20,18 @@ export interface Item {
 
 export type CellState = Verdict | "running" | "waiting";
 
+export interface Result {
+  variant?: string;
+  state: Verdict;
+  run: LabRun | null;
+}
+
 export interface Cell {
   column: LabColumn;
   state: CellState;
   run: LabRun | null;
   variant?: string;
+  results: Result[];
 }
 
 export interface Row extends Item {
@@ -56,7 +63,8 @@ export function columnTitle({ environment, profile }: LabColumn): string {
 export function environmentHint(env: LabEnvironment): string {
   const server = env.mocks ? `mocks “${env.mocks}”` : env.routes?.length ? "local service" : "real server";
   const build = env.apk ? (env.apk.split("/").pop() ?? env.apk).replace(/\.apk$/, "") : env.app;
-  return `${build}, ${server}, ${env.clear_data ? "clean app" : "keeps the session"}`;
+  const open = protects(env) ? "" : ", real orders allowed";
+  return `${build}, ${server}, ${env.clear_data ? "clean app" : "keeps the session"}${open}`;
 }
 
 export function profileHint(profile: LabProfile): string {
@@ -100,8 +108,20 @@ export function validPick(lab: Lab, pick: Picked): Picked {
   };
 }
 
+const sameFiles = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+
 export function samePick(a: Picked, b: Picked): boolean {
-  return (["tests", "environments", "profiles"] as const).every((key) => a[key].length === b[key].length && a[key].every((x) => b[key].includes(x)));
+  return (["tests", "environments", "profiles"] as const).every((key) => sameFiles(a[key], b[key]));
+}
+
+export function withTests(lab: Lab, pick: Picked, tests: string[]): Picked {
+  const madeFor = (files: string[]) => [...new Set(files.flatMap((file) => {
+    const environment = lab.suites?.find((s) => s.file === file)?.environment;
+    return environment && lab.environments?.some((e) => e.file === environment) ? [environment] : [];
+  }))];
+  const next = madeFor(tests);
+  const follows = !pick.environments.length || sameFiles(pick.environments, madeFor(pick.tests));
+  return { ...pick, tests, environments: follows && next.length === 1 ? next : pick.environments };
 }
 
 export function runTests(lab: Lab, tests: string[]): string[] {
@@ -129,14 +149,13 @@ export function runsItem(run: LabRunning, item: Item): boolean {
 }
 
 function cellOf(lab: Lab, item: Item, column: LabColumn, alone: boolean, waiting: Set<string>): Cell {
-  const found = item.holders.map(({ name, last, results }) => ({
-    variant: item.matrix && item.holders.length > 1 ? name : undefined,
-    run: results?.find((r) => sameColumn(r, column))?.last ?? (alone && !results?.length ? last : null),
-  }));
-  const states = found.map((f) => lastVerdict(f.run));
-  const state = worst(states);
-  const shown = found[states.indexOf(state as Verdict)];
-  const cell = { column, run: shown?.run ?? null, variant: shown?.variant };
+  const found: Result[] = item.holders.map(({ name, last, results }) => {
+    const run = results?.find((r) => sameColumn(r, column))?.last ?? (alone && !results?.length ? last : null);
+    return { variant: item.matrix && item.holders.length > 1 ? name : undefined, run, state: lastVerdict(run) };
+  });
+  const state = worst(found.map((f) => f.state));
+  const shown = found.find((f) => f.state === state);
+  const cell = { column, run: shown?.run ?? null, variant: shown?.variant, results: found };
   if (activeRuns(lab).some((r) => (r.column ? sameColumn(r.column, column) : alone) && runsItem(r, item))) return { ...cell, state: "running" };
   const turn = lab.queue?.columns.find((c) => sameColumn(c, column));
   const since = lab.queue?.startedAt ?? 0;
@@ -154,7 +173,7 @@ export function rowsOf(lab: Lab, items: Item[], columns: LabColumn[]): Row[] {
 
 export const isProblem = (state: CellState) => state === "failed" || state === "blocked";
 
-export function mainCell(row: Row): Cell | undefined {
+export function mainCell(row: Pick<Row, "cells">): Cell | undefined {
   return row.cells.find((c) => isProblem(c.state)) ?? row.cells.find((c) => c.run);
 }
 

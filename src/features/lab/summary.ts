@@ -85,6 +85,12 @@ export function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+export function when(ms: number): string {
+  const date = new Date(ms);
+  const today = new Date().toDateString() === date.toDateString();
+  return today ? `today at ${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : date.toLocaleString();
+}
+
 export function testState(test: LabTest, running: LabRunning | null): RowState {
   if (running && !running.done && running.test === test.path) return "running";
   return lastState(test.last);

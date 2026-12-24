@@ -60,6 +60,7 @@ import {
   testState,
   valueSteps,
   variantValues,
+  when,
   type RowState,
 } from "./summary";
 import type { Lab, LabEnvironment, LabMatrix, LabRow, LabRun, LabRunOptions, LabRunning, LabStep, LabTest } from "./types";
@@ -82,12 +83,6 @@ type Dialog =
   | null;
 
 const fail = (fallback: string) => (e: unknown) => toast(qError(e) ?? fallback, "danger");
-
-function when(ms: number): string {
-  const date = new Date(ms);
-  const today = new Date().toDateString() === date.toDateString();
-  return today ? `today at ${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : date.toLocaleString();
-}
 
 function stepText(step: LabStep): string {
   return step.kind === "echo" ? (step.message ?? "") : `${step.kind} ${step.target ?? ""}`.trim();
