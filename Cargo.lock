@@ -341,6 +341,7 @@ dependencies = [
  "bh-config",
  "bh-console",
  "bh-core",
+ "bh-data",
  "bh-db",
  "bh-device",
  "bh-engine",

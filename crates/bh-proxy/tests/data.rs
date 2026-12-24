@@ -1,5 +1,5 @@
 use bh_core::TrafficEvent;
-use bh_proxy::{mocks, ActiveRoutes, HostRules, HostStats, MetroBypass, Mock, ProxyHandle, SharedRoutes};
+use bh_proxy::{mocks, ActiveRoutes, HostRules, HostStats, MetroBypass, Mock, ProxyHandle, SharedRoutes, Unknown};
 use serde_json::json;
 use std::sync::{Arc, Mutex, RwLock};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -109,7 +109,7 @@ async fn an_undeclared_request_is_noted_and_never_sent() {
     let (status, body) = phone.get("/prices?client=private-id").await;
     assert_eq!((status, body.as_str()), (501, "Beholder has no data declared for this request"));
     let report = phone.stats.data.report().unwrap();
-    assert_eq!(report.unknown, ["GET qa.example.test/prices"]);
+    assert_eq!(report.unknown, [Unknown { method: "GET".into(), host: HOST.into(), path: "/prices".into() }]);
     assert_eq!(report.unused, ["client"]);
     let failed = phone.sink.events.lock().unwrap().iter().any(|e| matches!(e, TrafficEvent::ExchangeFailed { error, .. } if error.contains("no data declared")));
     assert!(failed);
@@ -123,6 +123,6 @@ async fn a_host_that_is_not_intercepted_cannot_reach_the_real_server_unseen() {
     let phone = phone(&ca, &shared(1), rules).await;
     phone.load("base", json!([]));
     assert!(phone.client.get(format!("https://{HOST}/client")).send().await.is_err());
-    assert_eq!(phone.stats.data.report().unwrap().unknown, ["CONNECT qa.example.test"]);
+    assert_eq!(phone.stats.data.report().unwrap().unknown, [Unknown { method: "CONNECT".into(), host: HOST.into(), path: String::new() }]);
     phone.handle.stop().await;
 }
