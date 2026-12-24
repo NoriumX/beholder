@@ -95,3 +95,30 @@ async fn a_mock_answers_https_requests_before_routes_and_the_rest_pass_through()
     assert_eq!(completed, [(201, true), (200, false), (200, false)]);
     handle.stop().await;
 }
+
+#[tokio::test]
+async fn a_mock_can_drop_the_connection_and_then_recover() {
+    let mock: Mock = serde_json::from_value(serde_json::json!({
+        "id": "drops", "method": "POST", "path": "/client", "lost": true, "then": [{"status": 500, "body": {}}, {"body": {"ok": true}}]
+    }))
+    .unwrap();
+    let routes = SharedRoutes::default();
+    mocks::put(&mut routes.write().unwrap().mocks, mock).unwrap();
+    let ca = bh_ca::generate_ca().unwrap();
+    let sink = Arc::new(bh_core::RecordingSink::default());
+    let handle = bh_proxy::start_mitm(0, &ca, 2_000_000, sink.clone(), MetroBypass { port: 8081, enabled: false }, Vec::new(), routes).await.unwrap();
+    let client = reqwest::Client::builder()
+        .proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{}", handle.port)).unwrap())
+        .add_root_certificate(reqwest::Certificate::from_pem(ca.cert_pem.as_bytes()).unwrap())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let send = || client.post("https://qa.example.test/client").body("{}").send();
+    assert!(send().await.is_err());
+    assert_eq!(send().await.unwrap().status(), 500);
+    assert_eq!(send().await.unwrap().text().await.unwrap(), r#"{"ok":true}"#);
+    let lost = sink.events.lock().unwrap().iter()
+        .filter(|e| matches!(e, TrafficEvent::ExchangeFailed { error, .. } if error == "connection lost by mock drops")).count();
+    assert_eq!(lost, 1);
+    handle.stop().await;
+}

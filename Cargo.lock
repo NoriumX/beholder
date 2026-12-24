@@ -504,6 +504,7 @@ dependencies = [
  "bytes",
  "chrono",
  "flate2",
+ "form_urlencoded",
  "futures",
  "http-body",
  "http-body-util",

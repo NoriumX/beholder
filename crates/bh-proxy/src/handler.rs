@@ -191,6 +191,11 @@ fn guarded() -> Response<Body> {
     res
 }
 
+fn dropped() -> Response<Body> {
+    let cut = futures::stream::once(async { Err::<bytes::Bytes, _>(std::io::Error::from(std::io::ErrorKind::ConnectionReset)) });
+    Response::new(Body::from_stream(cut))
+}
+
 fn guard_host(uri: &hudsucker::hyper::Uri, headers: &HeaderMap) -> String {
     request_host(uri, headers).unwrap_or_default()
 }
@@ -485,7 +490,10 @@ impl HttpHandler for RecordingHttpHandler {
         let redact = simulation || (destination.is_err() && (self.run.is_some() || self.shared.host_stats.guard.local_only()));
         let mock = if matches!(destination, Ok(crate::guard::Destination::Normal)) && !request_failed && !is_websocket_upgrade(&parts.headers) {
             let active = self.shared.routes.read().unwrap_or_else(|e| e.into_inner());
-            crate::mocks::reply(&active.mocks, parts.method.as_str(), &guard_host(&uri, &parts.headers), uri.path(), &sent, chrono::Local::now().date_naive())
+            let ask = crate::mocks::Ask {
+                method: parts.method.as_str(), host: &guard_host(&uri, &parts.headers), path: uri.path(), query: uri.query().unwrap_or_default(), body: &sent,
+            };
+            crate::mocks::reply(&active.mocks, &ask, chrono::Local::now().date_naive())
         } else {
             None
         };
@@ -515,6 +523,15 @@ impl HttpHandler for RecordingHttpHandler {
             });
             self.bypassing = true;
             return guarded().into();
+        }
+
+        if let Some(mock) = mock.as_ref().filter(|m| m.lost) {
+            self.shared.sink.emit(TrafficEvent::ExchangeFailed {
+                id,
+                error: format!("connection lost by mock {}", mock.id),
+            });
+            self.bypassing = true;
+            return dropped().into();
         }
 
         if let Some(mock) = mock {

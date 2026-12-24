@@ -20,7 +20,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 use thiserror::Error;
 pub use guard::{GuardRule, RequestGuard};
-pub use mocks::{ActiveMock, Mock};
+pub use mocks::{ActiveMock, Mock, Reply};
 pub use stats::HostStats;
 use ws::RecordingWsHandler;
 
