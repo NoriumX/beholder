@@ -252,6 +252,112 @@ body {
     inset 0 1px 0 var(--highlight);
 }
 
+.device-strip {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-self: flex-end;
+  align-items: flex-end;
+  min-width: 0;
+  height: 47px;
+  margin: 0 -10px -1px;
+  padding: 0 10px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+
+.device-tab {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 15px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.device-tab:hover {
+  color: var(--txt);
+}
+
+.device-tab i {
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.device-tab em {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 400;
+}
+
+.device-tab[aria-selected="true"] {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--txt);
+  font-weight: 600;
+}
+
+.device-tab[aria-selected="true"] i {
+  border-color: var(--surface);
+}
+
+.device-tab[aria-selected="true"]::before,
+.device-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+}
+
+.device-tab[aria-selected="true"]::before {
+  left: -10px;
+  background: radial-gradient(circle at 0 0, transparent 9px, var(--line) 9px 10px, var(--surface) 10px);
+}
+
+.device-tab[aria-selected="true"]::after {
+  right: -10px;
+  background: radial-gradient(circle at 100% 0, transparent 9px, var(--line) 9px 10px, var(--surface) 10px);
+}
+
+.device-tab:not([aria-selected="true"]) + .device-tab:not([aria-selected="true"])::before {
+  content: "";
+  position: absolute;
+  top: 11px;
+  left: 0;
+  width: 1px;
+  height: 14px;
+  background: var(--line);
+}
+
+@media (max-width: 1000px) {
+  .device-tab {
+    padding: 0 12px;
+  }
+
+  .device-tab:not([aria-selected="true"]) em span {
+    display: none;
+  }
+}
+
 .popover {
   background: color-mix(in oklab, var(--surface-2-solid) 80%, transparent);
   -webkit-backdrop-filter: blur(28px) saturate(1.7);

@@ -27,9 +27,8 @@ function WizardBody({ serial }: { serial: string }) {
   const online = device?.state === "Online";
   const probeQ = useDeviceProbeQuery(serial, online);
   const capturing = useDeviceSessions().some((s) => s.serial === serial && s.capturing);
-  const isTarget = useTraffic((s) => s.targetSerial === serial);
-  const targetPackage = useTraffic((s) => s.targetPackage);
-  const setTargetPackage = useTraffic((s) => s.setTargetPackage);
+  const selectedApp = useTraffic((s) => s.packages[serial]) ?? null;
+  const setPackage = useTraffic((s) => s.setPackage);
   const appsQ = useDeviceAppsQuery(serial, online && probeQ.data?.companion_desktop === true);
   const [openCard, setOpenCard] = useState<TierId | null>(null);
   const [doctor, setDoctor] = useState(false);
@@ -79,11 +78,16 @@ function WizardBody({ serial }: { serial: string }) {
         capturing={capturing}
         busy={busy}
         onAction={onAction}
-        onCapture={() => void run(() => startCapture(serial))}
+        onCapture={() =>
+          void run(async () => {
+            await startCapture(serial);
+            useDeviceWizard.getState().close();
+          })
+        }
         onDoctor={() => setDoctor((v) => !v)}
         apps={capturableApps(appsQ.data)}
-        selectedApp={isTarget ? targetPackage : null}
-        onSelectApp={setTargetPackage}
+        selectedApp={selectedApp}
+        onSelectApp={(name) => setPackage(serial, name)}
         onGetCompanion={() => void run(() => openExternal(COMPANION_RELEASES))}
         onInstallCompanion={() =>
           void run(async () => {

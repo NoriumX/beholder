@@ -6,8 +6,8 @@ import { useTraffic, type WsConnection, type WsFrame } from "../../store/traffic
 import { formatBytes, formatTime } from "../../lib/format";
 import { EmptyState } from "../../components/ui/primitives";
 import { Button } from "../../components/ui/Button";
-import { useDeviceNames } from "../../queries/mocks";
-import { devicesIn } from "../requests/filters";
+import { useDeviceFilter } from "../capture/useDeviceTabs";
+import { applyDeviceFilter } from "../requests/filters";
 import { Input } from "../../components/ui/Input";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import {
@@ -28,12 +28,18 @@ export function WebSocketsView() {
   const connections = useTraffic((s) => s.wsConnections);
   const [selected, setSelected] = useState<number | null>(null);
 
-  const conns = useMemo(() => Array.from(connections.values()), [connections]);
-  const active = selected != null ? connections.get(selected) ?? null : conns[0] ?? null;
+  const { device, several, deviceName } = useDeviceFilter();
+  const conns = useMemo(() => applyDeviceFilter(Array.from(connections.values()), device), [connections, device]);
+  const active = conns.find((c) => c.id === selected) ?? conns[0] ?? null;
 
   return (
     <div className="grid h-full min-h-0 grid-cols-[300px_minmax(0,1fr)_400px] gap-2">
-      <ConnectionList conns={conns} activeId={active?.id ?? null} onSelect={setSelected} />
+      <ConnectionList
+        conns={conns}
+        activeId={active?.id ?? null}
+        onSelect={setSelected}
+        deviceName={several && device == null ? deviceName : null}
+      />
       {active ? (
         <FramesWorkspace key={active.id} connId={active.id} />
       ) : (
@@ -62,14 +68,14 @@ function ConnectionList({
   conns,
   activeId,
   onSelect,
+  deviceName,
 }: {
   conns: WsConnection[];
   activeId: number | null;
   onSelect: (id: number) => void;
+  deviceName: ((id: string) => string) | null;
 }) {
   const now = useNow(conns.some((c) => !c.closed));
-  const devices = useMemo(() => devicesIn(conns), [conns]);
-  const deviceName = useDeviceNames(devices);
   return (
     <section aria-label="Connections" className="panel flex flex-col">
       <header className="flex h-11 shrink-0 items-center gap-2 px-4">
@@ -98,7 +104,7 @@ function ConnectionList({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-mono text-[12px] font-semibold text-txt">{host}</span>
                   <span className="mt-0.5 block truncate font-mono text-[11px] text-muted">
-                    {[devices.length > 1 && c.device != null && deviceName(c.device), path, status].filter(Boolean).join(", ")}
+                    {[deviceName && c.device != null && deviceName(c.device), path, status].filter(Boolean).join(", ")}
                   </span>
                 </span>
                 <span

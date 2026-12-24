@@ -5,7 +5,6 @@ import {
   applyScreenFilter,
   clearFilters,
   cycleDomain,
-  devicesIn,
   filterRequests,
   domainOptions,
   isFailed,
@@ -264,11 +263,6 @@ describe("screen filter", () => {
 
 describe("device filter", () => {
   const rows = ["R5CT91", "Pixel_9_QA", "R5CT91", undefined].map((device, id) => ({ ...ex({}), id, device }));
-
-  it("lists each device once and keeps the chosen one after its requests are gone", () => {
-    expect(devicesIn(rows)).toEqual(["Pixel_9_QA", "R5CT91"]);
-    expect(devicesIn([], "R5CT91")).toEqual(["R5CT91"]);
-  });
 
   it("keeps one device and is a no-op for all of them", () => {
     expect(applyDeviceFilter(rows, "R5CT91").map((r) => r.id)).toEqual([0, 2]);

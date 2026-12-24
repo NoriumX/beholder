@@ -37,7 +37,7 @@ Updates arrive via `brew upgrade --cask beholder` — or the in-app updater.
 
 ## Quick start
 
-1. Pick your emulator in the command bar dropdown
+1. Pick your emulator in the tabs at the top, or open one with **+**
 2. Press **Capture**
 3. Open your React Native app on the emulator — traffic appears in real time
 

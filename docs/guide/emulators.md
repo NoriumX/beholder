@@ -47,6 +47,6 @@ If a device fails, the others continue. The status panel keeps the error for eac
 
 To reuse signed-in app data across several devices, sign in once, stop the emulator, duplicate it and launch the copies. A Lab environment whose `avd` names the original also accepts its copies, so a run on a copy keeps that device instead of booting the original.
 
-## Selecting targets from the command bar
+## Opening an emulator from the device tabs
 
-The emulator dropdown in the command bar lists running emulators first (with a green dot), then stopped AVDs. Selecting a stopped AVD launches it and opens onboarding. **Create emulator** at the bottom jumps to the wizard.
+Every running emulator has a tab at the top of the window. Select **+** to see the stopped ones: choosing one starts it, adds its tab and opens onboarding. **Create emulator** at the bottom jumps to the wizard.

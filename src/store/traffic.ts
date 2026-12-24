@@ -52,6 +52,15 @@ export interface WsConnection {
   frames: WsFrame[];
 }
 
+export interface DeviceTotals {
+  requests: number;
+  bytesIn: number;
+  bytesOut: number;
+  failed: number;
+}
+
+export const NO_TOTALS: DeviceTotals = { requests: 0, bytesIn: 0, bytesOut: 0, failed: 0 };
+
 interface TrafficState {
   exchanges: Map<number, HttpExchange>;
   order: number[];
@@ -72,15 +81,17 @@ interface TrafficState {
   targetAvd: string | null;
   targetName: string | null;
   targetKind: TargetKind | null;
-  targetPackage: string | null;
-  setTargetPackage: (packageName: string | null) => void;
+  targetAt: number;
+  packages: Record<string, string>;
+  setPackage: (serial: string, packageName: string | null) => void;
   onboarding: OnboardingTarget | null;
   pendingSelectId: number | null;
   screenFilter: ScreenFilter | null;
   openScreenRequests: (screen: string, ids: number[]) => void;
   clearScreenFilter: () => void;
-  deviceFilter: string | null;
-  setDeviceFilter: (device: string | null) => void;
+  allDevices: boolean;
+  setAllDevices: (all: boolean) => void;
+  deviceTotals: Record<string, DeviceTotals>;
   requestSelect: (id: number) => void;
   setPendingSelectId: (id: number | null) => void;
   setActiveView: (v: View) => void;
@@ -115,16 +126,26 @@ export const useTraffic = create<TrafficState>((set) => ({
   targetAvd: null,
   targetName: null,
   targetKind: null,
-  targetPackage: null,
-  setTargetPackage: (targetPackage) => set({ targetPackage }),
+  targetAt: 0,
+  packages: {},
+  setPackage: (serial, packageName) =>
+    set((s) => {
+      const packages = { ...s.packages };
+      if (packageName) packages[serial] = packageName;
+      else delete packages[serial];
+      return { packages };
+    }),
   onboarding: null,
   pendingSelectId: null,
   screenFilter: null,
-  openScreenRequests: (screen, ids) => set({ screenFilter: { screen, ids }, activeView: "requests" }),
+  openScreenRequests: (screen, ids) =>
+    set((s) => ({ screenFilter: { screen, ids }, activeView: "requests", allDevices: s.allDevices || isElsewhere(s, ids[0]) })),
   clearScreenFilter: () => set({ screenFilter: null }),
-  deviceFilter: null,
-  setDeviceFilter: (deviceFilter) => set({ deviceFilter }),
-  requestSelect: (id) => set({ pendingSelectId: id, activeView: "requests" }),
+  allDevices: false,
+  setAllDevices: (allDevices) => set({ allDevices }),
+  deviceTotals: {},
+  requestSelect: (id) =>
+    set((s) => ({ pendingSelectId: id, activeView: "requests", allDevices: s.allDevices || isElsewhere(s, id) })),
   setPendingSelectId: (id) => set({ pendingSelectId: id }),
   setActiveView: (v) => set({ activeView: v }),
   setMetro: (m) => set({ metro: m }),
@@ -133,13 +154,13 @@ export const useTraffic = create<TrafficState>((set) => ({
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setSetupOpen: (open) => set({ setupOpen: open }),
   setTarget: (serial, name, kind) =>
-    set((s) => ({
-      targetPackage: s.targetSerial === serial ? s.targetPackage : null,
+    set({
       targetSerial: serial,
       targetName: name,
       targetKind: kind,
       targetAvd: kind === "emulator" ? name : null,
-    })),
+      targetAt: Date.now(),
+    }),
   setOnboarding: (t) => set({ onboarding: t }),
   clear: () =>
     set({
@@ -153,7 +174,7 @@ export const useTraffic = create<TrafficState>((set) => ({
       sessionFailed: 0,
       routedHits: new Map(),
       screenFilter: null,
-      deviceFilter: null,
+      deviceTotals: {},
     }),
   ingest: (events) =>
     set((s) => {
@@ -166,6 +187,20 @@ export const useTraffic = create<TrafficState>((set) => ({
       let sessionBytesOut = s.sessionBytesOut;
       let sessionFailed = s.sessionFailed;
       let routedHits = s.routedHits;
+      let deviceTotals = s.deviceTotals;
+      const tally = (device: string | undefined, more: Partial<DeviceTotals>) => {
+        if (device == null) return;
+        const last = deviceTotals[device] ?? NO_TOTALS;
+        deviceTotals = {
+          ...deviceTotals,
+          [device]: {
+            requests: last.requests + (more.requests ?? 0),
+            bytesIn: last.bytesIn + (more.bytesIn ?? 0),
+            bytesOut: last.bytesOut + (more.bytesOut ?? 0),
+            failed: last.failed + (more.failed ?? 0),
+          },
+        };
+      };
       const seen = s.seen;
       for (const ev of events) {
         switch (ev.type) {
@@ -188,6 +223,7 @@ export const useTraffic = create<TrafficState>((set) => ({
               seen.add(ev.id);
               order.push(ev.id);
               sessionBytesOut += ev.request.body?.size ?? 0;
+              tally(ev.device, { requests: 1, bytesOut: ev.request.body?.size ?? 0 });
               const routed = ev.request.routed;
               if (routed) {
                 if (routedHits === s.routedHits) routedHits = new Map(s.routedHits);
@@ -203,9 +239,11 @@ export const useTraffic = create<TrafficState>((set) => ({
             if (ex) {
               if (exchanges === s.exchanges) exchanges = new Map(s.exchanges);
               if (ex.response == null) {
-                sessionBytesIn +=
-                  ev.response.body?.wire_size ?? ev.response.body?.size ?? 0;
-                if (ev.response.status >= 400) sessionFailed += 1;
+                const bytesIn = ev.response.body?.wire_size ?? ev.response.body?.size ?? 0;
+                const failed = ev.response.status >= 400 ? 1 : 0;
+                sessionBytesIn += bytesIn;
+                sessionFailed += failed;
+                tally(ex.device, { bytesIn, failed });
               }
               exchanges.set(ev.id, {
                 ...ex,
@@ -220,7 +258,10 @@ export const useTraffic = create<TrafficState>((set) => ({
             const ex = exchanges.get(ev.id);
             if (ex) {
               if (exchanges === s.exchanges) exchanges = new Map(s.exchanges);
-              if (ex.error == null) sessionFailed += 1;
+              if (ex.error == null) {
+                sessionFailed += 1;
+                tally(ex.device, { failed: 1 });
+              }
               exchanges.set(ev.id, { ...ex, error: ev.error });
             }
             break;
@@ -228,6 +269,7 @@ export const useTraffic = create<TrafficState>((set) => ({
           case "Ws": {
             if (wsConnections === s.wsConnections) wsConnections = new Map(s.wsConnections);
             applyWs(wsConnections, ev);
+            if (ev.device != null && !deviceTotals[ev.device]) tally(ev.device, {});
             break;
           }
         }
@@ -261,9 +303,15 @@ export const useTraffic = create<TrafficState>((set) => ({
         sessionBytesOut,
         sessionFailed,
         routedHits,
+        deviceTotals,
       };
     }),
 }));
+
+function isElsewhere(s: TrafficState, id: number): boolean {
+  const device = s.exchanges.get(id)?.device;
+  return device != null && device !== s.targetAvd && device !== s.targetSerial;
+}
 
 function evictWsConnections(map: Map<number, WsConnection>) {
   let excess = map.size - MAX_WS_CONNECTIONS;

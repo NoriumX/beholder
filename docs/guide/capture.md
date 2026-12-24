@@ -1,8 +1,22 @@
 # Capturing traffic
 
+## Choose a device
+
+Each connected device has a tab at the top of the window. The view below shows the chosen device, and a blue dot marks the ones being captured. Press the arrow keys to move between tabs.
+
+| Views | Tabs |
+| --- | --- |
+| Requests, WebSockets, Metrics | One per device, plus **All** when there are several |
+| APKs, Databases, Console, UI tree | One per device |
+| The rest | None, because they cover every device. The bar shows how many are capturing |
+
+Use **+** to open a stopped emulator, create one or set up the chosen phone. A connected phone without a tab appears there with the reason, for example a USB debugging prompt you have not accepted.
+
 ## Start and stop
 
-Use the **Capture** button in the command bar. The status dot turns green and pulses while capturing, and the bar shows the proxy port, request count, and failure count.
+Select **Capture** next to the tabs. It turns into the elapsed time with a stop button. The pulse icon on the right shows the health of that capture, its ports and **Restart capture**.
+
+While a Lab test uses a device, its tab names the test and the bar shows **Testing**. Stop it from Lab.
 
 Behind the scenes, starting a capture:
 
@@ -20,7 +34,7 @@ Stopping a capture restores the saved proxy of that device. Phones use a differe
 | Column | Meaning |
 | --- | --- |
 | **Method** | Color-coded HTTP method |
-| **Device** | Where the request came from. Appears only when the list has requests from several devices |
+| **Device** | Where the request came from. Appears only under **All** |
 | **Endpoint** | `host/path` — collapses to path only when you filter to a single domain |
 | **St** | Status code, colored by class; a spinner dot while in flight |
 | **Time** | Total milliseconds; amber or red when over your slow threshold |
@@ -35,7 +49,7 @@ Toggle **follow** to keep the list pinned to the newest request. Scrolling up pa
 ## Filtering
 
 - **Search box** — matches host, path, or URL; enable **Search in bodies** to also search request and response bodies
-- **Devices** — with requests from several devices, choose one to see only its requests, or **All devices**. This choice is not saved between sessions
+- **Devices** — choose a tab to see only the requests of that device, or **All**
 - **Quick filter** — All, Errors (4xx/5xx/errors) or Slow (over your threshold)
 - **Filters panel** — status, method, local routes, and a domain list: click a domain to show only it, again to hide it, once more to reset
 - **Active filters** — every applied filter appears below the search box; click one to remove it, or **Clear all**
@@ -64,7 +78,7 @@ Click a request to open it. Tabs:
 
 ## WebSockets
 
-The WebSockets view lists connections with a live frame timeline (sent and received directions marked). Frames are virtualized, so thousands of frames stay smooth. With several devices, each connection starts with the name of its device.
+The WebSockets view lists connections with a live frame timeline (sent and received directions marked). Frames are virtualized, so thousands of frames stay smooth. Under **All**, each connection starts with the name of its device.
 
 ::: info WebSocket close events
 Android does not expose a close callback through the proxy layer, so connections may keep showing as open after they end.

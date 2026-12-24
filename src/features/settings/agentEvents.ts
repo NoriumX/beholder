@@ -19,7 +19,7 @@ export function updateAgentCapture(event: Capture) {
   if (event.port != null) {
     const name = state.targetSerial === event.serial ? state.targetName : null;
     state.setTarget(event.serial, name, event.emulator ? "emulator" : "device");
-    state.setTargetPackage(event.package);
+    state.setPackage(event.serial, event.package);
   }
   void refreshDeviceSessions();
 }

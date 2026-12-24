@@ -23,14 +23,8 @@ export function applyScreenFilter(exchanges: HttpExchange[], filter: ScreenFilte
   return exchanges.filter((ex) => ids.has(ex.id));
 }
 
-export function devicesIn(items: Iterable<{ device?: string }>, chosen: string | null = null): string[] {
-  const found = new Set(chosen == null ? [] : [chosen]);
-  for (const { device } of items) if (device != null) found.add(device);
-  return [...found].sort();
-}
-
-export function applyDeviceFilter(exchanges: HttpExchange[], device: string | null): HttpExchange[] {
-  return device == null ? exchanges : exchanges.filter((ex) => ex.device === device);
+export function applyDeviceFilter<T extends { device?: string }>(items: T[], device: string | null): T[] {
+  return device == null ? items : items.filter((item) => item.device === device);
 }
 
 export function isFailed(ex: HttpExchange): boolean {

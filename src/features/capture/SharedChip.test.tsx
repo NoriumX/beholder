@@ -70,13 +70,13 @@ describe("shared environment indicator in the command bar", () => {
     expect(html).toContain("Capturing");
     expect(html).toContain("Shared · qa-bug-4412");
     expect(html).toContain("go to Javiers-MacBook");
-    expect(html).toContain("bg-accent/10");
+    expect(html).toMatch(/<button[^>]*aria-label="Shared · qa-bug-4412"[^>]*text-accent/);
   });
 
   it("turns into a warning when the share cannot be reached", () => {
     const html = render(status({ state: "notReachable" }));
     expect(html).toContain("Shared · can't reach Javiers-MacBook");
-    expect(html).toContain("bg-warn/10");
+    expect(html).toMatch(/<button[^>]*aria-label="Shared · can't reach Javiers-MacBook"[^>]*text-warn/);
   });
 
   it("is absent when nothing is joined, switched off or ended", () => {
@@ -100,7 +100,6 @@ describe("shared environment indicator in the command bar", () => {
     expect(sharedChipLabel({ state: "denied", name: "x", host: "h", address: "10.0.0.2:11900 · …cdef" })).toBe("Shared · not connected");
     const html = render(status({ state: "denied", denyReason: "removed" }));
     expect(html).toContain("Shared · not connected");
-    expect(html).toContain("text-muted");
-    expect(html).not.toContain("border-accent/30");
+    expect(html).toMatch(/<button[^>]*aria-label="Shared · not connected"[^>]*text-muted/);
   });
 });

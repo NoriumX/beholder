@@ -104,7 +104,7 @@ If Beholder starts with a saved link and the sharing machine does not answer, it
 
 An ended or denied share stays in the Routes view with **Remove** and **Paste a new link**. The countdown uses the clock of the sharing machine, taken from the answer, not the clock of this machine.
 
-While an environment is switched on, the command bar shows a `Shared · <name>` chip, in a warning tone while it cannot be reached, so it is clear during a capture that traffic goes to a teammate's machine. It turns grey and reads `Shared · not connected` once you were removed.
+While an environment is switched on, the command bar shows `Shared · <name>`, or only its icon in a narrow window, in a warning tone while it cannot be reached, so it is clear during a capture that traffic goes to a teammate's machine. It turns grey and reads `Shared · not connected` once you were removed.
 
 ### The shared group
 
@@ -192,7 +192,7 @@ Each route shows one status:
 
 Beholder sends `GET <target><health>` to each route, or `GET <target>/` when the route has no `health` path. Any HTTP response counts as running, whatever its status, so a service that answers `404` or `500` is running. A refused connection, no response within 2 seconds, or a connection closed without a response counts as not running, which catches a service that accepts connections but hangs. Redirects are not followed, the system proxy is not used, the response body is not read, and all routes are probed in parallel. The running counts in the connect wizard use the same check.
 
-Health is checked every 5 seconds while the Routes view is visible or at least one route is enabled. When a route is enabled, the command bar shows a `Local n/total` chip that turns red if an enabled target is unreachable.
+Health is checked every 5 seconds while the Routes view is visible or at least one route is enabled. When a route is enabled, the command bar shows a route icon with the number of enabled routes, which turns red if an enabled target is unreachable.
 
 ## Routed requests
 
