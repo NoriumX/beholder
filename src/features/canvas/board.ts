@@ -45,10 +45,13 @@ export function move(node: Point, delta: Point, zoom: number): Point {
 
 export function curve(a: Frame, b: Frame) {
   const right = b.x + b.width / 2 > a.x + a.width / 2;
+  const centerA = a.y + a.height / 2;
+  const centerB = b.y + b.height / 2;
+  const offset = Math.sign(centerB - centerA) * Math.min(18, a.height / 4, b.height / 4, Math.abs(centerB - centerA) / 4);
   const x1 = a.x + (right ? a.width : 0);
-  const y1 = a.y + a.height / 2;
+  const y1 = centerA + offset;
   const x2 = b.x + (right ? 0 : b.width);
-  const y2 = b.y + b.height / 2;
+  const y2 = centerB - offset;
   const bend = Math.max(48, Math.abs(x2 - x1) * 0.55) * (right ? 1 : -1);
   return { d: `M${x1} ${y1} C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`, x1, y1, x2, y2 };
 }

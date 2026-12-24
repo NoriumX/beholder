@@ -4,6 +4,17 @@ import { curve, fit, move, onScreen, scaleAt } from "./board";
 const node = { x: 300, y: 200, width: 200, height: 400 };
 
 describe("freeform canvas", () => {
+  it("separates the incoming arrow from the next step on the same edge", () => {
+    const first = { x: 0, y: 0, width: 232, height: 126 };
+    const second = { ...first, x: 294, y: 112 };
+    const third = { ...first, y: 224 };
+    const incoming = curve(first, second);
+    const outgoing = curve(second, third);
+    expect(incoming.x2).toBe(outgoing.x1);
+    expect(outgoing.y1 - incoming.y2).toBeGreaterThan(16);
+    expect(curve(first, { ...first, x: 294 })).toMatchObject({ y1: 63, y2: 63 });
+  });
+
   it("keeps a partially visible screen active at the edge of the viewport", () => {
     expect(onScreen(node, { x: -249, y: 0, zoom: 0.5 }, 300, 500)).toBe(true);
     expect(onScreen(node, { x: -250, y: 0, zoom: 0.5 }, 300, 500)).toBe(false);
