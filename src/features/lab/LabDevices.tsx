@@ -8,6 +8,7 @@ import { EmptyState } from "../../components/ui/primitives";
 import { qError } from "../../lib/query";
 import { isTauri } from "../../lib/tauri";
 import { useAvdsQuery } from "../../queries/emulators";
+import { labBusy } from "../../queries/lab";
 import { useTraffic } from "../../store/traffic";
 import { scenario, screenLimit, type Tile } from "../canvas/canvas";
 import { CanvasBoard, type BoardItem, type BoardLink } from "../canvas/CanvasBoard";
@@ -16,7 +17,7 @@ import { Screen } from "../canvas/Screen";
 import { useCanvas } from "../canvas/useCanvas";
 import { columnTitle, explain, isProblem, picture, pictures, readable, type Picture, type Row } from "./combos";
 import { titleOf } from "./environment";
-import { deviceColumns, deviceName, laneOf, runningLine, wantedDevices, type Lane } from "./lanes";
+import { deviceColumns, deviceName, laneOf, preparing, runningLine, wantedDevices, type Lane } from "./lanes";
 import { RequestLine, Shot, StatePill } from "./LabPieces";
 import { activeRuns } from "./summary";
 import type { Lab, LabColumn } from "./types";
@@ -165,6 +166,10 @@ export function LabCanvas({ lab, rows, columns, open, onOpen, bar }: {
           <CanvasBoard key={shown.map((l) => l.serial).join()} focused={Boolean(focused)} items={items} links={links} onHidden={setHidden} />
           {focused && <DeviceInspector key={focused.tile.since + focused.serial} tile={focused.tile} now={now} retry={() => retryVideo(focused.serial)} reattach={reattach(focused.tile)} />}
         </div>
+      ) : labBusy(lab) && !available.length ? (
+        <div role="status" className="flex flex-1 flex-col items-center justify-center">
+          <EmptyState icon={<MonitorSmartphone size={18} />} title={preparing(lab)} hint="Your tests appear here as soon as it is ready" />
+        </div>
       ) : devices.isPending ? <div className="flex-1" /> : (
         <div className="flex flex-1 flex-col items-center justify-center">
           <EmptyState icon={<MonitorSmartphone size={18} />} title={available.length ? "No devices on the canvas" : "No emulator is running"} hint={available.length ? "Add one to watch it here" : "Start one to watch your tests here"} />
@@ -179,7 +184,7 @@ export function LabLive({ lab, rows, columns }: { lab: Lab; rows: Row[]; columns
   const none = useMemo(() => [], []);
   const { lanes, now, report } = useLanes(lab, rows, columns, null, null, none, none);
   const live = lanes.filter((l) => l.running);
-  const phase = activeRuns(lab)[0]?.phase ?? "Getting the devices ready";
+  const phase = activeRuns(lab)[0]?.phase ?? preparing(lab);
   return (
     <section aria-label="Running now" className="panel anim-slide-in-right flex w-[430px] shrink-0 flex-col text-[12px]">
       <header className="flex h-[51px] shrink-0 items-center gap-2.5 border-b border-line px-4">
