@@ -22,9 +22,13 @@ export function verdict(run?: LabRun | null): Verdict {
 
 const ROW_STATES: Record<Verdict, RowState> = { passed: "pass", failed: "fail", blocked: "fail", stale: "never", untested: "never" };
 
-function lastState(run?: LabRun | null): RowState {
+export function lastVerdict(run?: LabRun | null): Verdict {
   const state = verdict(run);
-  return state === "stale" && !run?.ok ? "fail" : ROW_STATES[state];
+  return state === "stale" && !run?.ok ? "failed" : state;
+}
+
+function lastState(run?: LabRun | null): RowState {
+  return ROW_STATES[lastVerdict(run)];
 }
 
 export function matrixName(file: string): string {

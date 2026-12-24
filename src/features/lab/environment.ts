@@ -9,7 +9,7 @@ export const PERMISSIONS: { id: string; label: string }[] = [
 ];
 
 export function environmentName(file: string): string {
-  return file.replace(/^environments\//, "").replace(/\.toml$/, "");
+  return file.replace(/^(environments|profiles|plans)\//, "").replace(/\.toml$/, "");
 }
 
 export function environmentTitle(file: string): string {
