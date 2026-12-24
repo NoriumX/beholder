@@ -12,7 +12,11 @@ fn allow_capture_change(guard: &bh_proxy::RequestGuard) -> Result<(), String> {
     Ok(())
 }
 
-async fn allow_manual_change(state: &AppState, serial: &str) -> Result<(), String> {
+async fn allow_manual_change(state: &AppState, app: &tauri::AppHandle, serial: &str) -> Result<(), String> {
+    let runs = app.try_state::<crate::state::AgentState>().map(|agent| agent.store.lab_run_list()).unwrap_or_default();
+    if crate::sessions::testing(&runs, serial) {
+        return Err(format!("A Lab test is using {serial}. Wait for it to finish or stop it before changing this capture."));
+    }
     let main = is_main(state, serial).await;
     if main {
         allow_capture_change(&state.host_stats.guard)?;
@@ -51,7 +55,7 @@ async fn start_by_hand(
 }
 
 async fn stop_by_hand(state: &AppState, app: &tauri::AppHandle, serial: &str) -> Result<(), String> {
-    allow_manual_change(state, serial).await?;
+    allow_manual_change(state, app, serial).await?;
     if is_main(state, serial).await {
         return stop_capture(state, app).await;
     }
@@ -63,7 +67,7 @@ pub(super) async fn agent_capture(
 ) -> Result<Option<u16>, String> {
     let state = app.state::<AppState>();
     let _capturing = state.capture_lock.lock().await;
-    allow_manual_change(&state, serial).await?;
+    allow_manual_change(&state, app, serial).await?;
     let active = capturing_on(&state, serial).await;
     let port = if start {
         if active.is_ok() {
@@ -90,7 +94,7 @@ pub async fn capture_start(
     package: Option<String>,
 ) -> Result<u16, String> {
     let _capturing = state.capture_lock.lock().await;
-    allow_manual_change(&state, &serial).await?;
+    allow_manual_change(&state, &app, &serial).await?;
     start_by_hand(&state, &app, &serial, body_cap, package).await
 }
 

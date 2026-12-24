@@ -290,7 +290,7 @@ function CaptureControl({ session, ready, busy, onStart, onStop }: {
     <>
       {session?.testing && <RunningPill label="Testing" since={session.started_at} />}
       {session?.capturing && !session.testing && <RunningPill label="Capturing" since={session.started_at} busy={busy} onStop={onStop} />}
-      {!session?.capturing && (
+      {!session?.capturing && !session?.testing && (
         <Button
           variant="primary"
           size="sm"

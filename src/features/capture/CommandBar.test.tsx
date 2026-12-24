@@ -121,6 +121,13 @@ describe("CommandBar", () => {
     expect(html).not.toContain(">Capture</button>");
   });
 
+  it("does not offer to capture a device in the middle of a Lab test", () => {
+    setStore({ targetSerial: "emulator-5554", targetAvd: "Pixel_8" });
+    const html = render(sessions({ serial: "emulator-5554", device: "Pixel_8", port: null, capturing: false, testing: true }));
+    expect(html).toContain(">Testing</span>");
+    expect(html).not.toContain(">Capture</button>");
+  });
+
   it("shows the only app captured on a phone", () => {
     setStore({ targetSerial: "R5CT91", targetAvd: null, packages: { R5CT91: "com.demo.shop" } });
     expect(tab(render(), "R5CT91")).toContain("com.demo.shop");
