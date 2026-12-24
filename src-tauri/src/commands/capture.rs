@@ -128,14 +128,14 @@ fn takes_main<T>(exclusive: bool, main_running: bool, others: &Registry<T>, seri
 pub(crate) async fn ensure_capture(app: &tauri::AppHandle, serial: &str, exclusive: bool) -> Result<(), String> {
     let state = app.try_state::<AppState>().ok_or("app state is not ready")?;
     let _capturing = state.capture_lock.lock().await;
-    if keep_main(&state, app, serial).await? {
-        return Ok(());
-    }
-    allow_capture_change(&state.host_stats.guard)?;
     let main_running = state.proxy.lock().await.is_some();
     if !takes_main(exclusive, main_running, &*state.sessions.secondary.lock().await, serial) {
         return Ok(());
     }
+    if keep_main(&state, app, serial).await? {
+        return Ok(());
+    }
+    allow_capture_change(&state.host_stats.guard)?;
     let package = crate::sessions::end(app, &state, serial).await;
     start_capture(&state, app, serial, None, package).await.map(drop)
 }
@@ -548,10 +548,6 @@ mod tests {
     }
 
     #[test]
-    fn capture_changes_wait_for_simulation_teardown() {
-        let guard = bh_proxy::RequestGuard::default();
-        let endpoint = bh_core::routes::PostEndpoint { service: "cart".into(), path: "/cart/save".into() };
-    #[test]
     fn a_normal_run_never_takes_the_main_capture_from_another_device() {
         let mut others: Registry<u16> = Registry::default();
         others.insert("emulator-5556", 9001, Owner::Person);
@@ -561,6 +557,10 @@ mod tests {
         assert!(takes_main(true, true, &others, "emulator-5556"));
     }
 
+    #[test]
+    fn capture_changes_wait_for_simulation_teardown() {
+        let guard = bh_proxy::RequestGuard::default();
+        let endpoint = bh_core::routes::PostEndpoint { service: "cart".into(), path: "/cart/save".into() };
         guard.catalog_fixture(vec![], Some(&[]), &[], Some(&endpoint));
         assert!(allow_capture_change(&guard).is_err());
         guard.clear();
