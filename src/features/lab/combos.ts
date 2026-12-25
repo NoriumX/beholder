@@ -131,7 +131,8 @@ export function withTests(lab: Lab, pick: Picked, tests: string[]): Picked {
     return environment && lab.environments?.some((e) => e.file === environment) ? [environment] : [];
   }))];
   const next = madeFor(tests);
-  const follows = !pick.environments.length || sameFiles(pick.environments, madeFor(pick.tests));
+  const before = madeFor(pick.tests);
+  const follows = pick.environments.every((file) => before.includes(file));
   return { ...pick, tests, environments: follows && next.length === 1 ? next : pick.environments };
 }
 

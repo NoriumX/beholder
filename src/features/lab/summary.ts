@@ -13,7 +13,7 @@ export function verdict(run?: LabRun | null): Verdict {
   if (!run) return "untested";
   if (run.revisionMatches === false) return "stale";
   if (run.attempt?.status === "stopped" || run.failureClass === "setup" || run.failureClass === "driver" || run.businessIncomplete
-    || (run.skipped > 0 && !run.failed && !run.errored)) return "blocked";
+    || (run.skipped > 0 && !run.ok && !run.failed && !run.errored)) return "blocked";
   if (!run.ok || run.failed || run.errored || run.guard?.length || run.attempt?.status === "failed"
     || run.baseline?.verifiedAfter === false || run.baseline?.simulation?.verified === false
     || run.delivery?.verified === false || run.androidOutbox?.verified === false) return "failed";
@@ -209,6 +209,7 @@ export function visibleSteps(steps: LabStep[]): LabStep[] {
       shown[shown.length - 1] = {
         ...prev,
         requests: step.requests ? [...(prev.requests ?? []), ...step.requests] : prev.requests,
+        mocks: step.mocks ? { ...prev.mocks, ...step.mocks } : prev.mocks,
         screens: step.screens ? [...(prev.screens ?? []), ...step.screens] : prev.screens,
       };
     }

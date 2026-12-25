@@ -148,7 +148,7 @@ pub(crate) async fn keep_main(state: &AppState, app: &tauri::AppHandle, serial: 
     }
     let main = state.sessions.main_capture();
     if let Some(main) = main.filter(|_| !state.host_stats.guard.simulating()) {
-        if !crate::sessions::check_serves(state, serial, &main.device, port).await {
+        if !crate::sessions::check_serves(app, state, serial, &main.device, port).await {
             let package = state.capture_package.lock().await.clone();
             start_capture(state, app, serial, None, package).await?;
         }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { directTests, scenarioMs, activeRuns, isBusyOn, pickRun, failedStep, failingRows, matchesTest, overallState, requestFailed, resultsIn, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues, verdict } from "./summary";
-import type { LabMatrix, LabRow, LabRun, LabRunning, LabTestValue } from "./types";
+import type { LabMatrix, LabRow, LabRun, LabRunning, LabStep, LabTestValue } from "./types";
 
 const run = (ok: boolean, durationMs: number): LabRun => ({ ok, passed: 1, failed: ok ? 0 : 1, errored: 0, skipped: 0, startedAt: 0, durationMs });
 
@@ -60,6 +60,9 @@ describe("lab summary", () => {
       [{ ...passed, delivery: { verified: false } as LabRun["delivery"] }, "failed", "fail"],
       [{ ...run(false, 1), failureClass: "driver" }, "blocked", "fail"],
       [{ ...passed, passed: 0 }, "blocked", "fail"],
+      [{ ...passed, skipped: 2 }, "passed", "pass"],
+      [{ ...passed, skipped: 2, guard: ["POST /orders"] }, "failed", "fail"],
+      [{ ...run(false, 1), failed: 0, skipped: 1 }, "blocked", "fail"],
     ];
     for (const [last, expected, state] of cases) {
       expect(verdict(last)).toBe(expected);
@@ -175,6 +178,14 @@ describe("visibleSteps", () => {
     const shown = visibleSteps(steps);
     expect(shown.map((s) => s.index)).toEqual([0, 2]);
     expect(shown[0].requests).toEqual(["GET /a 200", "POST /b 201"]);
+  });
+
+  it("keeps which mock answered a request made during a wait", () => {
+    const steps: LabStep[] = [
+      { index: 0, kind: "tap", status: "pass", requests: ["GET /a 200"], mocks: { "GET /a 200": "a" } },
+      { index: 1, kind: "idle", status: "pass", requests: ["POST /b 201"], mocks: { "POST /b 201": "b" } },
+    ];
+    expect(visibleSteps(steps)[0].mocks).toEqual({ "GET /a 200": "a", "POST /b 201": "b" });
   });
 });
 
