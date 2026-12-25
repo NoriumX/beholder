@@ -60,6 +60,9 @@ describe("lab summary", () => {
       [{ ...passed, delivery: { verified: false } as LabRun["delivery"] }, "failed", "fail"],
       [{ ...run(false, 1), failureClass: "driver" }, "blocked", "fail"],
       [{ ...passed, passed: 0 }, "blocked", "fail"],
+      [{ ...passed, skipped: 2 }, "passed", "pass"],
+      [{ ...passed, skipped: 2, guard: ["POST /orders"] }, "failed", "fail"],
+      [{ ...run(false, 1), failed: 0, skipped: 1 }, "blocked", "fail"],
     ];
     for (const [last, expected, state] of cases) {
       expect(verdict(last)).toBe(expected);
