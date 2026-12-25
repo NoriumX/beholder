@@ -209,6 +209,7 @@ export function visibleSteps(steps: LabStep[]): LabStep[] {
       shown[shown.length - 1] = {
         ...prev,
         requests: step.requests ? [...(prev.requests ?? []), ...step.requests] : prev.requests,
+        mocks: step.mocks ? { ...prev.mocks, ...step.mocks } : prev.mocks,
         screens: step.screens ? [...(prev.screens ?? []), ...step.screens] : prev.screens,
       };
     }
