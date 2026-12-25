@@ -294,23 +294,28 @@ pub async fn watch(app: tauri::AppHandle) {
     }
 }
 
-pub fn still_serves(runner: &dyn bh_device::CommandRunner, serial: &str, device: &str, port: u16) -> bool {
+fn still_serves(runner: &dyn bh_device::CommandRunner, serial: &str, device: &str, port: u16, (cert, pem): (&str, &str)) -> bool {
     if !bh_device::is_emulator_serial(serial) {
         return true;
     }
     if crate::commands::avd_name(runner, serial).is_some_and(|name| name != device && device != serial) {
         return false;
     }
-    match bh_device::AdbDevice::new(runner, serial).current_proxy() {
-        Ok(proxy) => proxy.is_some_and(|proxy| proxy.ends_with(&format!(":{port}"))),
-        Err(_) => true,
-    }
+    let adb = bh_device::AdbDevice::new(runner, serial);
+    let proxied = adb.current_proxy().map_or(true, |proxy| proxy.is_some_and(|proxy| proxy.ends_with(&format!(":{port}"))));
+    proxied && adb.is_cert_trusted(cert, pem).unwrap_or(true)
 }
 
-pub async fn check_serves(state: &AppState, serial: &str, device: &str, port: u16) -> bool {
+pub async fn check_serves(app: &tauri::AppHandle, state: &AppState, serial: &str, device: &str, port: u16) -> bool {
     let Ok(runner) = state.get_runner().await else { return true };
+    let Ok(dir) = app.path().app_local_data_dir() else { return true };
     let (serial, device) = (serial.to_string(), device.to_string());
-    tokio::task::spawn_blocking(move || still_serves(runner.as_ref(), &serial, &device, port)).await.unwrap_or(true)
+    tokio::task::spawn_blocking(move || {
+        bh_capture::start::load_ca(&dir)
+            .map_or(true, |(ca, cert)| still_serves(runner.as_ref(), &serial, &device, port, (&cert, &ca.cert_pem)))
+    })
+    .await
+    .unwrap_or(true)
 }
 
 pub async fn stats(state: &AppState, serial: &str) -> Option<Arc<bh_proxy::HostStats>> {
@@ -371,7 +376,7 @@ pub async fn open(
     let known = state.sessions.secondary.lock().await.get(serial)
         .map(|s| (s.device.clone(), s.port, s.stats.guard.simulating()));
     if let Some((device, port, simulating)) = known {
-        if simulating || check_serves(state, serial, &device, port).await {
+        if simulating || check_serves(app, state, serial, &device, port).await {
             if let Some(session) = state.sessions.secondary.lock().await.join(serial, owner) {
                 return Ok((session.stats.clone(), session.port));
             }
@@ -590,21 +595,31 @@ mod tests {
         assert!(!sessions.primary_in_use());
     }
 
-    fn emulator(avd: &str, proxy: &str) -> bh_device::FakeRunner {
+    fn emulator(avd: &str, proxy: &str, cert: &str) -> bh_device::FakeRunner {
         let runner = bh_device::FakeRunner::new();
         runner.enqueue_ok(&format!("{avd}\nOK\n"));
         runner.enqueue_ok(proxy);
+        runner.enqueue_ok(cert);
         runner
     }
 
     #[test]
     fn a_capture_does_not_serve_another_emulator_on_the_same_port() {
-        let serves = |runner: &bh_device::FakeRunner| still_serves(runner, "emulator-5554", "Pixel_9", 9000);
-        assert!(serves(&emulator("Pixel_9", "10.0.2.2:9000")));
-        assert!(!serves(&emulator("Pixel_10", "10.0.2.2:9000")));
-        assert!(!serves(&emulator("Pixel_9", ":0")));
-        assert!(!serves(&emulator("Pixel_9", "10.0.2.2:9001")));
-        assert!(still_serves(&bh_device::FakeRunner::new(), "R5CT91", "R5CT91", 9000));
+        let serves = |runner: &bh_device::FakeRunner| still_serves(runner, "emulator-5554", "Pixel_9", 9000, ("ca.0", "PEM"));
+        assert!(serves(&emulator("Pixel_9", "10.0.2.2:9000", "PEM")));
+        assert!(!serves(&emulator("Pixel_10", "10.0.2.2:9000", "PEM")));
+        assert!(!serves(&emulator("Pixel_9", ":0", "PEM")));
+        assert!(!serves(&emulator("Pixel_9", "10.0.2.2:9001", "PEM")));
+        assert!(still_serves(&bh_device::FakeRunner::new(), "R5CT91", "R5CT91", 9000, ("ca.0", "PEM")));
+    }
+
+    #[test]
+    fn a_capture_does_not_serve_an_emulator_that_lost_its_certificate() {
+        let restarted = bh_device::FakeRunner::new();
+        restarted.enqueue_ok("Pixel_9\nOK\n");
+        restarted.enqueue_ok("10.0.2.2:9000");
+        restarted.enqueue_fail("cat: /system/etc/security/cacerts/ca.0: No such file or directory");
+        assert!(!still_serves(&restarted, "emulator-5554", "Pixel_9", 9000, ("ca.0", "PEM")));
     }
 
     fn capture(serial: &str, device: &str) -> DeviceSession {
