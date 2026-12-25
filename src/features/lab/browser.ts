@@ -1,4 +1,4 @@
-import type { Lab, LabColumn, LabEnvironment, LabPlan, LabProfile, LabQueue, LabRun, LabRunning, LabStep } from "./types";
+import type { Lab, LabColumn, LabEnvironment, LabPlan, LabProfile, LabQueue, LabRow, LabRun, LabRunning, LabStep, LabTest } from "./types";
 
 export const LAB_DEMO_COMMANDS = ["lab_run_columns", "lab_save_file", "lab_delete_file", "lab_create_environment", "lab_save_environment", "lab_delete_environment", "lab_artifact"];
 
@@ -53,6 +53,10 @@ function expand(lab: Lab, tests: string[]): string[] {
   return [...new Set(tests.flatMap((t) => lab.suites?.find((s) => s.file === t)?.scenarios ?? [t]))];
 }
 
+function inQa<T extends LabRow | LabTest>(item: T): T {
+  return item.last ? { ...item, results: [{ environment: qa, profile: "", last: item.last }] } : item;
+}
+
 function serialOf({ profile }: LabColumn): string {
   return profile === files.profiles[0]?.file ? "emulator-5556" : "emulator-5554";
 }
@@ -92,7 +96,8 @@ export function demoLab(base: Lab, now = Date.now()): Lab {
   const { queue: shown, runs } = demoQueue(now);
   return {
     ...base, ...files, environments, queue: shown, runs: [...(base.runs ?? []), ...runs], running: base.running ?? runs[0] ?? null,
-    tests: base.tests.map((t) => (t.path.includes("/checkout/") && t.last ? { ...t, results: results(t.path) } : t)),
+    tests: base.tests.map((t) => (t.path.includes("/checkout/") && t.last ? { ...t, results: results(t.path) } : inQa(t))),
+    matrices: base.matrices.map((m) => ({ ...m, rows: m.rows?.map(inQa) })),
   };
 }
 

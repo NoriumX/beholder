@@ -260,8 +260,17 @@ export function failedStep(run: LabRun | null): LabStep | null {
   return run?.steps?.find((s) => s.status === "fail" || s.status === "error") ?? null;
 }
 
-export function lastRunOf(rows: LabRow[]): LabRun | null {
+export function lastRunOf(rows: { last: LabRun | null }[]): LabRun | null {
   return rows.reduce<LabRun | null>((latest, row) => (row.last && (!latest || row.last.startedAt > latest.startedAt) ? row.last : latest), null);
+}
+
+export function resultsIn(lab: Lab, environment: (test: string) => string): Lab {
+  const only = <T extends LabTest | LabRow>(item: T, test: string): T =>
+    ({ ...item, last: lastRunOf((item.results ?? []).filter((r) => r.environment === environment(test))) });
+  return {
+    ...lab, tests: lab.tests.map((t) => only(t, t.path)),
+    matrices: lab.matrices.map((m) => ({ ...m, rows: m.rows?.map((row) => only(row, m.test)) })),
+  };
 }
 
 export function testLabel(test: LabTest, running: LabRunning | null, signIn: string | undefined, matrix?: LabMatrix): { text: string; tone: string } {

@@ -15,13 +15,13 @@ const signIn = ".argent/e2e/auth/sign-in.yaml";
 const step = (index: number, more: Partial<LabStep> = {}): LabStep => ({ index, kind: "tap", target: `id=btn_${index}`, status: "pass", ...more });
 const run = (more: Partial<LabRun> = {}): LabRun => ({ ok: true, passed: 2, failed: 0, errored: 0, skipped: 0, startedAt: 100, durationMs: 1000, ...more });
 const bad = (more: Partial<LabRun> = {}) => run({ ok: false, failed: 1, ...more });
-const context = { environment: qa } as LabRun["runContext"];
 const on = (environment: string, profile: string, last: LabRun) => ({ environment, profile, last });
+const library = (last: LabRun) => ({ last, results: [on(qa, "", last)] });
 
 const lab: Lab = {
   dir: "lab", problems: [], running: null, runs: [], queue: null,
-  tests: [{ path: cart, last: run({ runContext: context }) }, { path: pay, last: null }, { path: loose, last: null }, { path: signIn, last: null }],
-  matrices: [{ file: "matrices/sizes.toml", test: loose, rows: [{ name: "small", last: run({ runContext: context }) }, { name: "big-one", last: bad({ runContexts: [{ test: loose, runContext: context! }] }) }] }],
+  tests: [{ path: cart, ...library(run()) }, { path: pay, last: null }, { path: loose, last: null }, { path: signIn, last: null }],
+  matrices: [{ file: "matrices/sizes.toml", test: loose, rows: [{ name: "small", ...library(run()) }, { name: "big-one", ...library(bad()) }] }],
   suites: [{ file: "suites/checkout.toml", scenarios: [".argent/e2e/checkout"] }],
   environments: [{ file: qa, app: "shop", sign_in: signIn }, { file: clean, app: "shop" }],
   profiles: [{ file: seller }, { file: manager }],

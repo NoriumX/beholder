@@ -54,6 +54,7 @@ import {
   overallState,
   seconds,
   requestFailed,
+  resultsIn,
   stepNumber,
   testName,
   visibleSteps,
@@ -63,7 +64,7 @@ import {
   when,
   type RowState,
 } from "./summary";
-import type { Lab, LabEnvironment, LabMatrix, LabRow, LabRun, LabRunOptions, LabRunning, LabStep, LabTest } from "./types";
+import type { Lab, LabEnvironment, LabMatrix, LabRow, LabRun, LabRunOptions, LabRunning, LabStep, LabSuite, LabTest } from "./types";
 
 const STATE_DOT: Record<RowState, string> = {
   pass: "bg-ok",
@@ -607,7 +608,7 @@ function TestPanel({
         )}
       </div>
 
-      {running?.error && (running.test === test.path || (matrix && running.matrix === matrix.file)) && <ErrorBox className="mb-4" message={running.error} />}
+      {running?.error && (running.environment ?? "") === (suiteEnv ?? env?.file ?? "") && (running.test === test.path || (matrix && running.matrix === matrix.file)) && <ErrorBox className="mb-4" message={running.error} />}
 
       {empty && <RecordCard dir={lab.dir} test={test.path} env={env} />}
 
@@ -753,22 +754,24 @@ export function LabView() {
     : selection == null ? (suites.find((x) => x.file === activeSuite) ?? suites[0]) : undefined;
   const environment = selection?.kind === "environment" ? environments.find((e) => e.file === selection.id) : undefined;
   const signIns = new Set(environments.map((e) => e.sign_in).filter((x): x is string => Boolean(x)));
-  const matrices = new Map(data.matrices.map((m) => [m.test, m]));
-  const filtered = data.tests.filter((t) => {
+  const runEnv = environments.find((e) => e.file === runEnvFile) ?? (runEnvFile === "" ? undefined : environments[0]);
+  const inSuite = (x: LabSuite) => resultsIn(data, () => x.environment ?? runEnv?.file ?? "");
+  const shown = resultsIn(data, (path) => suiteEnvironment(suites, path) ?? runEnv?.file ?? "");
+  const matrices = new Map(shown.matrices.map((m) => [m.test, m]));
+  const filtered = shown.tests.filter((t) => {
     const matrix = matrices.get(t.path);
     return !signIns.has(t.path) && matchesTest(t, matrix, search) && (filter === "all" || overallState(t, pickRun(data, matrix?.file, t.path), matrix) === filter);
   });
   const test =
     selection?.kind === "test"
-      ? data.tests.find((t) => t.path === selection.id)
+      ? shown.tests.find((t) => t.path === selection.id)
       : selection == null && !suite
-        ? (data.tests.find((t) => !signIns.has(t.path)) ?? data.tests[0])
+        ? (shown.tests.find((t) => !signIns.has(t.path)) ?? shown.tests[0])
         : undefined;
   const clear = () => setSelection(null);
-  const runEnv = environments.find((e) => e.file === runEnvFile) ?? (runEnvFile === "" ? undefined : environments[0]);
   const openScenario = (scenario: string) => {
     const path = data.matrices.find((m) => m.file === scenario)?.test ?? scenario;
-    const inFolder = directTests(data.tests, path.replace(/\/$/, ""));
+    const inFolder = directTests(shown.tests, path.replace(/\/$/, ""));
     setSelection({ kind: "test", id: (inFolder.find((t) => t.last && !t.last.ok) ?? inFolder[0])?.path ?? path });
   };
   const suiteEnv = suite?.environment ? environments.find((e) => e.file === suite.environment) : runEnv;
@@ -819,7 +822,7 @@ export function LabView() {
         </SectionTitle>
         {suites.length === 0 && <p className="px-2.5 py-1 text-[12px] text-muted">A suite runs several tests in order.</p>}
         {suites.map((x) => {
-          const sum = suiteSummary(data, x);
+          const sum = suiteSummary(inSuite(x), x);
           return (
             <button
               key={x.file}
@@ -982,7 +985,7 @@ export function LabView() {
         <SuitePanel
           key={data.dir + suite.file}
           suite={suite}
-          lab={data}
+          lab={inSuite(suite)}
           env={suiteEnv}
           onOpen={openScenario}
           onEditEnvironment={() => editEnvironment(suiteEnv)}
@@ -1016,7 +1019,7 @@ export function LabView() {
         />
       ) : test ? (
         <TestPanel key={test.path} initialVariant={selection?.kind === "test" ? selection.variant : undefined}
-          matrixFile={selection?.kind === "test" ? selection.matrix : undefined} test={test} lab={data} env={testEnv} suiteEnv={testEnvFile} serial={serial} openDialog={setDialog} onDeleted={clear} onEditEnvironment={() => editEnvironment(testEnv)} />
+          matrixFile={selection?.kind === "test" ? selection.matrix : undefined} test={test} lab={shown} env={testEnv} suiteEnv={testEnvFile} serial={serial} openDialog={setDialog} onDeleted={clear} onEditEnvironment={() => editEnvironment(testEnv)} />
       ) : (
         <div className="min-w-0 flex-1 px-6 py-5">
           <RunBar runs={data.runs ?? []} />

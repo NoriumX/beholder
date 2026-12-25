@@ -159,8 +159,6 @@ export function runsItem(run: LabRunning, item: Item): boolean {
   return item.matrix ? run.matrix === item.id : !run.matrix && run.test === item.id;
 }
 
-const madeOn = (run: LabRun) => run.runContext ?? run.runContexts?.[0]?.runContext;
-
 function neverRan(lab: Lab, column: LabColumn): LabRun | null {
   const turn = lab.queue?.columns.find((c) => sameColumn(c, column));
   const reason = turn && (turn.error || (turn.state !== "done" && lab.queue?.error));
@@ -173,9 +171,8 @@ function neverRan(lab: Lab, column: LabColumn): LabRun | null {
 
 function cellOf(lab: Lab, item: Item, column: LabColumn, asked: Set<string>): Cell {
   const missed = asked.has(item.id) ? neverRan(lab, column) : null;
-  const fromLibrary = (run: LabRun | null | undefined) => (run && !column.profile && !madeOn(run)?.profile && madeOn(run)?.environment === column.environment ? run : null);
-  const found: Result[] = item.holders.map(({ name, last, results }) => {
-    const known = results?.find((r) => sameColumn(r, column))?.last ?? fromLibrary(last);
+  const found: Result[] = item.holders.map(({ name, results }) => {
+    const known = results?.find((r) => sameColumn(r, column))?.last ?? null;
     const run = missed && (!known || known.startedAt < missed.startedAt) ? missed : known;
     return { variant: item.matrix && item.holders.length > 1 ? name : undefined, run, state: lastVerdict(run) };
   });

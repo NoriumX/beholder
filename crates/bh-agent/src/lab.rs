@@ -92,19 +92,23 @@ fn reviewed(dir: &Path, out: &Path, revision: Option<&str>) -> Value {
 
 fn attach_results(dir: &Path, item: &mut Value, out: &Path, columns: &[(String, String)], revision: Option<&str>) {
     let file = |kind: &str, name: &str| if name == NO_NAME { String::new() } else { format!("{kind}/{name}.toml") };
-    let mut last = reviewed(dir, out, revision);
-    let mut results = Vec::new();
-    for (env, profile) in columns {
-        let run = reviewed(dir, &column_out(dir, out, env, profile), revision);
-        if run.is_null() {
-            continue;
+    let started = |result: &Value| result["last"]["startedAt"].as_f64().unwrap_or_default();
+    let mut results: Vec<Value> = columns
+        .iter()
+        .map(|(env, profile)| json!({ "environment": file("environments", env), "profile": file("profiles", profile), "last": reviewed(dir, &column_out(dir, out, env, profile), revision) }))
+        .filter(|result| !result["last"].is_null())
+        .collect();
+    let own = reviewed(dir, out, revision);
+    if !own.is_null() {
+        let environment = [&own["runContext"], &own["runContexts"][0]["runContext"]].into_iter().find_map(|c| c["environment"].as_str()).unwrap_or_default();
+        let own = json!({ "environment": environment, "profile": "", "last": own });
+        match results.iter_mut().find(|r| r["environment"] == own["environment"] && r["profile"] == "") {
+            Some(result) if started(result) < started(&own) => *result = own,
+            Some(_) => {}
+            None => results.push(own),
         }
-        if last["startedAt"].as_f64().unwrap_or_default() <= run["startedAt"].as_f64().unwrap_or_default() {
-            last = run.clone();
-        }
-        results.push(json!({ "environment": file("environments", env), "profile": file("profiles", profile), "last": run }));
     }
-    item["last"] = last;
+    item["last"] = results.iter().max_by(|a, b| started(a).total_cmp(&started(b))).map_or(Value::Null, |r| r["last"].clone());
     if !results.is_empty() {
         item["results"] = json!(results);
     }
@@ -1575,7 +1579,7 @@ mod tests {
         assert_eq!((&flow["last"]["ok"], &flow["last"]["startedAt"]), (&json!(false), &json!(3.0)));
         let seen: Vec<(&str, &str, bool)> = flow["results"].as_array().unwrap().iter()
             .map(|r| (r["environment"].as_str().unwrap(), r["profile"].as_str().unwrap(), r["last"]["ok"] == true)).collect();
-        assert_eq!(seen, [("environments/qa.toml", "", true), ("environments/qa.toml", "profiles/seller.toml", false)]);
+        assert_eq!(seen, [("environments/qa.toml", "", true), ("environments/qa.toml", "profiles/seller.toml", false), ("", "", true)]);
         let row = &lab["matrices"][0]["rows"][0];
         assert_eq!((&row["last"]["startedAt"], &row["results"][0]["environment"]), (&json!(5.0), &json!("")));
         summarize(&mut lab);
@@ -1599,6 +1603,36 @@ mod tests {
         std::fs::write(dir.join("environments/qa.toml"), "app = 'a.b'\n").unwrap();
         assert_eq!(read(&dir)["tests"][0]["last"]["revisionMatches"], false);
         assert!(lab["tests"][0]["results"][1]["last"]["steps"].is_null());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_library_run_stays_in_the_environment_it_used() {
+        let dir = std::env::temp_dir().join(format!("bh-lab-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".argent/e2e")).unwrap();
+        let test = ".argent/e2e/flow.yaml";
+        std::fs::write(dir.join(test), "version: 2\n").unwrap();
+        let write = |out: &Path, run: Value| {
+            std::fs::create_dir_all(out).unwrap();
+            std::fs::write(out.join("run.json"), run.to_string()).unwrap();
+        };
+        let seen = || -> Vec<(String, String, f64)> {
+            read(&dir)["tests"][0]["results"].as_array().unwrap().iter()
+                .map(|r| (r["environment"].as_str().unwrap().into(), r["profile"].as_str().unwrap().into(), r["last"]["startedAt"].as_f64().unwrap())).collect()
+        };
+        let row = |env: &str, profile: &str, at: f64| (env.to_string(), profile.to_string(), at);
+        let alone = test_run_dir(&dir, test);
+        write(&alone, json!({ "ok": true, "startedAt": 1.0, "runContext": { "environment": "environments/shop.toml" } }));
+        write(&column_out(&dir, &alone, "empty", "seller"), json!({ "ok": false, "startedAt": 2.0 }));
+        let empty = row("environments/empty.toml", "profiles/seller.toml", 2.0);
+        assert_eq!(seen(), [empty.clone(), row("environments/shop.toml", "", 1.0)]);
+        assert_eq!(read(&dir)["tests"][0]["last"]["startedAt"], 2.0);
+
+        write(&column_out(&dir, &alone, "shop", ""), json!({ "ok": true, "startedAt": 3.0 }));
+        assert_eq!(seen(), [empty.clone(), row("environments/shop.toml", "", 3.0)]);
+        write(&alone, json!({ "ok": true, "startedAt": 4.0, "runContexts": [{ "test": test, "runContext": { "environment": "environments/shop.toml" } }] }));
+        assert_eq!(seen(), [empty, row("environments/shop.toml", "", 4.0)]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

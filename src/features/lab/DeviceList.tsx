@@ -108,7 +108,7 @@ export function DeviceList({ lab, devices, suites, suite, pending, choose, onOpe
                     {lane && <div className="mt-1 truncate text-[11px] text-muted">{lane.parts.length} {lane.parts.length === 1 ? "scenario" : "scenarios"}{lane.environment && ` · ${titleOf(lab, lane.environment)}`}</div>}
                   </>
                 ) : (
-                  <span className="block truncate text-muted">{run?.suite ? suiteName(run.suite) : "—"}</span>
+                  <span className="block truncate text-muted">{run?.suite ? suiteName(run.suite) : "—"}{run?.environment && ` · ${titleOf(lab, run.environment)}`}</span>
                 )}
               </div>
               <div className="flex min-w-0 items-center gap-1">
