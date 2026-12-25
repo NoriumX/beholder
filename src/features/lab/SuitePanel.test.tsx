@@ -93,6 +93,20 @@ describe("suite controls", () => {
     expect(html).toContain("Start &amp; run");
   });
 
+  it("leaves out what a run in another environment said", () => {
+    const run = { ...running, done: true, warnings: ["Old build"], environment: "environments/empty.toml", results: [{ scenario: "cart.yaml", row: "cart", ok: false, error: "No products" }] };
+    const environments = [{ file: "environments/shop.toml", app: "shop" }, { file: "environments/empty.toml", app: "shop" }];
+    const suiteTests = (html: string) => html.slice(html.indexOf("Suite tests"));
+    const other = render([], { ...lab, environments, runs: [run] });
+    expect(suiteTests(other)).toContain(">passed</span>");
+    expect(suiteTests(other)).not.toContain("No products");
+    expect(other).not.toContain("Old build");
+    expect(other).toContain("checkout · Empty");
+    const own = render([], { ...lab, environments, runs: [{ ...run, environment: "environments/shop.toml" }] });
+    expect(suiteTests(own)).toContain("No products");
+    expect(own).toContain("Old build");
+  });
+
   it("distinguishes missing results from failed checks", () => {
     expect(suiteSummary(lab, suite)).toEqual({ text: "1 of 2", failing: false });
     const failed = { path: "discount.yaml", last: { ...passed, ok: false, passed: 0, failed: 1 } };

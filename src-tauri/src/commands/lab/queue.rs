@@ -107,6 +107,17 @@ fn run_error(store: &AgentStore, serial: &str) -> Option<String> {
         .and_then(|run| run["error"].as_str().map(str::to_owned))
 }
 
+fn finish_each(store: &AgentStore, threads: Vec<std::thread::JoinHandle<()>>, ran: Vec<(usize, String)>) {
+    std::thread::scope(|scope| {
+        for (thread, (index, serial)) in threads.into_iter().zip(ran) {
+            scope.spawn(move || {
+                let _ = thread.join();
+                finish(store, index, run_error(store, &serial));
+            });
+        }
+    });
+}
+
 fn work(app: &tauri::AppHandle, store: &Arc<AgentStore>, dir: &Path, scenarios: &[String], mut waiting: Vec<Waiting>) -> Result<(), String> {
     let state = app.try_state::<AppState>().ok_or("app state is not ready")?;
     let runner = tauri::async_runtime::block_on(state.get_runner()).map_err(|e| e.to_string())?;
@@ -147,10 +158,7 @@ fn work(app: &tauri::AppHandle, store: &Arc<AgentStore>, dir: &Path, scenarios: 
                 if store.lab_queue_stopped() {
                     store.stop_lab_runs(None)?.into_iter().for_each(bh_agent::lab::stop);
                 }
-                for (thread, (index, serial)) in threads.into_iter().zip(ran) {
-                    let _ = thread.join();
-                    finish(store, index, run_error(store, &serial));
-                }
+                finish_each(store, threads, ran);
             }
             Err(error) => ran.into_iter().for_each(|(index, _)| finish(store, index, Some(error.clone()))),
         }
@@ -161,6 +169,7 @@ fn work(app: &tauri::AppHandle, store: &Arc<AgentStore>, dir: &Path, scenarios: 
 #[tauri::command]
 pub async fn lab_run_columns(
     app: tauri::AppHandle,
+    state: State<'_, AppState>,
     agent: State<'_, AgentState>,
     tests: Vec<String>,
     columns: Vec<Column>,
@@ -178,6 +187,7 @@ pub async fn lab_run_columns(
         if plan.running["exclusive"] == true {
             return Err("These tests need the whole app to themselves. Run them from the Library.".into());
         }
+        ready(&app, &state, &plan).await?;
         let avd = some(&plan.base.avd).map(str::to_owned);
         listed.push(json!({
             "environment": column.environment, "profile": column.profile, "avd": avd, "state": "waiting", "total": plan.jobs.len()
@@ -249,6 +259,31 @@ mod tests {
     fn a_wave_uses_at_most_four_emulators() {
         let list = waiting(&[("qa", Some("A")), ("qa", Some("B")), ("qa", Some("C")), ("qa", Some("D")), ("qa", Some("E"))]);
         assert_eq!(next_wave(&list, &[]).len(), MAX_DEVICES);
+    }
+
+    #[test]
+    fn a_column_is_done_when_its_own_tests_end() {
+        let store = AgentStore::new(Default::default());
+        store.start_lab_queue(json!({ "columns": [{ "state": "running" }, { "state": "running" }] })).unwrap();
+        let states = || {
+            let mut seen = Vec::new();
+            store.update_lab_queue(|queue| seen = queue["columns"].as_array().unwrap().iter().map(|c| c["state"].as_str().unwrap().to_string()).collect());
+            seen
+        };
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let slow = std::thread::spawn(move || { let _ = held.recv(); });
+        let fast = std::thread::spawn(|| {});
+        std::thread::scope(|scope| {
+            scope.spawn(|| finish_each(&store, vec![slow, fast], vec![(0, "emulator-5554".into()), (1, "emulator-5556".into())]));
+            let start = std::time::Instant::now();
+            while states()[1] != "done" && start.elapsed() < std::time::Duration::from_secs(3) {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let early = states();
+            release.send(()).unwrap();
+            assert_eq!(early, ["running", "done"]);
+        });
+        assert_eq!(states(), ["done", "done"]);
     }
 
     #[test]

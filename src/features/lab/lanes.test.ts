@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { rowsOf, suiteItems } from "./combos";
-import { deviceColumns, deviceName, laneOf, runningLine, wantedDevices } from "./lanes";
+import { deviceColumns, deviceName, laneOf, preparing, runningLine, wantedDevices } from "./lanes";
 import type { Lab, LabRun, LabRunning } from "./types";
 
 const qa = "environments/qa.toml";
@@ -66,6 +66,13 @@ describe("what a device shows", () => {
     const queue = { startedAt: 50, tests, done: false, columns: columns.map((c) => ({ ...c, state: "waiting", total: 3 })) } as unknown as Lab["queue"];
     const next = { ...lab, queue };
     expect(laneOf(next, rows(next), "emulator-5554", columns[0])).toMatchObject({ state: "waiting", run: null });
+  });
+
+  it("names the emulators that are starting", () => {
+    const queue = { startedAt: 50, tests, columns: [{ ...columns[0], avd: "Pixel_8", state: "starting" as const, total: 3 }, { ...columns[1], avd: "Pixel_9", state: "waiting" as const, total: 3 }] };
+    expect(preparing({ ...lab, queue })).toBe("Starting Pixel 8");
+    expect(preparing({ ...lab, queue: { ...queue, done: true } })).toBe("Getting the devices ready");
+    expect(preparing(lab)).toBe("Getting the devices ready");
   });
 
   it("says the step in plain words", () => {

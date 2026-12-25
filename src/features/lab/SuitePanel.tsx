@@ -116,7 +116,8 @@ export function SuitePanel({
   const open = useLabCommand<{ path: string }>("lab_open");
   const setScenarios = (next: string[]) => save.mutate({ file: suite.file, scenarios: next }, { onError: fail("Could not save the suite") });
   const runs = (lab.runs ?? (lab.running ? [lab.running] : [])).filter((r) => r.suite === suite.file);
-  const results = runs.length ? runs.flatMap((r) => r.results ?? []) : null;
+  const here = runs.filter((r) => (r.environment ?? "") === (suite.environment ?? env?.file ?? ""));
+  const results = here.length ? here.flatMap((r) => r.results ?? []) : null;
   const active = runs.filter((r) => !r.done);
   const items = suite.scenarios.map((scenario) => ({
     ...describe(lab, scenario, results),
@@ -144,7 +145,7 @@ export function SuitePanel({
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
             {suite.environment ? (
               <span className={clsx("shrink-0", env ? "text-muted" : "text-danger")}>
-                {env ? `Runs in ${environmentTitle(env.file)}, set by the suite` : `${suite.environment} does not exist`}
+                {env ? `Runs in ${environmentTitle(env)}, set by the suite` : `${suite.environment} does not exist`}
               </span>
             ) : (
               <RunInPicker environments={lab.environments ?? []} value={env} />
@@ -168,7 +169,7 @@ export function SuitePanel({
         </div>
       </div>
 
-      {runs.flatMap((r) => r.warnings ?? []).map((w) => (
+      {here.flatMap((r) => r.warnings ?? []).map((w) => (
         <p key={w} className="mb-2 rounded-[8px] bg-warn/10 px-3.5 py-2 text-[12px] text-warn">
           {w}
         </p>

@@ -115,11 +115,11 @@ function Heading({ title, children }: { title: string; children?: React.ReactNod
 function DeviceStep({ serial }: { serial: string | null }) {
   return (
     <>
-      <Heading title="Device">Tests run on the device picked in the top bar.</Heading>
+      <Heading title="Device">Lab starts the emulator of the environment or the profile. Without one, it uses a device that is connected.</Heading>
       <ul className="flex flex-col gap-2">
-        <CheckRow ok={Boolean(serial)} title={serial ? `Selected: ${serial}` : "No device selected"} />
+        <CheckRow ok={Boolean(serial)} title={serial ? `Connected: ${serial}` : "No device connected"} />
       </ul>
-      {!serial && <p className="mt-3 text-[12px] text-muted">Pick a device or start an emulator in the top bar. You can also do it later, before the first run.</p>}
+      {!serial && <p className="mt-3 text-[12px] text-muted">Start one in Emulators or connect a phone. You can also do it later, before the first run.</p>}
     </>
   );
 }
@@ -353,7 +353,7 @@ function EnvironmentStep({
                 setCreating(false);
                 onChoose(env.file);
               }}
-              title={environmentTitle(env.file)}
+              title={environmentTitle(env)}
               detail={env.app}
             />
           ))}
@@ -553,7 +553,7 @@ export function LabSetup() {
             {step === 4 && <ServiceStep routes={routes} required={required} close={hide} />}
             {step === 5 && (
               <>
-                <Heading title="Test account">{env ? environmentTitle(env.file) : "Choose an environment first."}</Heading>
+                <Heading title="Test account">{env ? environmentTitle(env) : "Choose an environment first."}</Heading>
                 {env && <TestAccount key={env.file} env={env} saved={secretsSet} />}
               </>
             )}

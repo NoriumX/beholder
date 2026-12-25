@@ -8,6 +8,7 @@ import { EmptyState } from "../../components/ui/primitives";
 import { qError } from "../../lib/query";
 import { isTauri } from "../../lib/tauri";
 import { useAvdsQuery } from "../../queries/emulators";
+import { labBusy } from "../../queries/lab";
 import { useTraffic } from "../../store/traffic";
 import { scenario, screenLimit, type Tile } from "../canvas/canvas";
 import { CanvasBoard, type BoardItem, type BoardLink } from "../canvas/CanvasBoard";
@@ -15,8 +16,8 @@ import { DeviceInspector } from "../canvas/DeviceInspector";
 import { Screen } from "../canvas/Screen";
 import { useCanvas } from "../canvas/useCanvas";
 import { columnTitle, explain, isProblem, picture, pictures, readable, type Picture, type Row } from "./combos";
-import { environmentTitle } from "./environment";
-import { deviceColumns, deviceName, laneOf, runningLine, wantedDevices, type Lane } from "./lanes";
+import { titleOf } from "./environment";
+import { deviceColumns, deviceName, laneOf, preparing, runningLine, wantedDevices, type Lane } from "./lanes";
 import { RequestLine, Shot, StatePill } from "./LabPieces";
 import { activeRuns } from "./summary";
 import type { Lab, LabColumn } from "./types";
@@ -41,13 +42,13 @@ function useLanes(lab: Lab, rows: Row[], columns: LabColumn[], open: { id: strin
 
 type Shown = Lane & { tile: Tile; name: string };
 
-const who = ({ column, name }: Shown) => (column ? environmentTitle(column.profile || column.environment) : name);
+const who = (lab: Lab, { column, name }: Shown) => (column ? titleOf(lab, column.profile || column.environment) : name);
 const what = ({ row, running, state }: Shown) => row?.title ?? (running ? readable(scenario(running)) : state === "waiting" ? "Waiting for its turn" : "Ready");
 
-function lineOf({ running, run, state, column }: Shown): string {
+function lineOf(lab: Lab, { running, run, state, column }: Shown): string {
   if (running) return runningLine(running);
   if (run && isProblem(state)) return explain(run).line;
-  return column ? columnTitle(column) : "";
+  return column ? columnTitle(lab, column) : "";
 }
 
 function pastOf({ running, run, state }: Shown, limit: number): (Picture & { label: string; bad?: boolean })[] {
@@ -120,19 +121,19 @@ export function LabCanvas({ lab, rows, columns, open, onOpen, bar }: {
     }
     items.push({ id: serial, x, y: 0, ...CARD, content: (
       <article className={clsx("relative h-full overflow-hidden rounded-xl border bg-surface text-[12px]", row && open?.id === row.id ? "border-accent" : "border-line")}>
-        <button type="button" aria-label={`${who(lane)} on ${lane.name}, ${what(lane)}`} title={run ? "See this result" : undefined}
+        <button type="button" aria-label={`${who(lab, lane)} on ${lane.name}, ${what(lane)}`} title={run ? "See this result" : undefined}
           onClick={() => {
             look(run && row || focused ? null : serial);
             if (run && row) onOpen(row.id, column);
           }} className="focus-ring flex h-full w-full cursor-[inherit] flex-col text-left">
           <span className="w-full px-3 pb-2.5 pr-16 pt-3">
-            <span className="block truncate text-[13px] font-semibold text-txt">{who(lane)}</span>
-            <span className="block truncate text-muted">{who(lane) === lane.name ? serial : lane.name}</span>
+            <span className="block truncate text-[13px] font-semibold text-txt">{who(lab, lane)}</span>
+            <span className="block truncate text-muted">{who(lab, lane) === lane.name ? serial : lane.name}</span>
           </span>
           <Screen tile={tile} now={now} mode={live ? "video" : "snapshots"} report={report} />
           <span className="flex w-full flex-col items-start gap-1 px-3 py-2.5">
             <span className="flex w-full items-center justify-between gap-2"><span className="truncate text-[13px] font-medium text-txt">{what(lane)}</span>{(running || run) && <StatePill state={state} />}</span>
-            <span className="line-clamp-2 w-full break-words text-muted">{lineOf(lane)}</span>
+            <span className="line-clamp-2 w-full break-words text-muted">{lineOf(lab, lane)}</span>
           </span>
         </button>
         <span data-fixed className="absolute right-1.5 top-1.5 flex">
@@ -165,6 +166,10 @@ export function LabCanvas({ lab, rows, columns, open, onOpen, bar }: {
           <CanvasBoard key={shown.map((l) => l.serial).join()} focused={Boolean(focused)} items={items} links={links} onHidden={setHidden} />
           {focused && <DeviceInspector key={focused.tile.since + focused.serial} tile={focused.tile} now={now} retry={() => retryVideo(focused.serial)} reattach={reattach(focused.tile)} />}
         </div>
+      ) : labBusy(lab) && !available.length ? (
+        <div role="status" className="flex flex-1 flex-col items-center justify-center">
+          <EmptyState icon={<MonitorSmartphone size={18} />} title={preparing(lab)} hint="Your tests appear here as soon as it is ready" />
+        </div>
       ) : devices.isPending ? <div className="flex-1" /> : (
         <div className="flex flex-1 flex-col items-center justify-center">
           <EmptyState icon={<MonitorSmartphone size={18} />} title={available.length ? "No devices on the canvas" : "No emulator is running"} hint={available.length ? "Add one to watch it here" : "Start one to watch your tests here"} />
@@ -179,7 +184,7 @@ export function LabLive({ lab, rows, columns }: { lab: Lab; rows: Row[]; columns
   const none = useMemo(() => [], []);
   const { lanes, now, report } = useLanes(lab, rows, columns, null, null, none, none);
   const live = lanes.filter((l) => l.running);
-  const phase = activeRuns(lab)[0]?.phase ?? "Getting the devices ready";
+  const phase = activeRuns(lab)[0]?.phase ?? preparing(lab);
   return (
     <section aria-label="Running now" className="panel anim-slide-in-right flex w-[430px] shrink-0 flex-col text-[12px]">
       <header className="flex h-[51px] shrink-0 items-center gap-2.5 border-b border-line px-4">
@@ -192,8 +197,8 @@ export function LabLive({ lab, rows, columns }: { lab: Lab; rows: Row[]; columns
             <div className="flex h-[300px] overflow-hidden rounded-[8px]"><Screen tile={lane.tile} now={now} mode="snapshots" report={report} /></div>
             <div className="min-w-0">
               <p className="truncate text-[13px] font-medium text-txt">{what(lane)}</p>
-              <p className="truncate text-txt">{lineOf(lane)}</p>
-              <p className="mt-1.5 truncate text-muted">{who(lane)}</p>
+              <p className="truncate text-txt">{lineOf(lab, lane)}</p>
+              <p className="mt-1.5 truncate text-muted">{who(lab, lane)}</p>
               <p className="truncate text-muted">{lane.name}</p>
             </div>
           </div>

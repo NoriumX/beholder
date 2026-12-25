@@ -1,5 +1,5 @@
 import type { AvdInfo } from "../../store/types";
-import { isProblem, runsItem, sameColumn, subject, type CellState, type Row } from "./combos";
+import { isProblem, joined, readable, runsItem, sameColumn, subject, type CellState, type Row } from "./combos";
 import { activeRuns } from "./summary";
 import type { Lab, LabColumn, LabRun, LabRunning } from "./types";
 
@@ -65,6 +65,11 @@ export function laneOf(lab: Lab, rows: Row[], serial: string, column?: LabColumn
   const row = known.find((r) => r.id === open) ?? known.find((r) => isProblem(cellOf(r)!.state)) ?? known[0];
   const cell = row && cellOf(row);
   return { serial, column, row, state: cell?.state ?? "untested", run: cell?.run ?? null };
+}
+
+export function preparing(lab: Lab): string {
+  const starting = lab.queue && !lab.queue.done ? lab.queue.columns.filter((c) => c.state === "starting" && c.avd) : [];
+  return starting.length ? `Starting ${joined(starting.map((c) => readable(c.avd!)))}` : "Getting the devices ready";
 }
 
 export function runningLine(run: LabRunning): string {

@@ -93,7 +93,7 @@ export function SuiteDevices({ lab, suite, plan, runnable, onOpen }: {
         <p className="border-t border-line px-3.5 py-5 text-center text-[12px] text-muted">No devices online. Add an emulator or connect a device and refresh.</p>
       )}
       {rows.length > 0 && (
-        <DeviceList devices={rows} suites={lab.suites ?? []} suite={suite.file} pending={pending}
+        <DeviceList lab={lab} devices={rows} suites={lab.suites ?? []} suite={suite.file} pending={pending}
           choose={plan.choose} onOpen={onOpen} onStop={plan.stopRuns} stopping={plan.stopping} />
       )}
       {(launchFailed || message) && (

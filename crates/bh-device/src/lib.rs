@@ -14,7 +14,7 @@ pub use avd::{
     accept_licenses, create_avd_with_stdin, duplicate_avd, enrich_avds_from_config, find_aapt,
     launch_emulator_detached, parse_avdmanager_list, parse_badging_package, parse_device_profiles,
     parse_sdkmanager_images, parse_sdkmanager_images_for, read_apk_package, AvdManager,
-    FakeSdkRunner, RealSdkRunner, SdkTool, SdkToolRunner,
+    EmulatorLaunch, FakeSdkRunner, RealSdkRunner, SdkTool, SdkToolRunner,
 };
 pub use checkpoint::{drop_checkpoint, load_checkpoint, save_checkpoint};
 pub use doctor::{

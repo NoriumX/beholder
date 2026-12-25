@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ChartNoAxesCombined, Copy, ExternalLink, FileText, FlaskConical, FolderOpen, Layers, LogIn, Play, Plus, Search, ShieldX, Square, Trash2, Wand2, Waypoints } from "lucide-react";
+import { ChartNoAxesCombined, Copy, ExternalLink, FileText, FlaskConical, FolderOpen, Layers, LayoutDashboard, LogIn, Play, Plus, Search, ShieldX, Square, Trash2, Wand2, Waypoints } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 import { Input } from "../../components/ui/Input";
@@ -54,6 +54,7 @@ import {
   overallState,
   seconds,
   requestFailed,
+  resultsIn,
   stepNumber,
   testName,
   visibleSteps,
@@ -63,7 +64,7 @@ import {
   when,
   type RowState,
 } from "./summary";
-import type { Lab, LabEnvironment, LabMatrix, LabRow, LabRun, LabRunOptions, LabRunning, LabStep, LabTest } from "./types";
+import type { Lab, LabEnvironment, LabMatrix, LabRow, LabRun, LabRunOptions, LabRunning, LabStep, LabSuite, LabTest } from "./types";
 
 const STATE_DOT: Record<RowState, string> = {
   pass: "bg-ok",
@@ -525,11 +526,11 @@ function TestPanel({
         subtitle={
           <>
             {suiteEnv ? (
-              <span className={clsx("shrink-0", !env && "text-danger")}>{env ? `Runs in ${environmentTitle(env.file)}, set by its suite` : `${suiteEnv} does not exist`}</span>
+              <span className={clsx("shrink-0", !env && "text-danger")}>{env ? `Runs in ${environmentTitle(env)}, set by its suite` : `${suiteEnv} does not exist`}</span>
             ) : (
               <RunInPicker environments={lab.environments ?? []} value={env} />
             )}
-            <span className="truncate">{serial ? `on ${serial}` : "no device picked in the top bar"}{app ? ` · ${app}` : ""}</span>
+            <span className="truncate">{serial ? `on ${serial}` : "no device connected"}{app ? ` · ${app}` : ""}</span>
           </>
         }
       >
@@ -607,7 +608,7 @@ function TestPanel({
         )}
       </div>
 
-      {running?.error && (running.test === test.path || (matrix && running.matrix === matrix.file)) && <ErrorBox className="mb-4" message={running.error} />}
+      {running?.error && (running.environment ?? "") === (suiteEnv ?? env?.file ?? "") && (running.test === test.path || (matrix && running.matrix === matrix.file)) && <ErrorBox className="mb-4" message={running.error} />}
 
       {empty && <RecordCard dir={lab.dir} test={test.path} env={env} />}
 
@@ -678,7 +679,7 @@ export function LabView() {
   const lab = useLab(true);
   const serial = useTraffic((s) => s.targetSerial);
   const impact = useTraffic((s) => s.uiConfig?.lab?.impact);
-  const [selection, setSelection] = useState<Selection>({ kind: "overview" });
+  const [selection, setSelection] = useState<Selection>(null);
   const [search, setSearch] = useState("");
   const [newModule, setNewModule] = useState(false);
   const [overview, setOverview] = useState<OverviewState>({});
@@ -753,22 +754,24 @@ export function LabView() {
     : selection == null ? (suites.find((x) => x.file === activeSuite) ?? suites[0]) : undefined;
   const environment = selection?.kind === "environment" ? environments.find((e) => e.file === selection.id) : undefined;
   const signIns = new Set(environments.map((e) => e.sign_in).filter((x): x is string => Boolean(x)));
-  const matrices = new Map(data.matrices.map((m) => [m.test, m]));
-  const filtered = data.tests.filter((t) => {
+  const runEnv = environments.find((e) => e.file === runEnvFile) ?? (runEnvFile === "" ? undefined : environments[0]);
+  const inSuite = (x: LabSuite) => resultsIn(data, () => x.environment ?? runEnv?.file ?? "");
+  const shown = resultsIn(data, (path) => suiteEnvironment(suites, path) ?? runEnv?.file ?? "");
+  const matrices = new Map(shown.matrices.map((m) => [m.test, m]));
+  const filtered = shown.tests.filter((t) => {
     const matrix = matrices.get(t.path);
     return !signIns.has(t.path) && matchesTest(t, matrix, search) && (filter === "all" || overallState(t, pickRun(data, matrix?.file, t.path), matrix) === filter);
   });
   const test =
     selection?.kind === "test"
-      ? data.tests.find((t) => t.path === selection.id)
+      ? shown.tests.find((t) => t.path === selection.id)
       : selection == null && !suite
-        ? (data.tests.find((t) => !signIns.has(t.path)) ?? data.tests[0])
+        ? (shown.tests.find((t) => !signIns.has(t.path)) ?? shown.tests[0])
         : undefined;
   const clear = () => setSelection(null);
-  const runEnv = environments.find((e) => e.file === runEnvFile) ?? (runEnvFile === "" ? undefined : environments[0]);
   const openScenario = (scenario: string) => {
     const path = data.matrices.find((m) => m.file === scenario)?.test ?? scenario;
-    const inFolder = directTests(data.tests, path.replace(/\/$/, ""));
+    const inFolder = directTests(shown.tests, path.replace(/\/$/, ""));
     setSelection({ kind: "test", id: (inFolder.find((t) => t.last && !t.last.ok) ?? inFolder[0])?.path ?? path });
   };
   const suiteEnv = suite?.environment ? environments.find((e) => e.file === suite.environment) : runEnv;
@@ -792,7 +795,6 @@ export function LabView() {
   return (
     <div className="flex h-full min-h-0">
       {!compose && <aside className="w-[260px] shrink-0 overflow-auto border-r border-line px-3 py-4">
-        <Button icon={FlaskConical} className="mb-2 w-full" onClick={home}>Lab overview</Button>
         <SectionTitle>Lab folder</SectionTitle>
         <FolderCard dir={data.dir} />
         <button type="button" onClick={showSetup} className="focus-ring mt-1 flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[12px] text-muted hover:bg-surface-2">
@@ -820,7 +822,7 @@ export function LabView() {
         </SectionTitle>
         {suites.length === 0 && <p className="px-2.5 py-1 text-[12px] text-muted">A suite runs several tests in order.</p>}
         {suites.map((x) => {
-          const sum = suiteSummary(data, x);
+          const sum = suiteSummary(inSuite(x), x);
           return (
             <button
               key={x.file}
@@ -840,6 +842,7 @@ export function LabView() {
         })}
 
         <SectionTitle onAdd={() => setNewModule(true)} addLabel="New module">Action catalog</SectionTitle>
+        <Button icon={LayoutDashboard} variant="subtle" className="mb-2 w-full text-accent" onClick={home}>Catalog overview</Button>
         {!modules.length && <button type="button" className="focus-ring w-full rounded-lg border border-dashed border-line p-2 text-left text-[12px] text-muted hover:bg-surface-2" onClick={() => setNewModule(true)}>Create a module to reuse actions across scenarios</button>}
         {modules.map((m) => (
           <button key={m.file} title={m.name} aria-current={catalog === m ? "page" : undefined}
@@ -870,7 +873,7 @@ export function LabView() {
               )}
             >
               <span className={clsx("h-[7px] w-[7px] shrink-0 rounded-full", missing ? "bg-warn" : "bg-ok")} aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate">{environmentTitle(e.file)}</span>
+              <span className="min-w-0 flex-1 truncate">{environmentTitle(e)}</span>
               <span className={clsx("text-[11px]", missing ? "text-warn" : "text-muted")}>{missing ? "secret missing" : active ? "running in" : ""}</span>
             </button>
           );
@@ -960,7 +963,7 @@ export function LabView() {
       {newModule && <NewModule modules={modules} onClose={() => setNewModule(false)} onCreated={(id) => { setNewModule(false); setSelection({ kind: "catalog", id }); }} />}
       {compose && selection?.kind === "compose" ? (
         <ScenarioAssistant key={compose.file} module={compose} serial={serial} busy={proposalBusy(data)}
-          templateId={selection.template} suggestion={selection.suggestion} backLabel="Back to Lab" onClose={home}
+          templateId={selection.template} suggestion={selection.suggestion} backLabel="Back to catalog" onClose={home}
           onSaved={(scenario) => {
             setOverview({ ...overview, dir: data.dir, file: compose.file, scenario, page: "canvas" });
             setSelection({ kind: "catalog", id: compose.file, scenario });
@@ -982,7 +985,7 @@ export function LabView() {
         <SuitePanel
           key={data.dir + suite.file}
           suite={suite}
-          lab={data}
+          lab={inSuite(suite)}
           env={suiteEnv}
           onOpen={openScenario}
           onEditEnvironment={() => editEnvironment(suiteEnv)}
@@ -1016,7 +1019,7 @@ export function LabView() {
         />
       ) : test ? (
         <TestPanel key={test.path} initialVariant={selection?.kind === "test" ? selection.variant : undefined}
-          matrixFile={selection?.kind === "test" ? selection.matrix : undefined} test={test} lab={data} env={testEnv} suiteEnv={testEnvFile} serial={serial} openDialog={setDialog} onDeleted={clear} onEditEnvironment={() => editEnvironment(testEnv)} />
+          matrixFile={selection?.kind === "test" ? selection.matrix : undefined} test={test} lab={shown} env={testEnv} suiteEnv={testEnvFile} serial={serial} openDialog={setDialog} onDeleted={clear} onEditEnvironment={() => editEnvironment(testEnv)} />
       ) : (
         <div className="min-w-0 flex-1 px-6 py-5">
           <RunBar runs={data.runs ?? []} />

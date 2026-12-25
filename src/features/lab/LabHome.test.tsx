@@ -2,7 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { labQueryKey } from "../../queries/lab";
+import { LabCanvas } from "./LabDevices";
 import { LabHome } from "./LabHome";
+import { LabView } from "./LabView";
 import { useLabSession } from "./setupStore";
 import type { Lab } from "./types";
 
@@ -15,15 +17,29 @@ const lab = {
   tests: [{ path: test, last: null }, { path: "shop/checkout/search.yaml", last: null }],
 } as unknown as Lab;
 
-function page(data: Lab = lab) {
+function page(data: Lab = lab, view = <LabHome />) {
   const client = new QueryClient();
   client.setQueryData(labQueryKey, data);
-  return renderToStaticMarkup(<QueryClientProvider client={client}><LabHome /></QueryClientProvider>);
+  return renderToStaticMarkup(<QueryClientProvider client={client}>{view}</QueryClientProvider>);
 }
 
 afterEach(() => useLabSession.setState({ library: false, pendingTest: null }));
 
 describe("the Lab screen", () => {
+  it("says on the canvas which emulator is starting, instead of asking you to start one", () => {
+    const canvas = (queue: Lab["queue"]) => page(lab, <LabCanvas lab={{ ...lab, queue }} rows={[]} columns={[]} open={null} onOpen={() => {}} bar={() => null} />);
+    const queue = { startedAt: 1, tests: [test], columns: [{ environment: qa, profile: "", avd: "Shop_Phone", state: "starting" as const, total: 1 }] };
+    expect(canvas(queue)).toContain("Starting Shop Phone");
+    expect(canvas({ ...queue, done: true })).not.toContain("Starting Shop Phone");
+  });
+
+  it("opens the Library on the tests, not on another Lab", () => {
+    const html = page(lab, <LabView />);
+    expect(html).toContain('aria-label="Search tests"');
+    expect(html).toMatch(/aria-current="page"[^>]*>.*?checkout/);
+    expect(html).not.toMatch(/Build your first scenario|<h1[^>]*>.*?Lab<\/h1>/);
+  });
+
   it("reads as one sentence with one main action", () => {
     const html = page();
     expect(html).toContain("What do you want to test? Checkout");

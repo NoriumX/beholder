@@ -6,7 +6,7 @@
 
 ## Review a proposed scenario
 
-Choose a module in **Lab → Start**. Use **Discover scenarios** to find uncovered paths, or ask a [connected MCP agent](./agent-bridge#discover-missing-scenarios) to propose one. Open **Agent review → Review proposal**, check the path and expected results on the canvas, then choose the devices and verify the services. A saved proposal starts untested.
+Choose a module in **Lab → Library → Catalog overview**. Use **Discover scenarios** to find uncovered paths, or ask a [connected MCP agent](./agent-bridge#discover-missing-scenarios) to propose one. Open **Agent review → Review proposal**, check the path and expected results on the canvas, then choose the devices and verify the services. A saved proposal starts untested.
 
 ![Lab Start with three saved scenarios and a queued cart proposal](./lab-validation/agent-review.png)
 

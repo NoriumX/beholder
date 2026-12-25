@@ -28,6 +28,8 @@ function overview(catalog: Lab["catalog"] = [], state: OverviewState = {}) {
 it("guides an empty lab to its first module without inventing activity", () => {
   const html = overview();
   expect(html).toContain("Build your first scenario");
+  expect(html).toMatch(/<h1[^>]*>.*Action catalog<\/h1>/);
+  expect(html).toContain("Back to Library");
   expect(html).not.toMatch(/NaN|Use as template|Business checks passed/);
 });
 

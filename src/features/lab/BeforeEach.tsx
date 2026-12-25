@@ -33,7 +33,7 @@ export function RunInPicker({ environments, value }: { environments: LabEnvironm
       >
         {environments.map((e) => (
           <option key={e.file} value={e.file}>
-            {environmentTitle(e.file)}
+            {environmentTitle(e)}
           </option>
         ))}
         <option value="">Without environment</option>
@@ -48,7 +48,7 @@ export function BeforeEachTest({ env, onEdit, last = "This test" }: { env?: LabE
     <section className="mb-4 rounded-[10px] bg-surface ring-1 ring-line">
       <header className="flex items-baseline gap-2 border-b border-line px-3.5 py-2.5">
         <h2 className="text-[13px] font-semibold">Before the tests</h2>
-        <span className="min-w-0 flex-1 truncate text-[12px] text-muted">{env ? `set by ${environmentTitle(env.file)}` : "no environment"}</span>
+        <span className="min-w-0 flex-1 truncate text-[12px] text-muted">{env ? `set by ${environmentTitle(env)}` : "no environment"}</span>
         {env && (
           <Button size="sm" onClick={onEdit}>
             Edit environment

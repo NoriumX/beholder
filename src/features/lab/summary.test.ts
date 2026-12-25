@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { directTests, scenarioMs, activeRuns, isBusyOn, pickRun, failedStep, failingRows, matchesTest, overallState, requestFailed, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues, verdict } from "./summary";
+import { directTests, scenarioMs, activeRuns, isBusyOn, pickRun, failedStep, failingRows, matchesTest, overallState, requestFailed, resultsIn, stepNumber, visibleSteps, groupTests, lastRunOf, matrixName, matrixStats, nextRowName, resultText, rowState, testLabel, testState, usedValues, valueGroups, valueName, valueSteps, variantChanges, variantValues, verdict } from "./summary";
 import type { LabMatrix, LabRow, LabRun, LabRunning, LabTestValue } from "./types";
 
 const run = (ok: boolean, durationMs: number): LabRun => ({ ok, passed: 1, failed: ok ? 0 : 1, errored: 0, skipped: 0, startedAt: 0, durationMs });
@@ -33,6 +33,16 @@ describe("lab summary", () => {
     expect(failingRows(mixed, active)).toEqual([]);
     expect(overallState(test, null, { ...matrix, rows: matrix.rows!.slice(2) })).toBe("never");
     expect(overallState(test, null)).toBe("pass");
+  });
+
+  it("keeps the newest result of one environment for each test and variant", () => {
+    const at = (environment: string, profile: string, startedAt: number) => ({ environment, profile, last: { ...run(true, 1), startedAt } });
+    const item = { last: at("b", "", 9).last, results: [at("a", "", 1), at("a", "seller", 3), at("b", "", 9)] };
+    const lab = { dir: "lab", problems: [], running: null, tests: [{ path: "t.yaml", ...item }, { path: "u.yaml", ...item }],
+      matrices: [{ ...matrix, rows: [{ name: "a", ...item }, { name: "b", last: item.last }] }] };
+    const shown = resultsIn(lab, (test) => (test === "t.yaml" ? "a" : "c"));
+    expect(shown.tests.map((t) => t.last?.startedAt)).toEqual([3, undefined]);
+    expect(shown.matrices[0].rows?.map((r) => r.last?.startedAt)).toEqual([3, undefined]);
   });
 
   it("reads row states from their last run", () => {

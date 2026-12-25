@@ -207,7 +207,7 @@ function DetailsCard({ env, save }: { env: LabEnvironment; save: (next: LabEnvir
         <Input label="Country" defaultValue={vars.country ?? ""} onBlur={(e) => e.target.value !== (vars.country ?? "") && commit({ vars: { ...vars, country: e.target.value } })} />
         <Input label="Role" defaultValue={env.role ?? ""} onBlur={(e) => e.target.value !== (env.role ?? "") && commit({ role: e.target.value })} />
         <Select label="Emulator to start" value={env.avd ?? ""} onChange={(e) => commit({ avd: e.target.value || undefined })}>
-          <option value="">The device in the top bar</option>
+          <option value="">Any that is connected</option>
           {avds.map((a) => (
             <option key={a.name} value={a.name}>
               {a.name.replace(/_/g, " ")}
@@ -246,7 +246,7 @@ export function EnvironmentPanel({
       {runBar}
       <div className="mb-4 flex items-start gap-4">
         <div className="min-w-0">
-          <h1 className="text-[22px] font-semibold tracking-tight">{environmentTitle(env.file)}</h1>
+          <h1 className="text-[22px] font-semibold tracking-tight">{environmentTitle(env)}</h1>
           <p className="mt-1 truncate text-[12px] text-muted">{subtitle}</p>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1.5">

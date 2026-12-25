@@ -38,6 +38,7 @@ describe("LabSetup", () => {
     for (const title of ["Device", "Argent", "Lab folder", "Environment", "Services", "Test account", "Sign-in test"]) {
       expect(html).toContain(title);
     }
-    expect(html).toContain("Pick a device or start an emulator in the top bar");
+    expect(html).toContain("Start one in Emulators or connect a phone");
+    expect(html).not.toContain("top bar");
   });
 });

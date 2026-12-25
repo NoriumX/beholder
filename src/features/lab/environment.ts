@@ -1,4 +1,4 @@
-import type { LabEnvironment, LabGuardRequest, LabMatrix, LabRunOptions, LabSuite } from "./types";
+import type { Lab, LabEnvironment, LabGuardRequest, LabMatrix, LabRunOptions, LabSuite } from "./types";
 
 export const PERMISSIONS: { id: string; label: string }[] = [
   { id: "android.permission.ACCESS_FINE_LOCATION", label: "Precise location" },
@@ -12,12 +12,29 @@ export function environmentName(file: string): string {
   return file.replace(/^(environments|profiles|plans)\//, "").replace(/\.toml$/, "");
 }
 
-export function environmentTitle(file: string): string {
+const SHORT_WORDS = new Set(["a", "all", "and", "for", "in", "new", "no", "not", "of", "old", "on", "the", "to"]);
+
+export function fileTitle(file: string): string {
   return environmentName(file)
     .split(/[-_]/)
     .filter(Boolean)
-    .map((w) => (w.length <= 3 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
+    .map((w) => (w.length <= 3 && !SHORT_WORDS.has(w.toLowerCase()) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
     .join(" ");
+}
+
+export function environmentTitle({ file, name }: { file: string; name?: string }): string {
+  return name || fileTitle(file);
+}
+
+export function named<T extends { file: string; name?: string }>(value: T, title: string): T {
+  const name = title.trim();
+  return { ...value, name: name === fileTitle(value.file) ? undefined : name };
+}
+
+export type Named = Partial<Pick<Lab, "environments" | "profiles">>;
+
+export function titleOf(lab: Named, file: string): string {
+  return environmentTitle([...(lab.environments ?? []), ...(lab.profiles ?? [])].find((x) => x.file === file) ?? { file });
 }
 
 export function belongsTo(matrix: LabMatrix, env: LabEnvironment): boolean {
@@ -95,10 +112,31 @@ export function recordPrompt(dir: string, test: string, env?: LabEnvironment): s
   return `Use Argent to record the e2e test ${test} in ${dir} on the running Android emulator: walk the flow${app} once while recording, check each screen as it appears, and save it to that file.${signIn}`;
 }
 
-export type Answers = "server" | "mocks" | "local";
+export function withMocks(env: LabEnvironment, on: boolean, groups: string[]): LabEnvironment {
+  return { ...env, mocks: on ? (groups[0] ?? "") : undefined };
+}
 
-export function answers(env: LabEnvironment): Answers {
-  return env.mocks ? "mocks" : env.routes?.length ? "local" : "server";
+export function withServices(env: LabEnvironment, on: boolean, services: string[]): LabEnvironment {
+  return { ...env, routes: on ? (services.length === 1 ? services : []) : undefined };
+}
+
+export function whoAnswers(env: LabEnvironment): string {
+  const [mocks, local] = [env.mocks !== undefined, env.routes !== undefined];
+  if (!mocks && !local) return "Every request goes to the real server.";
+  const first = mocks && local ? "Your mocks answer first, then the local service." : mocks ? "Your mocks answer first." : "The local service answers first.";
+  return `${first} Everything else goes to the real server.`;
+}
+
+export function nameProblem(title: string, file: string | undefined, all: { file: string; name?: string }[] = []): string | undefined {
+  const name = title.trim().toLowerCase();
+  if (!name) return "Give it a name";
+  if (all.some((x) => x.file !== file && environmentTitle(x).toLowerCase() === name)) return "That name is already used";
+}
+
+export function missingFrom(env: LabEnvironment): string | undefined {
+  if (!env.app) return "Add the app package";
+  if (env.mocks === "") return "Choose a group of mocks";
+  if (env.routes?.length === 0) return "Choose a service";
 }
 
 const WRITES: LabGuardRequest[] = [
@@ -119,6 +157,13 @@ export function refuses(env: LabEnvironment): string {
   return rules.length > 3 ? `${rules.slice(0, 3).join(", ")} and ${rules.length - 3} more` : rules.join(", ");
 }
 
+export function ordersRule(env: LabEnvironment): string {
+  if (!protects(env)) return "A test can send real orders";
+  const [mocks, local] = [env.mocks !== undefined, env.routes !== undefined];
+  const first = mocks && local ? ", unless your mocks or the local service answer first" : mocks ? ", unless your mocks answer first" : local ? ", unless the local service answers first" : "";
+  return `Refuses ${refuses(env)}${first}`;
+}
+
 export function withProtection(env: LabEnvironment, on: boolean): LabEnvironment {
   const rules = env.guard?.requests ?? [];
   const requests = rules.some(stopsOrders) ? rules : [...rules, ...WRITES.filter((w) => !rules.some((r) => !r.host && r.method === w.method && r.path === w.path))];
@@ -126,6 +171,6 @@ export function withProtection(env: LabEnvironment, on: boolean): LabEnvironment
 }
 
 export function newEnvironment(app: string, base?: LabEnvironment): LabEnvironment {
-  const start = base ? { ...base, role: undefined, mocks: undefined, routes: undefined, secrets: base.secrets?.filter(isSecretName) } : { sync_clock: true };
+  const start = base ? { ...base, name: undefined, role: undefined, mocks: undefined, routes: undefined, secrets: base.secrets?.filter(isSecretName) } : { sync_clock: true };
   return withProtection({ ...start, file: "", app, capture: true }, true);
 }

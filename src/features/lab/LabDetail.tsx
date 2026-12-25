@@ -10,6 +10,7 @@ import type { HttpExchange } from "../../store/types";
 import { textMismatch } from "../canvas/canvas";
 import { useMockEditor } from "../mocks/store";
 import { columnTitle, expected, explain, isProblem, mainSteps, picture, pictures, readable, sameColumn, stepLine, subject, type Row } from "./combos";
+import type { Named } from "./environment";
 import { RequestLine, Shot, STATE_LABEL, StatePill } from "./LabPieces";
 import { requestFailed, seconds, when } from "./summary";
 import { useLabSession } from "./setupStore";
@@ -69,7 +70,7 @@ function Steps({ run }: { run: LabRun }) {
   if (!steps.length) return null;
   return (
     <div>
-      <p className={heading}>Steps</p>
+      <p className={heading}>{run.signIn ? "Sign-in steps" : "Steps"}</p>
       <ol className="overflow-hidden rounded-[10px] border border-line">
         {steps.map((step) => {
           const failed = step.status === "fail" || step.status === "error";
@@ -95,7 +96,7 @@ function Steps({ run }: { run: LabRun }) {
   );
 }
 
-export function LabDetail({ row, column, busy, onClose, onRun }: { row: Row; column?: LabColumn; busy: boolean; onClose: () => void; onRun: () => void }) {
+export function LabDetail({ lab, row, column, busy, onClose, onRun }: { lab: Named; row: Row; column?: LabColumn; busy: boolean; onClose: () => void; onRun: () => void }) {
   const results = row.cells.flatMap((cell) => cell.results.flatMap((result) => (result.run ? [{ ...result, run: result.run, column: cell.column }] : [])));
   const first = results.findIndex((r) => (!column || sameColumn(r.column, column)) && isProblem(r.state));
   const start = first >= 0 ? first : Math.max(0, results.findIndex((r) => !column || sameColumn(r.column, column)));
@@ -119,7 +120,7 @@ export function LabDetail({ row, column, busy, onClose, onRun }: { row: Row; col
         {results.length > 1 && (
           <Select aria-label="Result" value={chosen ?? start} onChange={(e) => setChosen(Number(e.target.value))}>
             {results.map((r, i) => (
-              <option key={i} value={i}>{[`${STATE_LABEL[r.state]}: ${columnTitle(r.column)}`, r.variant && readable(r.variant)].filter(Boolean).join(", ")}</option>
+              <option key={i} value={i}>{[`${STATE_LABEL[r.state]}: ${columnTitle(lab, r.column)}`, r.variant && readable(r.variant)].filter(Boolean).join(", ")}</option>
             ))}
           </Select>
         )}
@@ -150,7 +151,7 @@ export function LabDetail({ row, column, busy, onClose, onRun }: { row: Row; col
         )}
         {run && <Steps run={run} />}
         <div className="flex items-center gap-2 text-muted">
-          <span className="min-w-0 flex-1 truncate">{run ? `Ran ${when(run.startedAt)}${run.device ? ` on ${run.device}` : ""}` : ""}</span>
+          <span className="min-w-0 flex-1 truncate">{run?.durationMs ? `Ran ${when(run.startedAt)}${run.device ? ` on ${run.device}` : ""}` : ""}</span>
           <Button onClick={() => openLibrary(row.matrix?.test ?? row.id)}>Open in Library</Button>
         </div>
       </div>

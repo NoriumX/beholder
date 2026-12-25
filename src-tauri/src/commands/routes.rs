@@ -2,7 +2,7 @@ use bh_routes::discovery::{RouteConfigError, RouteFilesUpdate};
 use crate::state::AppState;
 use tauri::{Emitter, Manager, State};
 
-fn configured_route_files(app: &tauri::AppHandle) -> Result<Vec<String>, String> {
+pub(super) fn configured_route_files(app: &tauri::AppHandle) -> Result<Vec<String>, String> {
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
     bh_config::load(&dir)
         .map(|c| c.routes.files)

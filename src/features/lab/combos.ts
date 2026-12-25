@@ -1,5 +1,5 @@
 import { textMismatch } from "../canvas/canvas";
-import { environmentTitle, protects } from "./environment";
+import { protects, titleOf, type Named } from "./environment";
 import { activeRuns, directTests, failedStep, lastVerdict, matrixName, requestFailed, suiteName, testName, visibleSteps, type Verdict } from "./summary";
 import type { Lab, LabColumn, LabColumnResult, LabEnvironment, LabMatrix, LabPlan, LabProfile, LabRun, LabRunning, LabStep } from "./types";
 
@@ -60,12 +60,12 @@ export function planTitle(file: string): string {
   return readable(file.replace(/^plans\/|\.toml$/g, ""));
 }
 
-export function columnTitle({ environment, profile }: LabColumn): string {
-  return [environment ? environmentTitle(environment) : "No environment", profile && environmentTitle(profile)].filter(Boolean).join(", ");
+export function columnTitle(lab: Named, { environment, profile }: LabColumn): string {
+  return [environment ? titleOf(lab, environment) : "No environment", profile && titleOf(lab, profile)].filter(Boolean).join(", ");
 }
 
 export function environmentHint(env: LabEnvironment): string {
-  const server = env.mocks ? `mocks “${env.mocks}”` : env.routes?.length ? "local service" : "real server";
+  const server = joined([...(env.mocks ? [`mocks “${env.mocks}”`] : []), ...(env.routes?.length ? ["local service"] : [])]) || "real server";
   const build = env.apk ? (env.apk.split("/").pop() ?? env.apk).replace(/\.apk$/, "") : env.app;
   const open = protects(env) ? "" : ", real orders allowed";
   return `${build}, ${server}, ${env.clear_data ? "clean app" : "keeps the session"}${open}`;
@@ -116,7 +116,7 @@ export function savedPick(lab: Lab, plan: LabPlan): { pick: Picked; gone: string
   const all = { tests: plan.tests, environments: plan.environments ?? [], profiles: plan.profiles ?? [] };
   const pick = validPick(lab, all);
   const lost = (key: keyof Picked) => all[key].filter((file) => !pick[key].includes(file));
-  return { pick, gone: [...lost("tests").map(suiteTitle), ...[...lost("environments"), ...lost("profiles")].map(environmentTitle)] };
+  return { pick, gone: [...lost("tests").map(suiteTitle), ...[...lost("environments"), ...lost("profiles")].map((file) => titleOf(lab, file))] };
 }
 
 const sameFiles = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
@@ -148,7 +148,7 @@ export function sameColumn(a: LabColumn | null | undefined, b: LabColumn): boole
 }
 
 function queued(lab: Lab): Set<string> {
-  const tests = lab.queue && !lab.queue.done ? lab.queue.tests : [];
+  const tests = lab.queue?.tests ?? [];
   return new Set(tests.flatMap((t) => (t.startsWith("suites/") ? suiteItems(lab, t) : itemsIn(lab, t))).map((item) => item.id));
 }
 
@@ -159,12 +159,21 @@ export function runsItem(run: LabRunning, item: Item): boolean {
   return item.matrix ? run.matrix === item.id : !run.matrix && run.test === item.id;
 }
 
-const madeOn = (run: LabRun) => run.runContext ?? run.runContexts?.[0]?.runContext;
+function neverRan(lab: Lab, column: LabColumn): LabRun | null {
+  const turn = lab.queue?.columns.find((c) => sameColumn(c, column));
+  const reason = turn && (turn.error || (turn.state !== "done" && lab.queue?.error));
+  if (!reason) return null;
+  return {
+    ok: false, passed: 0, failed: 0, errored: 1, skipped: 0, failureClass: "setup", startedAt: lab.queue!.startedAt, durationMs: 0,
+    steps: [{ index: 0, kind: "prepare", target: "before the test", status: "error", reason }],
+  };
+}
 
-function cellOf(lab: Lab, item: Item, column: LabColumn, waiting: Set<string>): Cell {
-  const fromLibrary = (run: LabRun | null | undefined) => (run && !column.profile && !madeOn(run)?.profile && madeOn(run)?.environment === column.environment ? run : null);
-  const found: Result[] = item.holders.map(({ name, last, results }) => {
-    const run = results?.find((r) => sameColumn(r, column))?.last ?? fromLibrary(last);
+function cellOf(lab: Lab, item: Item, column: LabColumn, asked: Set<string>): Cell {
+  const missed = asked.has(item.id) ? neverRan(lab, column) : null;
+  const found: Result[] = item.holders.map(({ name, results }) => {
+    const known = results?.find((r) => sameColumn(r, column))?.last ?? null;
+    const run = missed && (!known || known.startedAt < missed.startedAt) ? missed : known;
     return { variant: item.matrix && item.holders.length > 1 ? name : undefined, run, state: lastVerdict(run) };
   });
   const state = worst(found.map((f) => f.state));
@@ -173,14 +182,14 @@ function cellOf(lab: Lab, item: Item, column: LabColumn, waiting: Set<string>): 
   if (activeRuns(lab).some((r) => (r.column ? sameColumn(r.column, column) : !column.profile && r.environment === column.environment) && runsItem(r, item))) return { ...cell, state: "running" };
   const turn = lab.queue?.columns.find((c) => sameColumn(c, column));
   const since = lab.queue?.startedAt ?? 0;
-  if (turn && turn.state !== "done" && waiting.has(item.id) && !found.every((f) => f.run && f.run.startedAt >= since)) return { ...cell, state: "waiting" };
+  if (turn && !lab.queue?.done && turn.state !== "done" && asked.has(item.id) && !found.every((f) => f.run && f.run.startedAt >= since)) return { ...cell, state: "waiting" };
   return { ...cell, state };
 }
 
 export function rowsOf(lab: Lab, items: Item[], columns: LabColumn[]): Row[] {
-  const waiting = queued(lab);
+  const asked = queued(lab);
   return items.map((item) => {
-    const cells = columns.map((column) => cellOf(lab, item, column, waiting));
+    const cells = columns.map((column) => cellOf(lab, item, column, asked));
     return { ...item, cells, state: worst(cells.map((c) => c.state)) };
   });
 }
@@ -237,7 +246,7 @@ export function explain(run: LabRun): Problem {
     : run.attempt?.status === "stopped" || run.steps?.some((s) => s.kind === "interrupted") ? "Stopped before it finished"
     : step ? reasonLine(step)
     : run.attempt?.error ?? (run.skipped ? "Skipped because an earlier test failed" : "Failed");
-  return { line, step, request };
+  return { line: run.signIn ? `Could not sign in: ${line}` : line, step, request };
 }
 
 export function happened(row: Row): string {
@@ -260,7 +269,7 @@ export interface Picture {
 }
 
 export function expected(row: Row, bad: LabRun, step: LabStep | null): Picture | undefined {
-  if (!step) return undefined;
+  if (!step || bad.signIn) return undefined;
   const good = row.holders.flatMap((h) => [h.last, ...(h.results ?? []).map((r) => r.last)])
     .filter((run): run is LabRun => Boolean(run) && run !== bad && lastVerdict(run) === "passed");
   return good.flatMap((run) => pictures(run).filter((s) => s.index >= step.index).slice(0, 1).map((s) => ({ path: picture(s)!, taken: run.startedAt })))[0];

@@ -3,7 +3,7 @@ import { ArrowUpRight, Smartphone, Square } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
 import { Select } from "../../components/ui/Select";
-import { environmentTitle } from "./environment";
+import { titleOf, type Named } from "./environment";
 import { seconds, suiteName, testName } from "./summary";
 import type { LabRunning, LabSuite } from "./types";
 
@@ -21,6 +21,7 @@ export interface DeviceRow {
 }
 
 interface Props {
+  lab: Named;
   devices: DeviceRow[];
   suites: LabSuite[];
   suite: string;
@@ -74,7 +75,7 @@ function Status({ device, onOpen }: { device: DeviceRow; onOpen: Props["onOpen"]
 
 const columns = "grid grid-cols-[minmax(0,30%)_minmax(0,25%)_minmax(0,1fr)] items-center gap-3 border-t border-line px-3.5";
 
-export function DeviceList({ devices, suites, suite, pending, choose, onOpen, onStop, stopping }: Props) {
+export function DeviceList({ lab, devices, suites, suite, pending, choose, onOpen, onStop, stopping }: Props) {
   return (
     <>
       <div className={clsx(columns, "bg-surface-2/50 py-1.5 text-[11px] font-medium text-muted")}>
@@ -104,10 +105,10 @@ export function DeviceList({ devices, suites, suite, pending, choose, onOpen, on
                         {suites.map((s) => <option key={s.file} value={s.file}>{suiteName(s.file)}</option>)}
                       </Select>
                     ) : <span className="block truncate">{suiteName(file)}</span>}
-                    {lane && <div className="mt-1 truncate text-[11px] text-muted">{lane.parts.length} {lane.parts.length === 1 ? "scenario" : "scenarios"}{lane.environment && ` · ${environmentTitle(lane.environment)}`}</div>}
+                    {lane && <div className="mt-1 truncate text-[11px] text-muted">{lane.parts.length} {lane.parts.length === 1 ? "scenario" : "scenarios"}{lane.environment && ` · ${titleOf(lab, lane.environment)}`}</div>}
                   </>
                 ) : (
-                  <span className="block truncate text-muted">{run?.suite ? suiteName(run.suite) : "—"}</span>
+                  <span className="block truncate text-muted">{run?.suite ? suiteName(run.suite) : "—"}{run?.environment && ` · ${titleOf(lab, run.environment)}`}</span>
                 )}
               </div>
               <div className="flex min-w-0 items-center gap-1">

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { columnsOf, columnTitle, expected, explain, fileName, happened, joined, OTHER, progress, rowsOf, runTests, samePick, savedPick, stepLine, suiteChoices, suiteItems, validPick, withTests } from "./combos";
+import { columnsOf, columnTitle, environmentHint, expected, explain, fileName, happened, joined, OTHER, progress, rowsOf, runTests, samePick, savedPick, stepLine, suiteChoices, suiteItems, validPick, withTests } from "./combos";
+import { resultText } from "./summary";
 import type { Lab, LabRun, LabStep } from "./types";
 
 const qa = "environments/shop-qa.toml";
@@ -14,13 +15,13 @@ const signIn = ".argent/e2e/auth/sign-in.yaml";
 const step = (index: number, more: Partial<LabStep> = {}): LabStep => ({ index, kind: "tap", target: `id=btn_${index}`, status: "pass", ...more });
 const run = (more: Partial<LabRun> = {}): LabRun => ({ ok: true, passed: 2, failed: 0, errored: 0, skipped: 0, startedAt: 100, durationMs: 1000, ...more });
 const bad = (more: Partial<LabRun> = {}) => run({ ok: false, failed: 1, ...more });
-const context = { environment: qa } as LabRun["runContext"];
 const on = (environment: string, profile: string, last: LabRun) => ({ environment, profile, last });
+const library = (last: LabRun) => ({ last, results: [on(qa, "", last)] });
 
 const lab: Lab = {
   dir: "lab", problems: [], running: null, runs: [], queue: null,
-  tests: [{ path: cart, last: run({ runContext: context }) }, { path: pay, last: null }, { path: loose, last: null }, { path: signIn, last: null }],
-  matrices: [{ file: "matrices/sizes.toml", test: loose, rows: [{ name: "small", last: run({ runContext: context }) }, { name: "big-one", last: bad({ runContexts: [{ test: loose, runContext: context! }] }) }] }],
+  tests: [{ path: cart, ...library(run()) }, { path: pay, last: null }, { path: loose, last: null }, { path: signIn, last: null }],
+  matrices: [{ file: "matrices/sizes.toml", test: loose, rows: [{ name: "small", ...library(run()) }, { name: "big-one", ...library(bad()) }] }],
   suites: [{ file: "suites/checkout.toml", scenarios: [".argent/e2e/checkout"] }],
   environments: [{ file: qa, app: "shop", sign_in: signIn }, { file: clean, app: "shop" }],
   profiles: [{ file: seller }, { file: manager }],
@@ -49,7 +50,7 @@ describe("choosing what to run", () => {
   it("crosses environments with profiles, or uses the environment alone", () => {
     expect(columnsOf({ tests: [], environments: [qa, clean], profiles: [seller, manager] })).toHaveLength(4);
     expect(alone).toEqual([{ environment: qa, profile: "" }]);
-    expect([columnTitle(both[0]), columnTitle(alone[0])]).toEqual(["Shop QA, Seller MX", "Shop QA"]);
+    expect([columnTitle(lab, both[0]), columnTitle(lab, alone[0])]).toEqual(["Shop QA, Seller MX", "Shop QA"]);
   });
 
   it("follows the environment a suite was made for until you choose another", () => {
@@ -59,6 +60,11 @@ describe("choosing what to run", () => {
     expect(withTests({ ...lab, suites }, pick, ["suites/b.toml"]).environments).toEqual([clean]);
     expect(withTests({ ...lab, suites }, pick, ["suites/a.toml", "suites/b.toml"]).environments).toEqual([qa]);
     expect(withTests({ ...lab, suites }, { ...pick, environments: [clean] }, ["suites/a.toml", OTHER]).environments).toEqual([clean]);
+  });
+
+  it("says everything that answers the app in an environment", () => {
+    const hint = (more: object) => environmentHint({ file: qa, app: "shop", ...more }).split(", ")[1];
+    expect([hint({}), hint({ routes: ["a"] }), hint({ routes: ["a"], mocks: "Late" })]).toEqual(["real server", "local service", "mocks “Late” and local service"]);
   });
 
   it("turns a name into a file name", () => {
@@ -94,6 +100,24 @@ describe("results per environment and profile", () => {
     expect(savedPick(lab, plan)).toEqual({ pick: { tests: plan.tests, environments: [qa], profiles: [] }, gone: ["Gone"] });
   });
 
+  it("does not keep an old pass when the device could not start this time", () => {
+    const error = "Pixel_8 closed while it was starting: no space";
+    const tests = [{ path: cart, last: null, results: [on(qa, seller, run({ startedAt: 10 })), on(qa, manager, run({ startedAt: 60 }))] }];
+    const queue = { startedAt: 50, tests: [cart], done: true, columns: both.map((c) => ({ ...c, state: "done" as const, total: 1, error })) };
+    const cells = (changed: Partial<NonNullable<Lab["queue"]>>) => rows({ tests, queue: { ...queue, ...changed } })[0].cells;
+    const [missed, ran] = cells({});
+    expect([missed.state, explain(missed.run!).line, ran.state]).toEqual(["blocked", `Could not start: ${error}`, "passed"]);
+    expect(cells({ tests: [pay] })[0].state).toBe("passed");
+    const columns = both.map((c) => ({ ...c, state: "waiting" as const, total: 1 }));
+    expect(cells({ columns, error: "No emulator is running" }).map((c) => c.state)).toEqual(["blocked", "passed"]);
+    expect(cells({ columns, stopped: true })[0].state).toBe("passed");
+  });
+
+  it("shows the name you gave to an environment or a profile", () => {
+    const renamed = { ...lab, environments: [{ file: qa, app: "shop", name: "Shop without stock" }, lab.environments![1]], profiles: [{ file: seller, name: "Ana" }] };
+    expect([columnTitle(renamed, both[0]), columnTitle(renamed, both[1])]).toEqual(["Shop without stock, Ana", "Shop without stock, Manager MX"]);
+  });
+
   it("names the variant that failed", () => {
     const [row] = rows({}, alone, OTHER);
     expect([row.state, row.cells[0].variant, happened(row)]).toEqual(["failed", "big-one", "Big one: Failed"]);
@@ -123,6 +147,12 @@ describe("what happened", () => {
     expect(explain(bad({ guard: ["POST /orders"] })).line).toBe("Blocked POST /orders");
   });
 
+  it("says when the app could not sign in, and what the sign-in was waiting for", () => {
+    const run = bad({ signIn: ".argent/e2e/sign-in.yaml", failureClass: "setup", steps: [step(1, { kind: "await", target: "visible id=home", status: "fail", reason: "no element matched id=home" })] });
+    expect(explain(run).line).toBe("Could not sign in: “home” never appeared");
+    expect(resultText(run)).toBe("Sign-in failed at step 1 of 1");
+  });
+
   it("points at the last request that failed before the problem, and its mock", () => {
     const steps = [
       step(1, { requests: ["GET /cart 200", "POST /pay 500"], mocks: { "POST /pay 500": "m1" } }),
@@ -139,6 +169,7 @@ describe("what happened", () => {
     const [row] = rows({ tests: [{ path: cart, last: wrong, results: [on(qa, seller, wrong), on(qa, manager, right)] }, ...lab.tests.slice(1)] });
     expect(expected(row, wrong, wrong.steps![0])?.path).toBe("/b.png");
     expect(expected({ ...row, holders: [{ last: wrong }] }, wrong, wrong.steps![0])).toBeUndefined();
+    expect(expected(row, { ...wrong, signIn }, wrong.steps![0])).toBeUndefined();
   });
 
   it("reads the steps as actions", () => {

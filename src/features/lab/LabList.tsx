@@ -1,7 +1,7 @@
 import { useState } from "react";
 import clsx from "clsx";
 import { Check, ChevronDown, ChevronRight, X } from "lucide-react";
-import { environmentTitle } from "./environment";
+import { titleOf, type Named } from "./environment";
 import { columnTitle, happened, isProblem, mainCell, type CellState, type Row } from "./combos";
 import { STATE_LABEL, StatePill } from "./LabPieces";
 import { seconds } from "./summary";
@@ -27,10 +27,11 @@ function CellMark({ state }: { state: CellState }) {
 
 function lasted(row: Row): string {
   const run = row.state === "running" || row.state === "waiting" ? null : mainCell(row)?.run;
-  return run ? seconds(run.durationMs) : "–";
+  return run?.durationMs ? seconds(run.durationMs) : "–";
 }
 
-export function LabList({ groups, columns, open, onOpen }: {
+export function LabList({ lab, groups, columns, open, onOpen }: {
+  lab: Named;
   groups: Group[];
   columns: LabColumn[];
   open: string | null;
@@ -51,9 +52,9 @@ export function LabList({ groups, columns, open, onOpen }: {
             <th>Test</th>
             <th className="w-[290px] @max-[1000px]/lab:hidden">What happened</th>
             {wide && columns.map((c) => (
-              <th key={keyOf(c)} title={columnTitle(c)} className="w-[104px] pr-2 leading-tight @max-[660px]/lab:hidden">
-                {(environments > 1 || !c.profile) && <span className="block truncate">{environmentTitle(c.environment)}</span>}
-                {(profiles > 1 || environments < 2) && c.profile && <span className="block truncate">{environmentTitle(c.profile)}</span>}
+              <th key={keyOf(c)} title={columnTitle(lab, c)} className="w-[104px] pr-2 leading-tight @max-[660px]/lab:hidden">
+                {(environments > 1 || !c.profile) && <span className="block truncate">{titleOf(lab, c.environment)}</span>}
+                {(profiles > 1 || environments < 2) && c.profile && <span className="block truncate">{titleOf(lab, c.profile)}</span>}
               </th>
             ))}
             {several && <th className={clsx("w-[84px]", wide && "@min-[660px]/lab:hidden")}>Passed in</th>}
@@ -94,7 +95,7 @@ export function LabList({ groups, columns, open, onOpen }: {
                   {wide && row.cells.map((cell) => (
                     <td key={keyOf(cell.column)} className="@max-[660px]/lab:hidden">
                       {cell.run ? (
-                        <button type="button" aria-label={`${STATE_LABEL[cell.state]} on ${columnTitle(cell.column)}`} className="focus-ring rounded-[6px] p-1 hover:bg-surface-2"
+                        <button type="button" aria-label={`${STATE_LABEL[cell.state]} on ${columnTitle(lab, cell.column)}`} className="focus-ring rounded-[6px] p-1 hover:bg-surface-2"
                           onClick={(e) => { e.stopPropagation(); onOpen(row.id, cell.column); }}>
                           <CellMark state={cell.state} />
                         </button>

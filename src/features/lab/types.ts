@@ -88,6 +88,7 @@ export interface LabRun {
   runContexts?: { test: string; runContext: RunContext | null }[];
   revisionMatches?: boolean;
   failureClass?: "setup" | "product" | "driver" | "unknown";
+  signIn?: string;
   ok: boolean;
   passed: number;
   failed: number;
@@ -295,6 +296,7 @@ export interface LabSuite {
 
 export interface LabProfile {
   file: string;
+  name?: string;
   role?: string;
   avd?: string;
   sign_in?: string;
@@ -312,6 +314,7 @@ export interface LabEnvironment {
   routes?: string[];
   mocks?: string;
   file: string;
+  name?: string;
   app: string;
   apk?: string;
   avd?: string;
