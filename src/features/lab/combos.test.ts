@@ -58,7 +58,9 @@ describe("choosing what to run", () => {
     const pick = withTests({ ...lab, suites }, { tests: [], environments: [], profiles: [] }, ["suites/a.toml"]);
     expect(pick.environments).toEqual([qa]);
     expect(withTests({ ...lab, suites }, pick, ["suites/b.toml"]).environments).toEqual([clean]);
-    expect(withTests({ ...lab, suites }, pick, ["suites/a.toml", "suites/b.toml"]).environments).toEqual([qa]);
+    const both = withTests({ ...lab, suites }, pick, ["suites/a.toml", "suites/b.toml"]);
+    expect(both.environments).toEqual([qa]);
+    expect(withTests({ ...lab, suites }, both, ["suites/b.toml"]).environments).toEqual([clean]);
     expect(withTests({ ...lab, suites }, { ...pick, environments: [clean] }, ["suites/a.toml", OTHER]).environments).toEqual([clean]);
   });
 
