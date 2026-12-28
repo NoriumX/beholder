@@ -17,10 +17,10 @@ Google Play emulator images refuse `adb root`, which Beholder needs to install i
 ## Install Beholder
 
 ```bash
-brew install --cask JavierGaMa/tap/beholder
+brew install --cask NoriumX/tap/beholder
 ```
 
-You can also [download a DMG](https://github.com/JavierGaMa/homebrew-tap#macos). Update from the app or run `brew update && brew upgrade --cask beholder`.
+You can also [download a DMG](https://apps.noriumx.org/#beholder). Update from the app or run `brew update && brew upgrade --cask beholder`.
 
 ## Install from source (repository access required)
 

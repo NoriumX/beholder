@@ -38,15 +38,15 @@ The macOS release workflow builds the sidecar, frontend and app for Apple Silico
 
 ## Public releases
 
-1. Enable Actions in both source repositories and the public `JavierGaMa/homebrew-tap`. Land the tap's **Update downloads** workflow on `main` first. The workflow requests `contents: write` and needs to push updates directly to the tap's `main`. Check the tap's rules if pushes require approval.
-2. Create a fine-grained personal access token for **JavierGaMa → Only select repositories → homebrew-tap**. Grant **Contents → Read and write**. Save it as the repository secret `TAP_TOKEN` under **Settings → Secrets and variables → Actions** in each private repository. Renew it before it expires. The public tap uses its own `GITHUB_TOKEN`.
+1. Enable Actions in both source repositories and the public `NoriumX/homebrew-tap`. Land the tap's **Update downloads** workflow on `main` first. The workflow requests `contents: write` and needs to push updates directly to the tap's `main`. Check the tap's rules if pushes require approval.
+2. Create a fine-grained personal access token with **NoriumX** as its resource owner, limited to **Only select repositories → homebrew-tap**. Grant **Contents → Read and write**. Save it as the repository secret `TAP_TOKEN` under **Settings → Secrets and variables → Actions** in each source repository. Renew it before it expires. The public tap uses its own `GITHUB_TOKEN`, plus the Cloudflare R2 variable and secrets listed in its README.
 3. Keep the original `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in Beholder. Keep the original Android signing secrets in BeholdersApk. Never put either signing key in the tap.
 4. Once the release workflows and version changes are on the intended source commits, push a matching `vX.Y.Z` tag in each private repository. The first tags are `v1.7.1` for macOS and `v0.6.1` for Android. Increment Android's `versionCode` on each release.
-5. Check **Release** in the source repository and **Update downloads** in the tap. Confirm the [download links](https://github.com/JavierGaMa/homebrew-tap) and the applicable [macOS](https://raw.githubusercontent.com/JavierGaMa/homebrew-tap/main/updates/macos.json) or [Android](https://raw.githubusercontent.com/JavierGaMa/homebrew-tap/main/updates/android.json) manifest work while signed out.
+5. Check **Release** in the source repository and **Update downloads** in the tap. Confirm the links on [apps.noriumx.org](https://apps.noriumx.org/#beholder) and the applicable [macOS](https://downloads.noriumx.org/beholder/macos.json) or [Android](https://downloads.noriumx.org/beholder/android.json) manifest work while signed out.
 
-The source workflows publish only the selected assets. Public tags point to the tap's own history. The tap computes DMG checksums, embeds both Tauri signatures in the macOS manifest and checks the Android metadata against the APK. If a release exists but the refresh failed, run **Update downloads** manually on `main` with its public tag, such as `macos-v1.7.1`. Use a new version for a changed build.
+The source workflows publish only the selected assets. Public tags point to the tap's own history. The tap copies every release to `downloads.noriumx.org`, computes DMG checksums, embeds both Tauri signatures in the macOS manifest and checks the Android metadata against the APK. If a release exists but the refresh failed, run **Update downloads** manually on `main` with its public tag, such as `macos-v1.7.1`. Use a new version for a changed build.
 
-Existing installations still query the old repositories. Once the new downloads are live, upgrade through Homebrew or replace the app from the DMG. On Android install the signed APK over the existing signed release. Subsequent updates use the public manifests.
+The tap moved from `JavierGaMa/homebrew-tap` to `NoriumX/homebrew-tap`. Beholder up to 1.7.2 and the Android app up to 0.6.1 still ask the old address, and GitHub redirects them, so the tap keeps its own releases and manifests. Never create another repository with the old name, because that ends the redirect and those installations stop updating.
 
 ## Areas
 
