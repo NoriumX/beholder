@@ -1,6 +1,6 @@
 # Beholder
 
-[![Documentation](https://img.shields.io/badge/docs-vitepress-000000)](https://JavierGaMa.github.io/beholder/)
+[![Documentation](https://img.shields.io/badge/docs-vitepress-000000)](https://noriumx.github.io/beholder/)
 
 Non-invasive network traffic inspector for React Native apps on Android emulators.
 
@@ -11,27 +11,27 @@ Non-invasive network traffic inspector for React Native apps on Android emulator
 ## What it does
 
 - **HTTPS and WebSocket inspection** — bodies, headers, timing, JSON tree with click-to-copy paths, inline image previews
-- **Zero changes to your app** — certificate and proxy are applied when a capture starts and reverted when it stops ([how it works](https://JavierGaMa.github.io/beholder/guide/capture))
-- **Mocks** — press Mock on any request to give your app an empty list, an error, no connection or your own JSON, while everything else keeps using the real server ([mocks](https://JavierGaMa.github.io/beholder/guide/mocks))
-- **Local routes** — connect a local stack or a route file from the app and send selected path prefixes to your machine without touching the app ([local routes](https://JavierGaMa.github.io/beholder/guide/routes))
-- **Screen map** — screens, transitions and the endpoints each screen calls, built from your screen view analytics and optionally your React Native source ([screen map](https://JavierGaMa.github.io/beholder/guide/screen-map))
+- **Zero changes to your app** — certificate and proxy are applied when a capture starts and reverted when it stops ([how it works](https://noriumx.github.io/beholder/guide/capture))
+- **Mocks** — press Mock on any request to give your app an empty list, an error, no connection or your own JSON, while everything else keeps using the real server ([mocks](https://noriumx.github.io/beholder/guide/mocks))
+- **Local routes** — connect a local stack or a route file from the app and send selected path prefixes to your machine without touching the app ([local routes](https://noriumx.github.io/beholder/guide/routes))
+- **Screen map** — screens, transitions and the endpoints each screen calls, built from your screen view analytics and optionally your React Native source ([screen map](https://noriumx.github.io/beholder/guide/screen-map))
 - **Metrics** — downloaded/uploaded wire bytes per session and per domain, p50/p95 latency, slowest requests, media and download breakdowns, saved snapshots to compare runs
 - **SQL console** — pull any app database from the emulator and query it read-only with schema-aware autocomplete
 - **Agent bridge + MCP** — a local API and an MCP server so coding agents can inspect traffic, metrics, and query databases without leaving the terminal. Device controls, Lab actions and database edits require explicit permissions
-- **Emulator management** — create capture-ready emulators and repair broken ones with the built-in [Doctor](https://JavierGaMa.github.io/beholder/guide/doctor)
-- **Exports and theming** — HAR, Postman, and Bruno collections; Ghostty-style [`config.toml`](https://JavierGaMa.github.io/beholder/config/) with live reload
+- **Emulator management** — create capture-ready emulators and repair broken ones with the built-in [Doctor](https://noriumx.github.io/beholder/guide/doctor)
+- **Exports and theming** — HAR, Postman, and Bruno collections; Ghostty-style [`config.toml`](https://noriumx.github.io/beholder/config/) with live reload
 
 ## Install
 
 **Homebrew** (recommended):
 
 ```bash
-brew install --cask JavierGaMa/tap/beholder
+brew install --cask NoriumX/tap/beholder
 ```
 
 Updates arrive via `brew upgrade --cask beholder` — or the in-app updater.
 
-**Direct download**: get the latest DMG from [the public tap](https://github.com/JavierGaMa/homebrew-tap#macos) — macOS blocks the first launch of the unsigned download (right-click > Open).
+**Direct download**: get the latest DMG from [apps.noriumx.org](https://apps.noriumx.org/#beholder) — macOS blocks the first launch of the unsigned download (right-click > Open).
 
 **Build from source**: see [CONTRIBUTING.md](CONTRIBUTING.md).
 

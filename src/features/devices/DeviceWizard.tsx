@@ -19,7 +19,7 @@ import { DeviceWizardView } from "./DeviceWizardView";
 import { capturableApps, wizardModel, type CardAction } from "./deviceTiers";
 import { useDeviceWizard } from "./store";
 
-const COMPANION_RELEASES = "https://github.com/JavierGaMa/homebrew-tap#android";
+const COMPANION_RELEASES = "https://apps.noriumx.org/#beholder";
 
 function WizardBody({ serial }: { serial: string }) {
   const devicesQ = useWatchedDevicesQuery();

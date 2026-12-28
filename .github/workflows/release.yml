@@ -78,7 +78,7 @@ jobs:
           GH_TOKEN: ${{ secrets.TAP_TOKEN }}
         run: |
           gh release create "macos-$GITHUB_REF_NAME" \
-            --repo JavierGaMa/homebrew-tap --target main \
+            --repo NoriumX/homebrew-tap --target main \
             --title "Beholder for macOS $GITHUB_REF_NAME" \
-            --notes 'Install with `brew install --cask JavierGaMa/tap/beholder` or download the aarch64 DMG for Apple Silicon or x64 DMG for Intel. The signed archives are for in-app updates.' \
+            --notes 'Install with `brew install --cask NoriumX/tap/beholder` or download the aarch64 DMG for Apple Silicon or x64 DMG for Intel. The signed archives are for in-app updates.' \
             "Beholder_${GITHUB_REF_NAME#v}_"{aarch64,x64}.{dmg,app.tar.gz,app.tar.gz.sig}
