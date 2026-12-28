@@ -84,9 +84,8 @@ Use **Tree** for JSON, **Form** for URL-encoded fields or **Raw** for the captur
 
 The WebSockets view lists connections with a live frame timeline (sent and received directions marked). Frames are virtualized, so thousands of frames stay smooth. Under **All**, each connection starts with the name of its device.
 
-::: info WebSocket close events
-Android does not expose a close callback through the proxy layer, so connections may keep showing as open after they end.
-:::
+> [!NOTE]
+> **WebSocket close events.** Android does not expose a close callback through the proxy layer, so connections may keep showing as open after they end.
 
 ## If Beholder exits unexpectedly
 

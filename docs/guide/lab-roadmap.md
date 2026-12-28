@@ -4,15 +4,15 @@ The goal is to request a business behavior, inspect the plan that would exercise
 
 ## Current milestone
 
-See the [Lab validation record](./lab-validation) for screenshots, measurements and the remaining M3 checks.
+See the [Lab validation record](./lab-validation.md) for screenshots, measurements and the remaining M3 checks.
 
-The [action catalog](./lab-catalog) supports authoring, compilation, grouped checks on a prepared Android screen and navigation with local service checks.
+The [action catalog](./lab-catalog.md) supports authoring, compilation, grouped checks on a prepared Android screen and navigation with local service checks.
 
 **Phase 2 is complete for the local pilot.** Lab reads connected route files directly or uses external discovery. It verifies the environment, route file, service targets and health. A dedicated local stack publishes three business services and three local adapters for visits, customers and configuration. The proxy restricts fixture runs to local reads and checks protected paths even for routed requests. The pilot uses a prepared device draft to revisit planning, all three guided selling stages, product search, cart and payment. The final control is inspection-only.
 
 **Phase 3 is in progress.** The stack provisions two synthetic stores on an empty SQL database and verifies priced and empty catalog results. Lab starts a disposable Android profile with the Beholder launcher, checks certificate trust and capture, and installs a pinned APK. The pilot requires Google Play services and a synthetic location. The fixture and module must agree on each local POST lookup. Local probes cover visit plans, customer details, delivery dates, product batches and the order entry event stream.
 
-**Clean start checkpoint.** Two earlier pairs of devices passed the saved onboarding checks with all six local services available. The last saved check was still inside the introduction. Each pair ran in parallel. An instrumented macOS package checked setup and the fixture. An isolated Argent driver replayed the existing navigation steps. Lab now [rechecks the services after boot](./lab-catalog#run-from-a-clean-installation) before interacting with the app. The attempts remain stopped in Lab. They do not count toward payment coverage.
+**Clean start checkpoint.** Two earlier pairs of devices passed the saved onboarding checks with all six local services available. The last saved check was still inside the introduction. Each pair ran in parallel. An instrumented macOS package checked setup and the fixture. An isolated Argent driver replayed the existing navigation steps. Lab now [rechecks the services after boot](./lab-catalog.md#run-from-a-clean-installation) before interacting with the app. The attempts remain stopped in Lab. They do not count toward payment coverage.
 
 SQL business counters and Redis stayed empty at the checkpoints. SQLite row counts matched across the first pair. The second pair differed in three Android event transport tables. Keep those differences visible and compare business rows separately. Matching counts alone cannot establish equivalent data.
 
@@ -20,17 +20,17 @@ SQL business counters and Redis stayed empty at the checkpoints. SQLite row coun
 
 This isolated check used Beholder's install and proxy code, an ADB driver and a local Android connectivity endpoint. It did not run the six business services or the packaged interface. No credentials were entered. Neither device reached payment. Keep the guard in place when adding a synthetic sign-in provider and check for an authenticated screen before counting synchronization or payment coverage.
 
-**M3 · Separate identity control.** The [synthetic provider](./lab-catalog#verify-synthetic-sign-in) and checkout preview passed two parallel batches on two Android 37 emulators using device shell clients. Each batch used new sessions. All four clients completed the callback, exchanged a single-use code, read their profile and reached the catalog and payment preview. The shared fixture confirmed eight reads across the two batches. The queue was empty after each batch. The provider rejected each replayed code and the checkout returned HTTP 401 for every preview without a bearer token.
+**M3 · Separate identity control.** The [synthetic provider](./lab-catalog.md#verify-synthetic-sign-in) and checkout preview passed two parallel batches on two Android 37 emulators using device shell clients. Each batch used new sessions. All four clients completed the callback, exchanged a single-use code, read their profile and reached the catalog and payment preview. The shared fixture confirmed eight reads across the two batches. The queue was empty after each batch. The provider rejected each replayed code and the checkout returned HTTP 401 for every preview without a bearer token.
 
 The unchanged APK still requested authorization from a nonlocal authority on both clean starts. The local-only guard denied both requests. Keep M3 open until a supported test issuer, client and return path are available and the same app process can reach payment preview on both profiles.
 
-**M3 · Packaged synthetic checkout.** The [preview canvas](./lab-catalog#prepare-a-private-preview-pair) ran three batches from an unsigned, isolated macOS release. Two disposable Android 37 emulators completed the first batch with 3.805 s of session overlap. Stopping the first device during sign-in left the second free to finish. Lab marked that pair incomplete. Both passed again with 2.964 s of overlap. The shared service matched ten reads across five completed previews. No sessions, tickets or queued reads remained after any batch.
+**M3 · Packaged synthetic checkout.** The [preview canvas](./lab-catalog.md#prepare-a-private-preview-pair) ran three batches from an unsigned, isolated macOS release. Two disposable Android 37 emulators completed the first batch with 3.805 s of session overlap. Stopping the first device during sign-in left the second free to finish. Lab marked that pair incomplete. Both passed again with 2.964 s of overlap. The shared service matched ten reads across five completed previews. No sessions, tickets or queued reads remained after any batch.
 
 These runs used the bundled provider and Android shell client. The test launcher supplied the dedicated ADB and fleet environment to the packaged Node process. No business APK or payment processor participated. The in-app acceptance criteria above remain open.
 
 **M3 · Desktop configuration and timing.** A second packaged macOS check used `[lab.preview]` in the isolated configuration. The launch environment contained no fleet or ADB endpoint. A mismatched port blocked the pair. Correcting the port and refreshing allowed two complete batches with 2.967 s and 2.925 s of session overlap. Cancelling one sign-in between the two batches left its peer free to finish. The fixture matched ten reads and retained no pending work.
 
-The scheduler now requires overlap of the driver intervals on distinct devices inside each clean install. Rechecking 16 archived synthetic reports confirmed eight overlapping rounds and 320 passing business checks. Only the final four reports verified the startup bundle. These are offline reviews of earlier runs. To practice interpreting missing or contradictory evidence, [replay the sample cart](./lab-catalog#practice-with-a-sample-cart).
+The scheduler now requires overlap of the driver intervals on distinct devices inside each clean install. Rechecking 16 archived synthetic reports confirmed eight overlapping rounds and 320 passing business checks. Only the final four reports verified the startup bundle. These are offline reviews of earlier runs. To practice interpreting missing or contradictory evidence, [replay the sample cart](./lab-catalog.md#practice-with-a-sample-cart).
 
 For the in-app milestone, retain the local guard and verify all six service routes, fixture and startup identity on both profiles. After supported local authentication, follow synchronization, visit, catalog, cart and payment preview in each uninterrupted draft. Confirm the UI, request counts, ordered screen signals, SQLite changes and independent SQL and queue counters. Leave submission disabled.
 
@@ -38,17 +38,17 @@ For the in-app milestone, retain the local guard and verify all six service rout
 
 In a fourth run the fixture reported a different revision for one service after boot. Both health probes still passed. Lab recorded a setup error after 40.882 s, before launch, with zero UI steps. The packaged UI also confirmed the compiled YAML revision and distinguished an empty Screen Map from missing IDs. The two routes shared one synthetic provider. These controls do not count as business payment coverage.
 
-**Six-service preflight passed in an isolated macOS package.** Lab identified the missing service with five of six required IDs loaded. It rejected an edited file until **Reload routes** loaded the sixth definition. Three checks verified all six services and the fixture, including one after restarting the app. Removing one definition cleared the earlier success. SQL business counters and Redis key counts remained zero at both readings. This check used the [local route file](./lab-catalog#navigation-with-local-routes) without opening Android or changing the shared connection.
+**Six-service preflight passed in an isolated macOS package.** Lab identified the missing service with five of six required IDs loaded. It rejected an edited file until **Reload routes** loaded the sixth definition. Three checks verified all six services and the fixture, including one after restarting the app. Removing one definition cleared the earlier success. SQL business counters and Redis key counts remained zero at both readings. This check used the [local route file](./lab-catalog.md#navigation-with-local-routes) without opening Android or changing the shared connection.
 
 The next business run still needs an app-compatible sign-in configuration and a way to confirm the active bundle. Connect and verify the dedicated six-route file for that run. The shared connection belongs to another environment. Require two uninterrupted drafts through payment with submission disabled. The staged runs below used separately prepared steps.
 
 A fresh device passed onboarding, separate sign-in, synthetic synchronization and route start. The first guided run exposed an empty catalog. The configuration service was missing at synchronization time. Enabling the selling tab after synchronization left the product cache empty. The next clean run received the configuration, customers and event stream over local HTTP before opening the route. Both synthetic stores were visible. The visit and all three guided stages passed. Standard search returned one matching product at the expected price. The earlier prepared draft remains separate evidence for cart and payment.
 
-The fresh-device run used a temporary runner and separate steps for authentication, route start and the visit gesture. The Android hierarchy dump returned `Killed` while Argent was active. Screen Map now [waits for the Lab driver](./lab-catalog#review-the-last-run) on that device. The next guided run loaded an existing map without recording a change. Business screen coverage still needs independent verification.
+The fresh-device run used a temporary runner and separate steps for authentication, route start and the visit gesture. The Android hierarchy dump returned `Killed` while Argent was active. Screen Map now [waits for the Lab driver](./lab-catalog.md#review-the-last-run) on that device. The next guided run loaded an existing map without recording a change. Business screen coverage still needs independent verification.
 
 The next staged run reached payment on the synthetic fixture. One box below the delivery minimum, the cart showed the exact shortfall. Adding two boxes and removing one restored the expected minimum. Repeated taps proved unreliable when the quantity control collapsed. The replacement used a position-dependent keyboard gesture that still needs coverage on a second device layout.
 
-A separate local submission pilot reached the saved-order screen. The receiver count remained zero after a manual sync and retry. The SQL fixture stayed unchanged. The submission is unverified. The [simulation contract](./lab-catalog#simulate-one-submission) now requires both a successful intercepted response and one matching receipt. Retain the image digests with each run when comparing results.
+A separate local submission pilot reached the saved-order screen. The receiver count remained zero after a manual sync and retry. The SQL fixture stayed unchanged. The submission is unverified. The [simulation contract](./lab-catalog.md#simulate-one-submission) now requires both a successful intercepted response and one matching receipt. Retain the image digests with each run when comparing results.
 
 Four independent Beholder proxies passed a synthetic submission test against one loopback receiver. Each matched its own response and verified its per-run queue and fixture. Each local simulation pins its route selection at proxy startup. Lab runs the four synthetic checkout scenarios with separate device captures, cancellation and cleanup against one shared service. Cockpit remains an optional external tool throughout.
 
@@ -62,7 +62,7 @@ Lab also drove two simulated submissions from the packaged macOS app on those pr
 
 In a second pair, stopping the first test while both POSTs were pending left its queue empty with zero accepted submissions and no receipt. The second queue still held one pending request. Its receiver issued one matching receipt 6.7 seconds after the first emulator closed. Both earlier reports were unchanged.
 
-The [Android outbox check](./lab-catalog#check-the-android-outbox) measures pending rows independently of the receiver. A startup lock initially prevented verification even though the receiver accepted the POST. A direct ADB test reproduced the lock. The reader now waits up to 800 ms for SQLite to release a lock and reports persistent errors.
+The [Android outbox check](./lab-catalog.md#check-the-android-outbox) measures pending rows independently of the receiver. A startup lock initially prevented verification even though the receiver accepted the POST. A direct ADB test reproduced the lock. The reader now waits up to 800 ms for SQLite to release a lock and reports persistent errors.
 
 The corrected macOS package ran three pairs with synthetic APK 1.2 on the two disposable Android 36 profiles. All six attempts recorded 0, 1 and 0 pending rows. The app removed the row after a simulated success or cancellation. Each attempt kept a separate report and earlier reports stayed unchanged.
 
@@ -72,19 +72,19 @@ The corrected macOS package ran three pairs with synthetic APK 1.2 on the two di
 | Stop the second run | No receipt on the second. The first delivered 4.666 seconds after the second emulator closed. | The first device still had one pending row after the stop. |
 | Stop the first run | No receipt on the first. The second delivered 6.125 seconds after the first emulator closed. | The second device still had one pending row after the stop. |
 
-The packaged macOS app repeated all three pairs with synthetic APK 1.3 and the [delivery check](./lab-catalog#verify-a-stored-order-and-late-retries). Two local receivers shared an isolated PostgreSQL 17 database and Redis 7 instance. Redis held both initial messages concurrently for 7.357 seconds in the first pair. In the other pairs, stopping either run left its peer's message pending. The peer then committed one order.
+The packaged macOS app repeated all three pairs with synthetic APK 1.3 and the [delivery check](./lab-catalog.md#verify-a-stored-order-and-late-retries). Two local receivers shared an isolated PostgreSQL 17 database and Redis 7 instance. Redis held both initial messages concurrently for 7.357 seconds in the first pair. In the other pairs, stopping either run left its peer's message pending. The peer then committed one order.
 
 Across six attempts, four orders matched four distinct receipts. The two cancelled runs had cancellation records and no orders. Redis acknowledged the six original messages and six delayed redeliveries with zero extra writes and zero pending messages. The Android app retried five seconds after its first response. All six retries received HTTP 403. Lab kept a 6.5-second observation window after the first storage check.
 
 Independent reads after a clean restart of both services matched the stored orders, receipt IDs, timestamps, cancellations and queue counters.
 
-The [worker recovery pilot](./lab-catalog#recover-after-the-order-commit) then ran two pairs from packaged Lab. The first paired an uninterrupted control with a worker exit after the PostgreSQL commit and before the Redis acknowledgement. Both runs in the second pair exercised the interruption. Lab rejected a separate misconfigured receiver before device launch.
+The [worker recovery pilot](./lab-catalog.md#recover-after-the-order-commit) then ran two pairs from packaged Lab. The first paired an uninterrupted control with a worker exit after the PostgreSQL commit and before the Redis acknowledgement. Both runs in the second pair exercised the interruption. Lab rejected a separate misconfigured receiver before device launch.
 
 Each of the three interruptions left one stored order, one pending message and zero acknowledgements. A separate process recovered the same item, inserted zero rows and acknowledged it once. Independent reads matched the PostgreSQL row version, creation time and receipt at interruption, after recovery and after late redelivery. All four attempts finished with one order per run, four distinct receipts and empty queues.
 
 The receiver, PostgreSQL and Redis remained available while the consumers exited.
 
-The [receiver restart pilot](./lab-catalog#recover-after-the-receiver-exits) ran two clean installs of synthetic APK 1.4 in parallel from packaged Lab on macOS. The attempts overlapped for 53.517 seconds. Independent reads found both messages pending before either order was stored. Each dedicated receiver exited after committing its row and before acknowledging Redis. The supervisor launched a new process on the same port using the previous instance ID, without passing it the order or receipt.
+The [receiver restart pilot](./lab-catalog.md#recover-after-the-receiver-exits) ran two clean installs of synthetic APK 1.4 in parallel from packaged Lab on macOS. The attempts overlapped for 53.517 seconds. Independent reads found both messages pending before either order was stored. Each dedicated receiver exited after committing its row and before acknowledging Redis. The supervisor launched a new process on the same port using the previous instance ID, without passing it the order or receipt.
 
 | Check | First run | Second run |
 | --- | ---: | ---: |
@@ -98,7 +98,7 @@ Both Android clients received HTTP 502, checked status with GET and cleared thei
 
 The two timings include the observation queries. They describe this pair only.
 
-The [second interruption pilot](./lab-catalog#recover-after-acknowledgement-and-a-dropped-status-response) used two parallel clean installs of the same synthetic APK in packaged Lab on macOS. Both receivers exited after the PostgreSQL commit. Each replacement acknowledged Redis and then exited during the first status GET, before sending any response headers. Each third process read the original order with an empty queue and returned the matching receipt on the next GET.
+The [second interruption pilot](./lab-catalog.md#recover-after-acknowledgement-and-a-dropped-status-response) used two parallel clean installs of the same synthetic APK in packaged Lab on macOS. Both receivers exited after the PostgreSQL commit. Each replacement acknowledged Redis and then exited during the first status GET, before sending any response headers. Each third process read the original order with an empty queue and returned the matching receipt on the next GET.
 
 | Check | First run | Second run |
 | --- | ---: | ---: |
@@ -112,13 +112,13 @@ The [second interruption pilot](./lab-catalog#recover-after-acknowledgement-and-
 
 The attempts overlapped for 56.529 seconds. Both orders were pending before either commit. Independent reads found one unchanged PostgreSQL row per run and two distinct receipts. Each receiver rejected the other run's status query with HTTP 403. Neither app repeated the POST during the 6.5-second observation windows. After a clean restart of both stores, the original timestamps, row versions, receipts, Redis checkpoints and final queue counters still matched.
 
-The [Android restart check](./lab-catalog#recover-a-pending-order-after-an-android-app-restart) ran through the packaged Tauri commands on two disposable Android 36 profiles with synthetic APK 1.5. The first run exposed an unresolved launcher intent on both devices. Direct ADB reproduction confirmed that launching the resolved activity worked. Lab kept both failed reports.
+The [Android restart check](./lab-catalog.md#recover-a-pending-order-after-an-android-app-restart) ran through the packaged Tauri commands on two disposable Android 36 profiles with synthetic APK 1.5. The first run exposed an unresolved launcher intent on both devices. Direct ADB reproduction confirmed that launching the resolved activity worked. Lab kept both failed reports.
 
 After the fix the two clean installs overlapped for 55.635 seconds. Each receiver exited after the PostgreSQL commit and again after the Redis acknowledgement. Lab stopped each Android app, read one pending SQLite row, reopened the resolved activity and verified a new process. Both apps recovered their original receipts by GET. Each run ended with an empty outbox, one stored order and one acknowledgement. Neither app repeated the POST during the 6.5-second observation window. The two receipts were distinct. Independent checks after restarting both stores matched the original rows, versions, timestamps and queue counters.
 
 The next pair, launched from the action catalog in packaged Lab, exposed a startup race in one Android outbox. A direct ADB read confirmed that the database file could exist before its table. Lab now waits for the table only during the initial reading. In the final run, **Run clean install** and **Run in parallel** completed in 57.697 and 56.585 seconds with 56.485 seconds of overlap. Both apps recovered their original orders. The receivers rejected each other's status checks with HTTP 403. PostgreSQL and Redis retained the same receipts, row versions and counters after a clean restart. All six earlier reports stayed unchanged. Coverage marked both histories as mixed despite the latest passes.
 
-[Coverage and performance](./lab-catalog#coverage-and-performance) is available for the local pilot. Two suites ran four synthetic read-only checks concurrently in each of four rounds. Two rounds used the Tauri commands and two started from the Lab device list. All 16 checks passed.
+[Coverage and performance](./lab-catalog.md#coverage-and-performance) is available for the local pilot. Two suites ran four synthetic read-only checks concurrently in each of four rounds. Two rounds used the Tauri commands and two started from the Lab device list. All 16 checks passed.
 
 | Launch | Elapsed across four jobs | Time with both suites active |
 | --- | ---: | ---: |
@@ -133,7 +133,7 @@ Those intervals run from the first recorded job start to the last job finish. Th
 
 The first replay of two Android hierarchies matched the unique button by visibility and missed a non-clickable status label. New snapshots now preserve read-only IDs separately from tap targets.
 
-Synthetic APK 1.6 passed a 12-step Lab case with three value assertions. In a separate live mapping session, the app emitted screen events through the Beholder proxy on a disposable Android 36 emulator. The packaged macOS app persisted three screenshots, three read-only IDs and the directed loop from order review through delivery and confirmation back to review. Reopening the map with [Lab checks](./screen-map#lab-checks) showed three value checks and no unmatched IDs.
+Synthetic APK 1.6 passed a 12-step Lab case with three value assertions. In a separate live mapping session, the app emitted screen events through the Beholder proxy on a disposable Android 36 emulator. The packaged macOS app persisted three screenshots, three read-only IDs and the directed loop from order review through delivery and confirmation back to review. Reopening the map with [Lab checks](./screen-map.md#lab-checks) showed three value checks and no unmatched IDs.
 
 Argent gestures advanced the screens without a touch in the emulator input stream. A second traversal using emulator touch events recorded the three corresponding control IDs. Each edge retained two transitions and one attributed tap. This verifies the synthetic stages independently. The map and the Lab results come from separate runs and cannot prove that a specific test followed a recorded edge.
 
@@ -143,7 +143,7 @@ In the packaged editor, selecting the delivery screen and its read-only status g
 
 An instrumented macOS package restricted the device selector to two disposable Android 36 profiles. Both started with synthetic APK 1.7 stopped and no draft database. Lab ran identical 12-step cases in parallel against one local service. The APK, layout, driver and case revision matched. The runs took 8.956 s and 9.152 s, with 8.956 s of overlap.
 
-Each report linked its own three screen signals, two taps, three value checks and six successful requests. Independent SQLite reads confirmed one row for each of the three stages on each device. A manual return to the first screen added a third direction to the map. [Lab checks](./screen-map#transition-coverage) correctly showed two of three directions checked.
+Each report linked its own three screen signals, two taps, three value checks and six successful requests. Independent SQLite reads confirmed one row for each of the three stages on each device. A manual return to the first screen added a third direction to the map. [Lab checks](./screen-map.md#transition-coverage) correctly showed two of three directions checked.
 
 The map editor proposed both verified taps. After the tester supplied the return control, **Run test** in Lab passed all 12 generated steps in 8.104 s with eight requests. The draft stayed at three rows. The map credited the return to that case. A second parallel pair passed the forward path and the complete loop, with six and eight requests respectively. Reopening the saved map with both emulators offline retained all three checked directions.
 
@@ -153,7 +153,7 @@ This pilot covers synthetic navigation and local draft persistence. The run cont
 
 ### Draft checks against PostgreSQL and Redis
 
-An instrumented macOS package ran the same local catalog plan on two disposable Android 36 profiles with synthetic APK 1.7. The [draft check](./lab-catalog#check-for-writes-during-a-draft) used a loopback provider reading an isolated PostgreSQL 17 database and Redis 7 queue. Each pair used matching APK, driver, display, plan and fixture revision. The runs were sequential because both profiles shared the fixture counters.
+An instrumented macOS package ran the same local catalog plan on two disposable Android 36 profiles with synthetic APK 1.7. The [draft check](./lab-catalog.md#check-for-writes-during-a-draft) used a loopback provider reading an isolated PostgreSQL 17 database and Redis 7 queue. Each pair used matching APK, driver, display, plan and fixture revision. The runs were sequential because both profiles shared the fixture counters.
 
 | Starting state | First profile | Second profile | SQLite stage rows per device |
 | --- | ---: | ---: | --- |
@@ -168,7 +168,7 @@ This checks a prepared synthetic screen and the provider contract. The pilot did
 
 ### Business checks on saved scenarios
 
-The [business checks canvas](./lab-catalog#business-checks-on-the-canvas) was exercised with twelve evaluations of ten previously recorded synthetic runs. Each input used the same compiled UI steps as its source. The original reports stayed unchanged. Four draft controls and five delivery controls passed, including a late retry, worker recovery and one or two receiver interruptions. The drained queue failed with one cumulative enqueue and zero pending messages. Two additional evaluations reused a passing draft. A limit of 8,800 ms failed against 9,026 ms, and an absent HTTP observation left the check incomplete.
+The [business checks canvas](./lab-catalog.md#business-checks-on-the-canvas) was exercised with twelve evaluations of ten previously recorded synthetic runs. Each input used the same compiled UI steps as its source. The original reports stayed unchanged. Four draft controls and five delivery controls passed, including a late retry, worker recovery and one or two receiver interruptions. The drained queue failed with one cumulative enqueue and zero pending messages. Two additional evaluations reused a passing draft. A limit of 8,800 ms failed against 9,026 ms, and an absent HTTP observation left the check incomplete.
 
 These results verify the evaluator against recorded evidence. They do not establish a new live Android run, a signed-in business journey or a verified active bundle.
 
@@ -186,7 +186,7 @@ The macOS package started each pair from **Run clean install** and **Run in para
 
 The recovery pair used synthetic APK 1.4. Each Android outbox went from zero to one to zero. Independent PostgreSQL and Redis reads confirmed one durable order, one acknowledgement and a distinct receipt per attempt. Looking up a receipt from the other run returned HTTP 403 in both directions. No second POST was observed during the 6.5 s recovery window.
 
-The draft pairs used synthetic APK 1.7 and [scoped counters](./lab-catalog#run-drafts-side-by-side) on shared local services. The fault raised only the second cumulative enqueue count. Both pending counts were zero at the end. The next pair used new IDs while the earlier count remained stored. The 25 s limit is a scenario expectation for this trial. The overrun coincided with a local build and is retained as a failed check. Both profiles passed the unchanged limit on the next completed pair.
+The draft pairs used synthetic APK 1.7 and [scoped counters](./lab-catalog.md#run-drafts-side-by-side) on shared local services. The fault raised only the second cumulative enqueue count. Both pending counts were zero at the end. The next pair used new IDs while the earlier count remained stored. The 25 s limit is a scenario expectation for this trial. The overrun coincided with a local build and is retained as a failed check. Both profiles passed the unchanged limit on the next completed pair.
 
 Each completed draft recorded 14 successful UI steps, three screens in order, six requests and three new SQLite rows. The two negative controls produced distinct canvas outcomes. The first took 9.383 s against a 1 s budget and showed **Failed**. The second expected a different GET path and showed **Incomplete**. Both runs kept the four business counters at zero.
 
@@ -258,13 +258,13 @@ Retries beyond the observation window and other business schemas remain unverifi
 
 ### Assisted authoring on the canvas
 
-A [connected MCP agent](./lab-catalog#describe-a-scenario) interprets the request and proposes exact action IDs for the current catalog revision. Lab shows the ordered path for review. Manual composition uses a list of reachable actions.
+A [connected MCP agent](./lab-catalog.md#plan-a-scenario-with-an-agent) interprets the request and proposes exact action IDs for the current catalog revision. Lab shows the ordered path for review. Manual composition uses a list of reachable actions.
 
 An earlier macOS pilot used a local text interpreter, now retired, to produce separate cart and delivery cases. Both compiled to the same steps as their source cases and retained their expected values and business checks. The offline cart replay passed at $50.00, failed at $15.00 and stayed inconclusive without evidence of the initial goal state. Missing actions and ambiguous starting conditions blocked saving. These checks covered authoring and replay. The packaged runs below cover clean starts separately.
 
 ### Local delivery checkpoint
 
-Lab can now [schedule two consecutive clean drafts](./lab-catalog#schedule-two-clean-drafts) from one eligible local scenario. Missing tap targets require an explicit choice from the preceding snapshot. Tests cover cancellation, stale revisions, missing checks and independent attempts. The business sign-in and active bundle requirements remain open.
+Lab can now [schedule two consecutive clean drafts](./lab-catalog.md#schedule-two-clean-drafts) from one eligible local scenario. Missing tap targets require an explicit choice from the preceding snapshot. Tests cover cancellation, stale revisions, missing checks and independent attempts. The business sign-in and active bundle requirements remain open.
 
 The packaged macOS app completed a pair on each of two disposable Android 36 profiles. The first ran immediately. After a cancelled timer created no attempt, the five-minute timer started the second profile after 300.257 seconds. Each pair used two separate emulator processes and reports. All four clean starts passed 14 driver steps and 20 business checks each. SQLite went from no database to three rows each time. The order, outbox and queue counters stayed at zero. The post-launch bundle matched within each pair. The startup bundle remained unverified.
 
@@ -285,7 +285,7 @@ The corrected runs each created the activity once. Lab waits for 1.5 seconds of 
 
 ### Scheduled parallel drafts
 
-[Run alongside](./lab-catalog#schedule-two-clean-drafts) links a second eligible profile to a scheduled attempt. The default still runs two drafts on one profile. With a partner selected, the scheduler checks both reports before it starts a second round.
+[Run alongside](./lab-catalog.md#schedule-two-clean-drafts) links a second eligible profile to a scheduled attempt. The default still runs two drafts on one profile. With a partner selected, the scheduler checks both reports before it starts a second round.
 
 A local Tauri integration build exercised the production scheduler and catalog commands with a ten-second delay and background timers enabled for the hidden test window. Three schedules completed six parallel rounds on two disposable Android 36 profiles. The second schedule reversed the profile order. The third repeated four display mode changes per profile during preparation, then ran a clean control.
 
@@ -305,7 +305,7 @@ All six rounds had overlapping app traffic. The service recorded the same 36 sta
 
 ### Cold start bundle identity
 
-The packaged app ran two parallel rounds of the synthetic draft on two disposable Android 36 profiles. Each clean install of version 1.8 published a [startup receipt](./lab-catalog#identify-a-running-javascript-bundle-on-android) from the JavaScript entry point. Lab showed **4 of 4 drafts passed · Startup bundle matched**.
+The packaged app ran two parallel rounds of the synthetic draft on two disposable Android 36 profiles. Each clean install of version 1.8 published a [startup receipt](./lab-catalog.md#identify-a-running-javascript-bundle-on-android) from the JavaScript entry point. Lab showed **4 of 4 drafts passed · Startup bundle matched**.
 
 All four reports and history entries matched the SHA-256 of the JavaScript asset extracted independently from the APK. Each entry event came from the process that created the activity. The installed APK matched its separate file digest. All 80 business checks passed with one initial GET per install. Request windows overlapped for 8.928 seconds and 5.251 seconds.
 
@@ -317,9 +317,9 @@ The release package recorded two unidentified taps on the synthetic app with the
 
 Both new cases passed from clean installs with 11 checks each. The new paths did not inherit the original scenarios’ HTTP counts, SQLite and screen expectations. Separate test copies reused the saved actions and added the original expectations explicitly. Both passed 20 of 20 checks across all six layers, with 7.026 seconds of overlapping driver execution. The scheduler then repeated the repaired second path from two clean starts. Both passed all 20 checks without another manual tap. This covers operator-assisted repair. Automatic rotation compensation and unattended selection of an ambiguous control remain outside this check.
 
-Shared and conditional inputs align through offline replay. Reviews support an advisory pixel threshold and an [expiring local browser session](./lab-catalog#open-a-temporary-browser-review). The manual CI pilot reports selected and untested cases. Linux execution and external publishing remain pending. Screen Map marks incomplete external crawls and missing images. Keep apksim external.
+Shared and conditional inputs align through offline replay. Reviews support an advisory pixel threshold and an [expiring local browser session](./lab-catalog.md#open-a-temporary-browser-review). The manual CI pilot reports selected and untested cases. Linux execution and external publishing remain pending. Screen Map marks incomplete external crawls and missing images. Keep apksim external.
 
-The [repository audit](./lab-catalog#review-a-repository-retry-model) can replay the shortest modeled duplicate with a disposable fixture. Three independent loopback receivers cover a healthy control and two write strategies. With one, two and three post-commit disconnections, the per-request fixture stored two, three and four rows respectively. The per-ID fixture kept one row in every run. Final receipts matched. This verifies the synthetic strategies only.
+The [repository audit](./lab-catalog.md#review-a-repository-retry-model) can replay the shortest modeled duplicate with a disposable fixture. Three independent loopback receivers cover a healthy control and two write strategies. With one, two and three post-commit disconnections, the per-request fixture stored two, three and four rows respectively. The per-ID fixture kept one row in every run. Final receipts matched. This verifies the synthetic strategies only.
 
 ## Delivery sequence
 

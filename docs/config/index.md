@@ -42,7 +42,7 @@ mono-font-family = ""       # e.g. "JetBrains Mono"
 files = []                  # absolute paths of route files
 ```
 
-The **Routes** view can edit this list for you with **Connect services**, **Choose file…** and **Remove**. See [Local routes](/guide/routes) for the connect flow and the route file format.
+The **Routes** view can edit this list for you with **Connect services**, **Choose file…** and **Remove**. See [Local routes](../guide/routes.md) for the connect flow and the route file format.
 
 ## Shared environment
 
@@ -61,7 +61,7 @@ device_key = "<64 lowercase hex characters>"
 | `country` | Country of the environment to use, `mx` or `br`. Missing means the first one the environment lists |
 | `enabled` | `true` (default) sends requests to the services of the environment; `false` keeps the environment joined but sends nothing to it |
 
-Only one environment can be joined. **From a teammate** in **Connect services**, the switch and **Leave** in the **Routes** view write this section, and edits made by hand apply live. The link is the credential of the environment: Beholder never logs it or shows more than a masked form, so keep `config.toml` private while you are joined. An invalid link is reported in the Routes view and ignored. See [Join a shared environment](/guide/routes#join-a-shared-environment).
+Only one environment can be joined. **From a teammate** in **Connect services**, the switch and **Leave** in the **Routes** view write this section, and edits made by hand apply live. The link is the credential of the environment: Beholder never logs it or shows more than a masked form, so keep `config.toml` private while you are joined. An invalid link is reported in the Routes view and ignored. See [Join a shared environment](../guide/routes.md#join-a-shared-environment).
 
 ## Ignoring and blocking hosts
 
@@ -110,7 +110,7 @@ time_field = "time"         # epoch milliseconds
 session_field = "session_id" # app session id; a new value means the app restarted
 ```
 
-Select **Start mapping** for each capture. These options only configure the recorder when you start it. See [Screen map](/guide/screen-map).
+Select **Start mapping** for each capture. These options only configure the recorder when you start it. See [Screen map](../guide/screen-map.md).
 
 - `app`: the name the map is saved under. Empty uses the app that is focused during the capture
 - `taps`: while a capture runs, Beholder reads touches and UI snapshots over `adb` to record which element you tapped. Set it to `false` to stop the recorder
@@ -136,7 +136,7 @@ controls = []
 lab_runs = false
 ```
 
-The [agent bridge guide](/guide/agent-bridge) lists the available controls and how to connect an MCP client. By default, clients can inspect data. Each module needs an explicit grant for controls. Setting `lab_runs = true` allows running and stopping tests independently of Lab editing.
+The [agent bridge guide](../guide/agent-bridge.md) lists the available controls and how to connect an MCP client. By default, clients can inspect data. Each module needs an explicit grant for controls. Setting `lab_runs = true` allows running and stopping tests independently of Lab editing.
 
 ## Test lab
 
@@ -150,14 +150,14 @@ Use **Lab → Library → Catalog overview → Customize** to choose panels. Beh
 The section is optional. The lab is a folder you keep outside Beholder, usually a private repository, so app data stays out of Beholder. Agents read it with `beholder_lab`. They can also start and stop runs, with `beholder_lab_run` and `beholder_lab_stop`, once you set `lab_runs = true` under `[agent]`; it is off by default, and an agent can never let through a request that the environment blocks.
 
 
-- `catalog/*.toml` defines [reusable actions and scenarios](/guide/lab-catalog) for an Android app
+- `catalog/*.toml` defines [reusable actions and scenarios](../guide/lab-catalog.md) for an Android app
 - `.argent/e2e/**/*.yaml`: Argent e2e tests
 - `matrices/*.toml`: the variants of a test. Each names a `test`, an `app`, an optional `prerequisite`, and `[[rows]]`, one variant per run, with a `name` and the `vars` passed as `argent e2e run <test> --var NAME=value`. The `test` can also be a suite folder (see `suites/*.toml` below): each variant runs the whole folder in order with its `vars`, and its report joins the reports of the folder's tests. The Lab shows the variants of a test on its page as Variants: a table of what each one changes, and a form for the one you pick. A value a variant does not set uses the test's default
 - A value in `vars` is fixed (`client = "C-1024"`) or live: a rule that Beholder resolves right before the run, after the environment has prepared and signed in the app. `{ live = "client with debt", db = "app.db", sql = "select id from clients where debt > 0 limit 1" }` pulls a fresh copy of the app database and takes the first cell of the query; `{ live = "first customer", request = "/v1/customers", pick = "items.0.id" }` reads the newest captured response of that path. `live` is the name the Lab shows. Live rules are written by you or your agent after looking at the data with `beholder_db_pull`, `beholder_db_query` and `beholder_requests`; a rule that finds nothing fails that variant with the reason. The run's report keeps the value it used
 - On a test's page, Values lists everything the test types, picks and checks; click one to see its steps. Vary turns a fixed text into a value each variant can change: every step that uses that text reads <code v-pre>{{var:NAME}}</code> instead, and the text becomes the test's default
 - `environments/*.toml`: environments. An environment is where a run happens and the only place that prepares the app: the app, version, country, role, test account, routes and protection (`[guard]`). It does not list tests; you pick it in Run in, on the header of a test or a suite, and it applies to everything you run except the suites that name their own. A variant's `vars` win over environment `vars`. An old `[run]` table in a variants file is no longer read; the Lab lists such files until you move those settings to an environment
 - `profiles/*.toml`: who uses the app. `[vars]` fills the values of the tests, `role` describes the user, `avd` is the emulator it runs on and `sign_in` the test that signs it in. What a profile sets wins over the environment. A profile without `avd` uses the one of the environment
-- `plans/*.toml`: saved combinations. `tests`, `environments` and `profiles` list the files that [Lab](/guide/lab) runs together
+- `plans/*.toml`: saved combinations. `tests`, `environments` and `profiles` list the files that [Lab](../guide/lab.md) runs together
 - The sign-in test runs before the first test and again after every data clear. If it fails, the test that was waiting for it is marked **Blocked**, and its report shows the steps, pictures and reason of the sign-in. With `wait_updates = true`, Lab opens the app after clearing its data and reads the CodePush update check from captured traffic. It continues immediately when the app is current. If an update is offered, Lab waits for deployment and restart and stops setup if the update takes over two minutes. It allows 30 seconds for a missing check or an unreadable response. The wait happens once per run and again only after the app is installed or its data is cleared. A permission that cannot be granted is reported as a warning instead of stopping the run
 - `suites/*.toml`: suites, tests run in order: `scenarios = ["matrices/cart.toml", ".argent/e2e/orders/create.yaml"]`. An entry under `matrices/` runs all the variants of its test; a test entry runs once. Add `environment = "qa-mx"` so the suite always runs in `environments/qa-mx.toml`, whatever Run in says; a suite that needs local routes or protection should name it. The environment's sign-in is skipped when it appears in the suite, because it already runs before each test
 - A suite entry can also be an Argent suite folder, one that holds a `suite.config.yaml` (`scenarios = [".argent/e2e/orders"]`). It expands to the tests of its `tests:` list in that order, or to its test files in name order when the list is missing. Its tests share one app session: the data is cleared and the permissions are granted only before the first. Each test runs in order; after a failure the rest of that folder is skipped, and reported as skipped, unless `continueOnFailure: true` is set in the folder's `suite.config.yaml`
@@ -195,9 +195,9 @@ With `checkpoint`, the first test of a suite folder prepares the rest: when it p
 
 `name` is the title Lab shows for an environment or a profile. Without it, the title comes from the file name. Suites, plans and results refer to the file, so changing `name` does not affect them.
 
-`routes` lists the ids of [local routes](/guide/routes) to turn on during a Lab run; Beholder restores their previous state when the run ends. If an id is not in your route files, Beholder reads the files again and, if it is still missing, the run does not start. A request sent to a route goes to your local service and is never refused by protection.
+`routes` lists the ids of [local routes](../guide/routes.md) to turn on during a Lab run; Beholder restores their previous state when the run ends. If an id is not in your route files, Beholder reads the files again and, if it is still missing, the run does not start. A request sent to a route goes to your local service and is never refused by protection.
 
-`mocks` names the group of [mocks](/guide/mocks) that answers during the run. Requests without a mock in that group go to the routes above, if you set them, or to the real server.
+`mocks` names the group of [mocks](../guide/mocks.md) that answers during the run. Requests without a mock in that group go to the routes above, if you set them, or to the real server.
 
 `[[guard.requests]]` lists requests the proxy refuses with `403` during a Lab run while `allow_writes` is `false`. `method` is exact or `*` for any method, `path` is a pattern where `*` matches anything, and an optional `host` takes the same forms as host rules. A refused request never leaves your machine, is still recorded, and shows in the report as "Blocked by Protection". In the Protection card each loaded route can be Off, Local or Block: Local sends its requests to your local service; Block adds a `*` rule for its path. The Let blocked requests through switch lets them through for the next runs without editing the file. From a request's detail, Block in Lab adds its method and path to an environment.
 

@@ -2,9 +2,9 @@
 
 The Emulators view manages everything Beholder needs on the device side.
 
-## Compare screens in Lab {#compare-screens-in-canvas}
+## Compare screens in Lab
 
-Open **Lab** and choose [**Canvas**](./lab#canvas) to watch up to four running Android emulators. Start capture for each emulator if you need its network evidence. **Focus** a screen to inspect its latest Lab result and up to 20 observed requests. An exchange on the same device may come from another action. Open the request and check its identifier before attributing it to a step.
+Open **Lab** and choose [**Canvas**](./lab.md#watch-the-devices) to watch up to four running Android emulators. Start capture for each emulator if you need its network evidence. **Focus** a screen to inspect its latest Lab result and up to 20 observed requests. An exchange on the same device may come from another action. Open the request and check its identifier before attributing it to a step.
 
 Live video prioritizes the selected screen and keeps at most two streams open. Other visible screens use snapshots. Pan a screen out of view to pause its images while Lab and request observations continue. Bring it back to resume.
 
@@ -39,7 +39,7 @@ Choose **New emulator**. Pick a device profile and a system image. Beholder list
 - For two to four emulators, enter a prefix. Check the generated names before creating the batch. Existing names are skipped. Up to two devices are created and started concurrently. Beholder checks capacity once at batch start. Hosts with fewer than six available CPU threads start one device at a time. On macOS two starts also require at least 16 GiB of RAM and normal memory pressure. On Linux they require 8 GiB of available memory. Each has separate app data. The remaining devices wait for an open slot.
 - From **Lab**, open a suite and choose **Add emulators**. Launch an existing device or create new ones. Watch each boot and review the selected devices under **Devices**. Lab and batch launches leave capture under your control. A suite can start capture when its environment requires it.
 
-If a device fails, the others continue. The status panel keeps the error for each failed device. If creation succeeded but boot failed, launch the existing AVD again. See [graphics on launch](../config/#android-emulator-graphics) to override the renderer.
+If a device fails, the others continue. The status panel keeps the error for each failed device. If creation succeeded but boot failed, launch the existing AVD again. See [graphics on launch](../config/index.md#android-emulator-graphics) to override the renderer.
 
 ## Duplicating an emulator
 

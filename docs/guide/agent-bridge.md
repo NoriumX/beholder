@@ -38,7 +38,7 @@ Beholder checks permissions on every control call. Remove a module to block subs
 | `hosts` | `beholder_host_set` toggles an existing host rule in the local configuration. |
 | `apks` | `beholder_apk_install` installs a regular APK file listed in the downloads folder. It can update an installed app. |
 | `doctor` | `beholder_doctor` runs host or device diagnostics. Repairs stay manual. |
-| `lab_act` | `beholder_act` sends one real tap through Argent on a selected Android emulator. Also requires `lab_runs = true`. See [action evidence](/guide/lab-catalog#inspect-one-action). |
+| `lab_act` | `beholder_act` sends one real tap through Argent on a selected Android emulator. Also requires `lab_runs = true`. See [action evidence](./lab-catalog.md#inspect-one-action). |
 | `lab_impact` | Map supplied paths and evaluate explicit retry assumptions against review metadata. |
 | `lab_reports` | Read coverage, comparison and audit summaries with temporary case identifiers. |
 | `lab_plan` | Share catalog structure, discover missing paths and validate a draft against the installed compiler. |
@@ -68,7 +68,7 @@ The profile limits that stdio process. All local clients share the desktop grant
 
 1. Check `beholder_capabilities` and the tools listed by this client. Enable **Lab planning** and, if needed, **Lab proposals** in Agent Bridge.
 2. Call `beholder_lab_context`. Pick a file and its revision. Use the returned action IDs in order. Use a matching template ID to retain business checks. Supply all parameter values explicitly.
-3. Send the same object to `beholder_lab_validate` and then `beholder_lab_propose`. Replace the revision below with the one returned for the [sample catalog](./lab-catalog#example-definition).
+3. Send the same object to `beholder_lab_validate` and then `beholder_lab_propose`. Replace the revision below with the one returned for the [sample catalog](./lab-catalog.md#example-definition).
 
 ```json
 {
@@ -113,7 +113,7 @@ Reports use the running desktop window and the same coverage calculations as the
 
 ### Verify two accepted scenarios in parallel
 
-Keep the Codex connection scoped to proposals and reports. Use separate [clean install profiles](./lab-catalog#run-from-a-clean-install) with [run-scoped draft counters](./lab-catalog#run-drafts-side-by-side). Confirm the disposable profiles, APK and loopback routes before starting either case.
+Keep the Codex connection scoped to proposals and reports. Use separate [clean install profiles](./lab-catalog.md#run-from-a-clean-installation) with [run-scoped draft counters](./lab-catalog.md#run-drafts-side-by-side). Confirm the disposable profiles, APK and loopback routes before starting either case.
 
 1. Ask Codex to call `beholder_lab_coverage` once per accepted case with its `file` and `row`. Use the saved scenario ID for `row`. Expect one untested case per query and two distinct handles.
 2. In **Coverage & performance**, select the first new card and choose **Open scenario → Run clean install**. Return to the canvas, open the second new card and choose **Run in parallel**. Check both selected names against the proposals. Opening a module directly can select its original template.
@@ -125,7 +125,7 @@ For a repeat, keep the catalog and fixture revisions unchanged. During execution
 
 ### Pair a draft with a simulated order
 
-Use two independent modules on different disposable profiles. The first needs a [scoped draft](./lab-catalog#run-drafts-side-by-side). The second needs a [dedicated receiver](./lab-catalog#recover-after-acknowledgement-and-a-dropped-status-response) with scoped cancellation and an Android outbox. Keep the receipt lookup and both interruptions confined to the local simulation.
+Use two independent modules on different disposable profiles. The first needs a [scoped draft](./lab-catalog.md#run-drafts-side-by-side). The second needs a [dedicated receiver](./lab-catalog.md#recover-after-acknowledgement-and-a-dropped-status-response) with scoped cancellation and an Android outbox. Keep the receipt lookup and both interruptions confined to the local simulation.
 
 Ask Codex to read both modules before selecting the templates.
 
@@ -171,9 +171,9 @@ Lab reads the inventory again and requires `draft.routing = "draft-only"`, match
 
 ### Map repository changes
 
-Enable **Lab change impact** for this optional workflow. Send up to 256 repository-relative filenames to `beholder_lab_impact` as `paths`. Lab applies the [existing mappings](./lab-catalog#change-impact). The response includes affected case handles, zero-based input indexes and unmapped indexes. Use `offset` for additional pages. An unmapped file remains a coverage gap.
+Enable **Lab change impact** for this optional workflow. Send up to 256 repository-relative filenames to `beholder_lab_impact` as `paths`. Lab applies the [existing mappings](./lab-catalog.md#change-impact). The response includes affected case handles, zero-based input indexes and unmapped indexes. Use `offset` for additional pages. An unmapped file remains a coverage gap.
 
-For a [local retry review](./lab-catalog#review-a-repository-retry-model), supply the generated v1 metadata object as `review` to `beholder_lab_repository`. Choose a listed `clientLine` and `serviceLine`, a `strategy` of `per-request` or `per-id`, and a `retryLimit` from one to three. Inspect outcomes under lost replies. The model describes an assumption. Reproduce any suspected defect in an isolated fixture before classifying it as an observed failure. Neither tool opens source files or runs repository commands.
+For a [local retry review](./lab-catalog.md#review-a-repository-retry-model), supply the generated v1 metadata object as `review` to `beholder_lab_repository`. Choose a listed `clientLine` and `serviceLine`, a `strategy` of `per-request` or `per-id`, and a `retryLimit` from one to three. Inspect outcomes under lost replies. The model describes an assumption. Reproduce any suspected defect in an isolated fixture before classifying it as an observed failure. Neither tool opens source files or runs repository commands.
 
 For a counterexample, the response includes a `reproduction` object for the shortest failing path. Save only that object to a new local JSON file. Choose **Repository audit → Open review or regression** and inspect the interruption count before selecting **Run in Lab**. The bridge never executes a fixture on its own. A null recipe means no duplicate was found within the modeled bound.
 
@@ -196,7 +196,7 @@ The repository and packaged resources include eight standalone `skills/beholder-
 
 Use `beholder_emulators` with `provisioning=true` to discover installed image packages, profiles and available launch slots. Pass an image's `pkg` as `image` when creating an emulator. Wait for the serial to appear online in `beholder_devices` after launch.
 
-Set [the Lab folder](/config/#test-lab), inspect it with `beholder_lab`, then check `beholder_lab_ready` for each device and environment. With `lab_runs = true`, call `beholder_lab_run` with a shared environment and one assignment per serial.
+Set [the Lab folder](../config/index.md#test-lab), inspect it with `beholder_lab`, then check `beholder_lab_ready` for each device and environment. With `lab_runs = true`, call `beholder_lab_run` with a shared environment and one assignment per serial.
 
 ```json
 {

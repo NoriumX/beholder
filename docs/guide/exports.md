@@ -22,6 +22,5 @@ git add . && git commit -m "capture after login fix"
 git diff   # shows exactly which endpoints changed
 ```
 
-::: tip Keep secrets out of the repo
-Collections contain real request bodies — including tokens captured from your traffic. Add the export folder to `.gitignore` if it holds authenticated traffic, or maintain a sanitized copy.
-:::
+> [!TIP]
+> **Keep secrets out of the repo.** Collections contain real request bodies — including tokens captured from your traffic. Add the export folder to `.gitignore` if it holds authenticated traffic, or maintain a sanitized copy.
