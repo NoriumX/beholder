@@ -79,6 +79,11 @@ export function deviceTabs(
   return tabs;
 }
 
+export function keepOrder(tabs: DeviceTab[], seen: string[]): DeviceTab[] {
+  for (const { id } of tabs) if (!seen.includes(id)) seen.push(id);
+  return [...tabs].sort((a, b) => seen.indexOf(a.id) - seen.indexOf(b.id));
+}
+
 export function nextTarget(tabs: DeviceTab[], target: Target): DeviceTab | null {
   const chosen = tabs.find((tab) => isTarget(tab, target));
   if (chosen) return chosen.serial === target.serial && chosen.avd === target.avd ? null : chosen;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DeviceSession } from "../../queries/deviceSessions";
 import type { AvdInfo, Device } from "../../store/types";
-import { deviceTabs, isConnected, isFrom, nextTarget, sameDevice, type Target } from "./deviceTabs";
+import { deviceTabs, isConnected, isFrom, keepOrder, nextTarget, sameDevice, type Target } from "./deviceTabs";
 
 const emulator = (serial: string): Device => ({ serial, state: "Online", is_emulator: true, model: "sdk gphone64" });
 const phone: Device = { serial: "R5CT91", state: "Online", is_emulator: false, model: "SM S911B" };
@@ -71,6 +71,14 @@ describe("deviceTabs", () => {
     });
     expect(after.map((t) => [t.id, t.serial])).toEqual([["Pixel_9", "emulator-5554"], ["Pixel_10", "emulator-5556"]]);
   });
+});
+
+it("keeps each tab in its place when adb lists the devices in another order", () => {
+  const seen: string[] = [];
+  const list = (...devices: Device[]) => keepOrder(tabs({ devices }), seen).map((t) => t.id);
+  expect(list(emulator("emulator-5556"), phone)).toEqual(["emulator-5556", "R5CT91"]);
+  expect(list(emulator("emulator-5554"), phone, emulator("emulator-5556"))).toEqual(["emulator-5556", "R5CT91", "emulator-5554"]);
+  expect(list(phone, emulator("emulator-5556"))).toEqual(["emulator-5556", "R5CT91"]);
 });
 
 it("tells apart two emulators that used the same port", () => {

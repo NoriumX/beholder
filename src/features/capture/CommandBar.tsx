@@ -115,7 +115,7 @@ export function CommandBar() {
 
   return (
     <header data-tauri-drag-region className="app-toolbar relative z-30 h-[46px] shrink-0">
-      <div data-tauri-drag-region className="flex h-full flex-nowrap items-center gap-3 pl-[76px] pr-3">
+      <div data-tauri-drag-region className="flex h-full flex-nowrap items-center gap-3 pl-[86px] pr-3">
         {hasTabs(view) && (
           <div className="flex h-full min-w-0 items-center gap-1">
             <DeviceStrip tabs={tabs} chosen={chosen} all={showsAll} withAll={several && canMix(view)} />

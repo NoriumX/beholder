@@ -5,10 +5,11 @@ import { useAvdsQuery } from "../../queries/emulators";
 import { useDeviceNames } from "../../queries/mocks";
 import { useTraffic } from "../../store/traffic";
 import type { AvdInfo, Device } from "../../store/types";
-import { deviceTabs, isTarget, type DeviceTab, type Target } from "./deviceTabs";
+import { deviceTabs, isTarget, keepOrder, type DeviceTab, type Target } from "./deviceTabs";
 
 const NO_DEVICES: Device[] = [];
 const NO_AVDS: AvdInfo[] = [];
+const seenTabs: string[] = [];
 
 export function useTarget(): Target {
   const serial = useTraffic((s) => s.targetSerial);
@@ -32,7 +33,7 @@ export function useDeviceTabs() {
   const all = useTraffic((s) => s.allDevices);
   const booting = useTraffic((s) => (s.onboarding?.booted ? null : s.onboarding?.avdName ?? null));
   const tabs = useMemo(
-    () => deviceTabs({ devices, avds, sessions, target, booting, readAt }),
+    () => keepOrder(deviceTabs({ devices, avds, sessions, target, booting, readAt }), seenTabs),
     [devices, avds, sessions, target, booting, readAt],
   );
   const chosen = tabs.find((tab) => isTarget(tab, target)) ?? null;
