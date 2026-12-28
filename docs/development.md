@@ -31,12 +31,7 @@ npm run tauri build      # Production bundle (.app and .dmg)
 
 ## Documentation site
 
-```bash
-npm run docs:dev         # Local docs server
-npm run docs:build       # Static site into docs/.vitepress/dist
-```
-
-Documentation deploys to GitHub Pages automatically via `.github/workflows/docs.yml`.
+These pages are the Markdown files in `docs/`. [NoriumX apps](https://apps.noriumx.org/beholder/docs/) publishes the version on `main`. Link pages by file, such as `./guide/capture.md`, and list new ones in `docs/index.md`, which is also the menu.
 
 ## Conventions
 

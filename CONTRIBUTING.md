@@ -52,7 +52,7 @@ The tap moved from `JavierGaMa/homebrew-tap` to `NoriumX/homebrew-tap`. Beholder
 
 - **Rust crates** live under `crates/` — capture (`bh-proxy`), device control (`bh-device`), PKI (`bh-ca`), and domain types (`bh-core`)
 - **Frontend** is feature-based under `src/features/`
-- **Docs** live in `docs/` (VitePress) — `npm run docs:dev` to preview
+- **Docs** live in `docs/` as plain Markdown and are published at [apps.noriumx.org](https://apps.noriumx.org/beholder/docs/). List new pages in `docs/index.md`
 
 ## Reporting bugs
 
