@@ -28,10 +28,6 @@ dist-ssr
 src-tauri/gen/schemas
 src-tauri/binaries/
 
-# Docs build output
-docs/.vitepress/dist
-docs/.vitepress/cache
-
 .atl/*
 .odd/
 odd/

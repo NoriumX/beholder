@@ -112,7 +112,7 @@ One compact row sits at the top of the Routes view with the name, who shares it,
 
 ## Manual configuration
 
-**Connect services**, **Choose file…** and **Remove** only edit the `files` list shown here, so you can also manage it by hand. The joined environment lives in its own `[share]` section, see [Configuration](/config/#shared-environment).
+**Connect services**, **Choose file…** and **Remove** only edit the `files` list shown here, so you can also manage it by hand. The joined environment lives in its own `[share]` section, see [Configuration](../config/index.md#shared-environment).
 
 ```toml
 [routes]

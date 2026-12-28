@@ -6,7 +6,7 @@
 
 ## Review a proposed scenario
 
-Choose a module in **Lab → Library → Catalog overview**. Use **Discover scenarios** to find uncovered paths, or ask a [connected MCP agent](./agent-bridge#discover-missing-scenarios) to propose one. Open **Agent review → Review proposal**, check the path and expected results on the canvas, then choose the devices and verify the services. A saved proposal starts untested.
+Choose a module in **Lab → Library → Catalog overview**. Use **Discover scenarios** to find uncovered paths, or ask a [connected MCP agent](./agent-bridge.md#discover-missing-scenarios) to propose one. Open **Agent review → Review proposal**, check the path and expected results on the canvas, then choose the devices and verify the services. A saved proposal starts untested.
 
 ![Lab Start with three saved scenarios and a queued cart proposal](./lab-validation/agent-review.png)
 
@@ -39,7 +39,7 @@ Seven parallel rounds completed **28/28** read-only cases. All 48 inspector comp
 
 ![Four cases across two suites with the selected case’s CPU, memory and service checks](./lab-validation/coverage.png)
 
-A [separate warm benchmark](./lab-roadmap#matched-warm-runs) ran the same two suites with both emulators already running. All 32 measured cases passed. Each column shows the median of four rounds after warm-up.
+A [separate warm benchmark](./lab-roadmap.md#matched-warm-runs) ran the same two suites with both emulators already running. All 32 measured cases passed. Each column shows the median of four rounds after warm-up.
 
 | Whole test stack | Sequential | Parallel |
 | --- | ---: | ---: |
@@ -55,11 +55,11 @@ Parallel execution took **48.3% less wall time** at higher concurrent CPU demand
 
 | Question | Observed result |
 | --- | --- |
-| Can a saved state be verified? | [Draft transitions](./lab-roadmap#verified-draft-transitions) distinguished three restored rows from a fresh draft. Screen Map retained all three observed transitions after restart. |
+| Can a saved state be verified? | [Draft transitions](./lab-roadmap.md#verified-draft-transitions) distinguished three restored rows from a fresh draft. Screen Map retained all three observed transitions after restart. |
 | Does cancellation affect the other run? | Across six simulated submissions, four completed with distinct receipts. The two cancelled runs wrote no orders. Late redelivery produced no extra writes during observation. |
-| Did the duplicate startup read return? | [Three schedules](./lab-roadmap#scheduled-parallel-drafts) covered six overlapping rounds. Twelve clean installs made twelve initial GETs. Lab and the service agreed on all 36 stage reads. All 240 checks passed. |
-| Which bundle ran at launch? | The earlier 12 installs had first-screen evidence only. Four [instrumented clean starts](./lab-roadmap#cold-start-bundle-identity) matched the JavaScript entry receipt, with 80/80 business checks. |
-| Can an operator repair a tap? | [Two reviewed repairs](./lab-roadmap#live-tap-repair) passed 20/20 each after the original expectations were explicitly restored. A scheduled repeat passed on both devices. |
+| Did the duplicate startup read return? | [Three schedules](./lab-roadmap.md#scheduled-parallel-drafts) covered six overlapping rounds. Twelve clean installs made twelve initial GETs. Lab and the service agreed on all 36 stage reads. All 240 checks passed. |
+| Which bundle ran at launch? | The earlier 12 installs had first-screen evidence only. Four [instrumented clean starts](./lab-roadmap.md#cold-start-bundle-identity) matched the JavaScript entry receipt, with 80/80 business checks. |
+| Can an operator repair a tap? | [Two reviewed repairs](./lab-roadmap.md#live-tap-repair) passed 20/20 each after the original expectations were explicitly restored. A scheduled repeat passed on both devices. |
 
 ## What still needs proof
 
@@ -67,4 +67,4 @@ Packaged Lab ran synthetic sign-in and payment preview through two Android 37 sh
 
 To close M3, verify the app’s startup bundle and six local services, then repeat the uninterrupted clean-install-to-preview path on both devices with submission disabled. Keep the human authoring and repair timing study and the Linux pilot separate from this result.
 
-For a reproducible first check, [replay the sample cart](./lab-catalog#practice-with-a-sample-cart) offline. The four recordings exercise a correct total, a wrong total, missing evidence and a verified navigation step.
+For a reproducible first check, [replay the sample cart](./lab-catalog.md#practice-with-a-sample-cart) offline. The four recordings exercise a correct total, a wrong total, missing evidence and a verified navigation step.

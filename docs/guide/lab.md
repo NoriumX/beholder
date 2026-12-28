@@ -10,7 +10,7 @@ Lab runs your saved tests on emulators and shows what failed. You say what to ru
 | **on** | One or more environments: the app version and who answers it |
 | **as** | One or more profiles: who uses the app and on which emulator |
 
-Press a part to change it, then press **Run**. Choose the [Lab folder](/config/#test-lab) first. If a part has nothing to choose, Lab tells you what is missing.
+Press a part to change it, then press **Run**. Choose the [Lab folder](../config/index.md#test-lab) first. If a part has nothing to choose, Lab tells you what is missing.
 
 Lab runs every test once for each environment and profile you picked. Two environments and two profiles run each test four times. Up to four emulators work at the same time and the rest wait for their turn.
 
@@ -18,7 +18,7 @@ Lab runs every test once for each environment and profile you picked. Two enviro
 
 Open **on** and choose **New environment**. The pencil next to a name edits it. You can change its name at any time: saved combinations and past results stay with it.
 
-- **Who answers your app?** Turn on a group of [mocks](./mocks), a [local service](./routes) or both. Mocks answer first, then the local service. Everything else goes to the real server. If the group or the service is missing when you press **Run**, Lab names it and does not start
+- **Who answers your app?** Turn on a group of [mocks](./mocks.md), a [local service](./routes.md) or both. Mocks answer first, then the local service. Everything else goes to the real server. If the group or the service is missing when you press **Run**, Lab names it and does not start
 - **Block real orders** starts turned on. Lab refuses the requests that change data on the server and shows which ones under the switch. It copies the rules of the environment you started from. If none of them covers orders, it adds `PUT`, `PATCH`, `DELETE` and every `POST` with `order` in its path. Check that this covers your app: an order sent to another path is not blocked. **More settings** shows the full list. Your mocks and your local service still answer orders, because those never leave your computer
 
 ## Create a profile
@@ -40,17 +40,17 @@ Open **as** and choose **New profile**. Give it a role, a country and the emulat
 
 A result belongs to its environment and profile. When you change the test, the environment or the profile, the old result shows as changed until you run it again.
 
-## Watch the devices {#canvas}
+## Watch the devices
 
 **Canvas** shows the emulators live, up to four. Each one has the test it is running, the screens it already went through and the last request that failed. The devices of your profiles appear on their own. **Add device** shows another one.
 
 - Drag the background to move and use the wheel to zoom
 - **Focus** shows one device with its recent requests. Press Escape to go back
 - Press a device that finished to open its result
-- **Live video** replaces the pictures with video. See [how it works](./emulators#compare-screens-in-canvas)
+- **Live video** replaces the pictures with video. See [how it works](./emulators.md#compare-screens-in-lab)
 
 The canvas only watches. Closing a device there does not stop its test. **Stop** at the top stops the whole run.
 
 ## Everything else
 
-The three dots open **Library**, with the suites, single tests, variants, coverage and the [action catalog](./lab-catalog). Its suites and tests show the last result in the environment under **Run in**, with any profile. While Lab runs a line of tests, Library cannot start another one. **Stop all** ends the whole line from there.
+The three dots open **Library**, with the suites, single tests, variants, coverage and the [action catalog](./lab-catalog.md). Its suites and tests show the last result in the environment under **Run in**, with any profile. While Lab runs a line of tests, Library cannot start another one. **Stop all** ends the whole line from there.

@@ -10,9 +10,8 @@ Beholder is a macOS desktop app that shows you exactly what your React Native ap
   - An emulator AVD with a **Google APIs** image (not Google Play)
 - Node 18+ and Rust for building from source
 
-::: warning Google Play images will not work
-Google Play emulator images refuse `adb root`, which Beholder needs to install its certificate. The emulator creation wizard only offers Google APIs images for this reason. Existing Play-based AVDs show a `no root` badge.
-:::
+> [!WARNING]
+> **Google Play images will not work.** Google Play emulator images refuse `adb root`, which Beholder needs to install its certificate. The emulator creation wizard only offers Google APIs images for this reason. Existing Play-based AVDs show a `no root` badge.
 
 ## Install Beholder
 
@@ -39,9 +38,8 @@ The first Rust build takes a couple of minutes. Subsequent builds are fast.
 2. **Press Capture** — Beholder installs its CA as a system certificate (into the Conscrypt apex on Android 14+), starts a local MITM proxy, and points the emulator's global proxy at it.
 3. **Use your app** — open your React Native app on the emulator. Requests appear in real time.
 
-::: tip Metro timing
-A React Native app in development makes no network requests until the Metro bundle loads. An empty request list right after launch is normal — wait for the bundle, then interact with the app.
-:::
+> [!TIP]
+> **Metro timing.** A React Native app in development makes no network requests until the Metro bundle loads. An empty request list right after launch is normal — wait for the bundle, then interact with the app.
 
 ## What "non-invasive" means
 

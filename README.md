@@ -1,25 +1,25 @@
 # Beholder
 
-[![Documentation](https://img.shields.io/badge/docs-vitepress-000000)](https://noriumx.github.io/beholder/)
+[Download](https://apps.noriumx.org/#beholder) · [Documentation](https://apps.noriumx.org/beholder/docs/)
 
 Non-invasive network traffic inspector for React Native apps on Android emulators.
 
 **Watch your app's traffic — hands off your app's code.** No interceptors, no manifest changes, no Flipper.
 
-![Beholder hero screenshot](docs/public/screenshot.png)
+![Beholder showing the screen map of an app](https://apps.noriumx.org/beholder-screen-map.png)
 
 ## What it does
 
 - **HTTPS and WebSocket inspection** — bodies, headers, timing, JSON tree with click-to-copy paths, inline image previews
-- **Zero changes to your app** — certificate and proxy are applied when a capture starts and reverted when it stops ([how it works](https://noriumx.github.io/beholder/guide/capture))
-- **Mocks** — press Mock on any request to give your app an empty list, an error, no connection or your own JSON, while everything else keeps using the real server ([mocks](https://noriumx.github.io/beholder/guide/mocks))
-- **Local routes** — connect a local stack or a route file from the app and send selected path prefixes to your machine without touching the app ([local routes](https://noriumx.github.io/beholder/guide/routes))
-- **Screen map** — screens, transitions and the endpoints each screen calls, built from your screen view analytics and optionally your React Native source ([screen map](https://noriumx.github.io/beholder/guide/screen-map))
+- **Zero changes to your app** — certificate and proxy are applied when a capture starts and reverted when it stops ([how it works](https://apps.noriumx.org/beholder/docs/guide/capture/))
+- **Mocks** — press Mock on any request to give your app an empty list, an error, no connection or your own JSON, while everything else keeps using the real server ([mocks](https://apps.noriumx.org/beholder/docs/guide/mocks/))
+- **Local routes** — connect a local stack or a route file from the app and send selected path prefixes to your machine without touching the app ([local routes](https://apps.noriumx.org/beholder/docs/guide/routes/))
+- **Screen map** — screens, transitions and the endpoints each screen calls, built from your screen view analytics and optionally your React Native source ([screen map](https://apps.noriumx.org/beholder/docs/guide/screen-map/))
 - **Metrics** — downloaded/uploaded wire bytes per session and per domain, p50/p95 latency, slowest requests, media and download breakdowns, saved snapshots to compare runs
 - **SQL console** — pull any app database from the emulator and query it read-only with schema-aware autocomplete
 - **Agent bridge + MCP** — a local API and an MCP server so coding agents can inspect traffic, metrics, and query databases without leaving the terminal. Device controls, Lab actions and database edits require explicit permissions
-- **Emulator management** — create capture-ready emulators and repair broken ones with the built-in [Doctor](https://noriumx.github.io/beholder/guide/doctor)
-- **Exports and theming** — HAR, Postman, and Bruno collections; Ghostty-style [`config.toml`](https://noriumx.github.io/beholder/config/) with live reload
+- **Emulator management** — create capture-ready emulators and repair broken ones with the built-in [Doctor](https://apps.noriumx.org/beholder/docs/guide/doctor/)
+- **Exports and theming** — HAR, Postman, and Bruno collections; Ghostty-style [`config.toml`](https://apps.noriumx.org/beholder/docs/config/) with live reload
 
 ## Install
 

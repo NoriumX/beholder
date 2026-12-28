@@ -30,6 +30,6 @@ With the [Beholder companion app](https://apps.noriumx.org/#beholder) 0.3.0 or n
 
 ## Limits
 
-- Without the companion, the global proxy affects the whole phone. Apps that do not trust the certificate fail their HTTPS requests while capturing; hosts in `tls_bypass_hosts` in `config.toml` are relayed untouched, see [Ignoring and blocking hosts](/config/#ignoring-and-blocking-hosts).
+- Without the companion, the global proxy affects the whole phone. Apps that do not trust the certificate fail their HTTPS requests while capturing; hosts in `tls_bypass_hosts` in `config.toml` are relayed untouched, see [Ignoring and blocking hosts](../config/index.md#ignoring-and-blocking-hosts).
 - Clients that ignore the system proxy or pin certificates are not captured.
 - iPhones are not supported.

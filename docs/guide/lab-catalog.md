@@ -4,17 +4,17 @@ A catalog module groups reusable actions and scenarios for one Android app. A sc
 
 ## Library and catalog overview
 
-This page covers the **Library** of Lab. Open it from the three dots in [Lab](./lab). It lists suites, environments, tests and the action catalog. **Back to Lab** returns to your runs.
+This page covers the **Library** of Lab. Open it from the three dots in [Lab](./lab.md). It lists suites, environments, tests and the action catalog. **Back to Lab** returns to your runs.
 
 Choose **Catalog overview** under **Action catalog** for the views below. **Back to Library** returns to your tests.
 
 Open **Set up Lab** to check your device, Argent, folder, app build and service routes. A route listed in a file still needs a service check. Choose a module and select **Connect & check services** to verify its targets and fixture before navigation.
 
-**Start** shows saved scenarios for the selected module. Choose **View steps** to inspect a case or **Compose scenario** to select actions manually. For a request in your own words, ask a [connected agent](./agent-bridge#connect-a-lab-client) to propose a case. Check its steps under **Agent review**. **Customize** controls which panels appear on Start. Expand **Testing tools** for Screen Map, Network, SQLite, routes and APKs.
+**Start** shows saved scenarios for the selected module. Choose **View steps** to inspect a case or **Compose scenario** to select actions manually. For a request in your own words, ask a [connected agent](./agent-bridge.md#connect-a-lab-client) to propose a case. Check its steps under **Agent review**. **Customize** controls which panels appear on Start. Expand **Testing tools** for Screen Map, Network, SQLite, routes and APKs.
 
 **Results** shows the latest verdict per case. **Needs review** groups failed, blocked, mixed and outdated results. Filter by name or group and open a case to inspect its evidence. **Coverage & performance** compares runs under matching conditions.
 
-**Live devices** opens the [canvas](./lab#canvas) to compare screens.
+**Live devices** opens the [canvas](./lab.md#watch-the-devices) to compare screens.
 
 Choose **View steps** on a saved scenario or select a module and scenario in **Scenario canvas**. Drag the background to pan, zoom to inspect a path and select a node to see its transition. **Review run settings** opens the scenario in the catalog. Check the target and services there before running. **Use as template** copies the path, inputs and matching expectations for review. Saving creates a separate scenario. Draft-only repairs stay in their original approval flow.
 
@@ -24,12 +24,12 @@ On **Start**, select a module and choose **Discover scenarios** next to **Compos
 
 Choose **Review on canvas** to inspect the UI steps, enter synthetic test values and confirm the starting state. Saving creates a separate case. Inspect the target and protected paths before running navigation. New paths do not inherit business expectations from different paths.
 
-[Connected agents](./agent-bridge#discover-missing-scenarios) can also queue proposals. Select a pending item under **Agent review** and choose **Review proposal**. **Library** lists every pending proposal, including dismiss and revalidation controls.
+[Connected agents](./agent-bridge.md#discover-missing-scenarios) can also queue proposals. Select a pending item under **Agent review** and choose **Review proposal**. **Library** lists every pending proposal, including dismiss and revalidation controls.
 
 ## Start with a screen check
 
-1. Configure a [Lab folder](/config/#test-lab) outside Beholder. Open **Lab → Library** and click **+** beside **Action catalog**. Enter the module name and the Android package.
-2. Choose **New action**. Name a start state, such as Cart. Leave the end state blank when the action stays on that screen. Choose a testID recorded by [Screen map](./screen-map) or enter one you verified on the device.
+1. Configure a [Lab folder](../config/index.md#test-lab) outside Beholder. Open **Lab → Library** and click **+** beside **Action catalog**. Enter the module name and the Android package.
+2. Choose **New action**. Name a start state, such as Cart. Leave the end state blank when the action stays on that screen. Choose a testID recorded by [Screen map](./screen-map.md) or enter one you verified on the device.
 3. Choose **Check a value** and give the expected text a parameter name such as `amount`. End the action with a check. Save it.
 4. Open **Scenarios** and choose **Compose scenario**. Describe the feature and the required starting screen and data. Pick actions in order. Each subsequent choice starts where the previous action ends. Enter each named value once.
 5. Select the device and open the app on the required screen. Expand **Action path** to review the exact steps. **Run checks** waits for visible elements and compares text. It does not tap, type, reset app data, install anything or sign in.
@@ -40,14 +40,14 @@ Choose **Compare with saved Screen Map** in the last result if needed, then expa
 
 ## Practice with a sample cart
 
-Save <a href="../lab/cart.toml" download>cart.toml</a> as a new file in the `catalog` folder of a disposable Lab. Keep the JSON files outside `catalog`. Refresh the catalog and open **Cart review**. Select a scenario, choose **Replay scenario → Open trace** and load the matching recording. This exercise works offline without an APK, a running emulator or services.
+Save [cart.toml](../public/lab/cart.toml) as a new file in the `catalog` folder of a disposable Lab. Keep the JSON files outside `catalog`. Refresh the catalog and open **Cart review**. Select a scenario, choose **Replay scenario → Open trace** and load the matching recording. This exercise works offline without an APK, a running emulator or services.
 
 | Scenario | Recording | Expected result |
 | --- | --- | --- |
-| Verify a prepared cart | <a href="../lab/total-pass.json" download>total-pass.json</a> | Pass. The visible total is $50.00. |
-| Verify a prepared cart | <a href="../lab/total-fail.json" download>total-fail.json</a> | Fail. The observed total is $49.00. |
-| Verify a prepared cart | <a href="../lab/total-missing.json" download>total-missing.json</a> | Inconclusive. The control is visible but the recording lacks its text. |
-| Open and verify the cart | <a href="../lab/open-cart.json" download>open-cart.json</a> | Pass. A confirmed tap leads to the expected cart. |
+| Verify a prepared cart | [total-pass.json](../public/lab/total-pass.json) | Pass. The visible total is $50.00. |
+| Verify a prepared cart | [total-fail.json](../public/lab/total-fail.json) | Fail. The observed total is $49.00. |
+| Verify a prepared cart | [total-missing.json](../public/lab/total-missing.json) | Inconclusive. The control is visible but the recording lacks its text. |
+| Open and verify the cart | [open-cart.json](../public/lab/open-cart.json) | Pass. A confirmed tap leads to the expected cart. |
 
 To copy the last case, open **Cart review → Open and verify the cart** in **Scenario canvas**. Choose **Use as template** and check that the expected amount is `$50.00`. Open **Business checks** to review the inherited request count and time limit. Replay checks the recorded UI steps only. The HTTP rule and scenario time budget need a live run against a matching test app and fixture.
 
@@ -221,9 +221,9 @@ To identify a cold start, publish the same line once at `files/beholder-startup-
 
 Lab must confirm the process is absent and the startup file is missing before launch. Both samples must then match the startup file and the live process. **Startup JS bundle** shows the resulting digest in `runContext.activeBundle`. A stale or missing startup file leaves only first-screen evidence. Scheduled regressions compare the two rounds per profile and show **Startup bundle matched** only when all profiles report the same verified digest. The base APK hash is checked separately.
 
-## Plan a scenario with an agent {#describe-a-scenario}
+## Plan a scenario with an agent
 
-Write your request in the [MCP client](./agent-bridge#connect-a-lab-client). For the sample cart, ask the agent to open the cart, verify a total of $50.00 and propose the test without running it.
+Write your request in the [MCP client](./agent-bridge.md#connect-a-lab-client). For the sample cart, ask the agent to open the cart, verify a total of $50.00 and propose the test without running it.
 
 1. The agent reads the current catalog and supplies an ordered list of action IDs, the revision and explicit synthetic values. Ask the agent to flag missing actions or ambiguous expectations.
 2. Open **Lab → Library → Catalog overview → Agent review → Review proposal**. Select each node to inspect its entry and exit screens, checks and inputs. Verify the starting state, protected controls and business expectations. Request a new proposal if the sequence is wrong.
@@ -310,7 +310,7 @@ Local navigation restricts captured traffic to the selected routes and allows on
 
 For a module that already uses Cockpit, keep `[cockpit]` and use its advertised file ID as `environment`. Choose exactly one route source for navigation. In Lab, **Connect services** selects only that environment and preserves other connected files. If the file is missing or invalid, check the address and the external provider. Use **Routes** for general environment switching. **Check services** verifies the following conditions again before navigation.
 
-- The local [discovery endpoint](./routes) advertises the requested file and a `services` array containing its expected routes. Older discovery documents still work for ordinary route discovery.
+- The local [discovery endpoint](./routes.md) advertises the requested file and a `services` array containing its expected routes. Older discovery documents still work for ordinary route discovery.
 - The local file matches the advertised routes, including order, prefixes, ports and health paths. Its required routes are connected. A shared stack cannot be active.
 - Declared health endpoints return HTTP 2xx. A service without a health path is checked for reachability at its root, where a 404 is also accepted.
 
@@ -719,7 +719,7 @@ The receiver must validate synthetic payloads and never forward them. Verificati
 
 Each compiled scenario keeps its plan and last result under `runs/_catalog/<module>/<scenario>/<revision>/`. A change to the compiled steps, package, request rules or service source and requirements creates a separate result. Refresh and review a changed file before saving or running again. The browser preview uses example data and cannot run device tests.
 
-See the [delivery plan](./lab-roadmap) for fixture isolation, wider coverage, performance and assisted authoring.
+See the [delivery plan](./lab-roadmap.md) for fixture isolation, wider coverage, performance and assisted authoring.
 
 ## Coverage and performance
 
@@ -778,7 +778,7 @@ Each affected case appears once. Expand the changed files in its inspector to se
 
 ## Several devices at once
 
-Open a suite and select devices in **Devices**. Select one for tests that depend on each other. Select several to split independent scenarios. **Add emulators** lets you launch up to four stopped AVDs or [create several](./emulators#creating-a-beholder-ready-emulator) without leaving the suite. New devices are selected after boot. Check the assignments before starting.
+Open a suite and select devices in **Devices**. Select one for tests that depend on each other. Select several to split independent scenarios. **Add emulators** lets you launch up to four stopped AVDs or [create several](./emulators.md#creating-a-beholder-ready-emulator) without leaving the suite. New devices are selected after boot. Check the assignments before starting.
 
 With no devices selected, **Assign 2 suites** previews one runnable suite per available emulator, starting with the open suite. The count changes with availability. The preview skips busy devices and conflicting assignments. Review the suite and environment on each row before starting.
 
@@ -995,7 +995,7 @@ Use `node scripts/lab-pilot/benchmark.mjs <folder>` with Node 24 to analyze an i
 
 Add `startup` to each measured event to distinguish `warm` from `cold-app`. For the latter, stop the app on both devices and confirm neither process exists before dispatch. Android stays running. For service-backed rounds, also supply a fixed `serviceRevision` and the positive integer `requests` observed during that window. The analyzer rejects mixed or incomplete profiles, counts requests and omits the revision identifier. Older logs without these fields can be analyzed together.
 
-The report checks job success, profile equality, suite overlap, equal round counts and sampling gaps over 250 ms. It returns per-round measurements and medians without device or test identifiers. CPU at 100% means one core. Compare only runs with the same starting conditions and external services. See [matched warm runs](./lab-roadmap#matched-warm-runs).
+The report checks job success, profile equality, suite overlap, equal round counts and sampling gaps over 250 ms. It returns per-round measurements and medians without device or test identifiers. CPU at 100% means one core. Compare only runs with the same starting conditions and external services. See [matched warm runs](./lab-roadmap.md#matched-warm-runs).
 
 ### Run four draft scenarios in parallel
 

@@ -8,7 +8,7 @@ Network traffic inspector for React Native apps on Android emulators (Tauri 2).
 - Rust: `cargo test --workspace` and `cargo check --workspace` from the repo root
 - Frontend: `npm run check` (tsc), `npm run lint` (eslint), `npm test` (vitest run)
 - App: `npm run tauri dev`; production: `npm run tauri build`
-- Docs: `npm run docs:dev` / `npm run docs:build` (VitePress in `docs/`)
+- Docs: plain Markdown in `docs/`, published by `NoriumX/apps` at `apps.noriumx.org/beholder/docs/`. Link pages by file (`./capture.md`) and list new pages in `docs/index.md`, which is also the site's menu
 
 ## Conventions
 
