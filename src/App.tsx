@@ -499,6 +499,7 @@ export default function App() {
       {onboarding && (
         <div className="anim-pop-in absolute bottom-6 right-6 z-40 w-[420px] max-w-[calc(100vw-3rem)] shadow-[var(--shadow-3)]">
           <OnboardingPanel
+            key={onboarding.avdName}
             avdName={onboarding.avdName}
             createdNew={onboarding.createdNew}
             onCancel={() => setOnboarding(null)}

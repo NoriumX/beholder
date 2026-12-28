@@ -10,7 +10,7 @@ import { canMix, hasTabs, nextTarget, type DeviceTab } from "./deviceTabs";
 import { DeviceStrip } from "./DeviceStrip";
 import { chooseTab, useDeviceTabs } from "./useDeviceTabs";
 import { MappingControl } from "../screenmap/MappingControl";
-import { captureTab, restartTab, stopTab } from "./startCapture";
+import { captureTab, openEmulator, restartTab, stopTab } from "./startCapture";
 import { useDeviceWizard } from "../devices/store";
 import { useCaptureHealthQuery, type CaptureCheckT } from "../../queries/captureHealth";
 import { useMocks } from "../../queries/mocks";
@@ -36,9 +36,7 @@ const HEALTH_TONE_CLS: Record<HealthTone, string> = {
 export function CommandBar() {
   const metro = useTraffic((s) => s.metro);
   const view = useTraffic((s) => s.activeView);
-  const setTarget = useTraffic((s) => s.setTarget);
   const setActiveView = useTraffic((s) => s.setActiveView);
-  const setOnboarding = useTraffic((s) => s.setOnboarding);
 
   const adbQ = useAdbDevicesQuery(true);
   const avdsQ = useAvdsQuery();
@@ -72,11 +70,10 @@ export function CommandBar() {
   }, [tabs, target]);
 
   async function openAvd(avd: AvdInfo) {
-    setTarget(null, avd.name, "emulator");
-    useTraffic.getState().setAllDevices(false);
+    setError(null);
     try {
       await invoke("launch_avd", { name: avd.name });
-      setOnboarding({ avdName: avd.name, createdNew: false });
+      openEmulator(avd.name, false);
     } catch (e) {
       setError(String(e));
     }

@@ -13,7 +13,7 @@ vi.mock("../../lib/tauri", () => ({
 
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 
-const { captureTab, restartTab, startCapture, stopCapture, stopTab } = await import("./startCapture");
+const { captureOpened, captureTab, openEmulator, restartTab, startCapture, stopCapture, stopTab } = await import("./startCapture");
 const { useTraffic } = await import("../../store/traffic");
 const { useDeviceWizard } = await import("../devices/store");
 const { queryClient } = await import("../../lib/query");
@@ -108,5 +108,41 @@ describe("a captured emulator that is no longer on its port", () => {
     await stopTab({ serial: null, session });
     expect(calls.map((c) => c.command)).toEqual(["capture_stop"]);
     expect(useTraffic.getState().targetAvd).toBeNull();
+  });
+});
+
+describe("opening an emulator", () => {
+  const running = (serial: string, device: string) =>
+    queryClient.setQueryData(deviceSessionsKey, [{ serial, device, capturing: true } as DeviceSession]);
+  const target = () => [useTraffic.getState().targetSerial, useTraffic.getState().targetAvd];
+
+  beforeEach(() => {
+    useTraffic.getState().setOnboarding(null);
+    useTraffic.getState().setTarget("emulator-5554", "Pixel_9", "emulator");
+    useTraffic.getState().setAllDevices(true);
+  });
+
+  it("chooses and captures it when nothing else is being captured", async () => {
+    openEmulator("Pixel_10", false);
+    expect(target()).toEqual([null, "Pixel_10"]);
+    expect(useTraffic.getState().allDevices).toBe(false);
+    expect(await captureOpened("emulator-5556", "Pixel_10")).toBe(4321);
+  });
+
+  it("leaves the chosen device and its capture alone while another one is captured", async () => {
+    running("emulator-5554", "Pixel_9");
+    openEmulator("Pixel_10", false);
+    expect(target()).toEqual(["emulator-5554", "Pixel_9"]);
+    expect(useTraffic.getState().allDevices).toBe(true);
+    expect(useTraffic.getState().onboarding).toEqual({ avdName: "Pixel_10", createdNew: false });
+    expect(await captureOpened("emulator-5556", "Pixel_10")).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it("does not count the capture it had before it was closed", async () => {
+    running("emulator-5554", "Pixel_10");
+    openEmulator("Pixel_10", false);
+    expect(target()).toEqual([null, "Pixel_10"]);
+    expect(await captureOpened("emulator-5556", "Pixel_10")).toBe(4321);
   });
 });

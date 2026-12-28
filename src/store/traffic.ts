@@ -33,6 +33,7 @@ export interface MetroStatus {
 export interface OnboardingTarget {
   avdName: string;
   createdNew: boolean;
+  booted?: boolean;
 }
 
 export interface WsFrame {

@@ -15,7 +15,7 @@ const nothing: Target = { serial: null, avd: null, name: null, kind: null, chose
 const pixel: Target = { serial: "emulator-5554", avd: "Pixel_9", name: "Pixel_9", kind: "emulator", chosenAt: 0 };
 
 function tabs(patch: Partial<Parameters<typeof deviceTabs>[0]> = {}) {
-  return deviceTabs({ devices: [], avds: [], sessions: [], target: nothing, readAt: 10, ...patch });
+  return deviceTabs({ devices: [], avds: [], sessions: [], target: nothing, booting: null, readAt: 10, ...patch });
 }
 
 describe("deviceTabs", () => {
@@ -57,6 +57,19 @@ describe("deviceTabs", () => {
     expect(tabs({ target: { ...pixel, serial: null } }).map((t) => [t.id, t.serial])).toEqual([["Pixel_9", null]]);
     expect(tabs({ target: { ...pixel, chosenAt: 20 } })).toHaveLength(1);
     expect(tabs({ target: pixel })).toEqual([]);
+  });
+
+  it("shows an emulator that starts behind the chosen one, once", () => {
+    const starting = { avds: [avd("Pixel_9", "emulator-5554")], target: pixel, booting: "Pixel_10" };
+    const before = tabs({ ...starting, devices: [emulator("emulator-5554")] });
+    expect(before.map((t) => [t.id, t.serial])).toEqual([["Pixel_9", "emulator-5554"], ["Pixel_10", null]]);
+    expect(nextTarget(before, pixel)).toBeNull();
+    const after = tabs({
+      ...starting,
+      devices: [emulator("emulator-5554"), emulator("emulator-5556")],
+      avds: [avd("Pixel_9", "emulator-5554"), avd("Pixel_10", "emulator-5556")],
+    });
+    expect(after.map((t) => [t.id, t.serial])).toEqual([["Pixel_9", "emulator-5554"], ["Pixel_10", "emulator-5556"]]);
   });
 });
 

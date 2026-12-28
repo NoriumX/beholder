@@ -30,7 +30,11 @@ export function useDeviceTabs() {
   const { data: avds = NO_AVDS } = useAvdsQuery();
   const seen = useTraffic((s) => Object.keys(s.deviceTotals).join("\n"));
   const all = useTraffic((s) => s.allDevices);
-  const tabs = useMemo(() => deviceTabs({ devices, avds, sessions, target, readAt }), [devices, avds, sessions, target, readAt]);
+  const booting = useTraffic((s) => (s.onboarding?.booted ? null : s.onboarding?.avdName ?? null));
+  const tabs = useMemo(
+    () => deviceTabs({ devices, avds, sessions, target, booting, readAt }),
+    [devices, avds, sessions, target, booting, readAt],
+  );
   const chosen = tabs.find((tab) => isTarget(tab, target)) ?? null;
   const several = new Set([...tabs.map((tab) => tab.session?.device ?? tab.id), ...seen.split("\n").filter(Boolean)]).size > 1;
   return { target, tabs, chosen, several, all: several && (all || !chosen) };

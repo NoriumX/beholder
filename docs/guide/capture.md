@@ -10,7 +10,7 @@ Each connected device has a tab at the top of the window. The view below shows t
 | APKs, Databases, Console, UI tree | One per device |
 | The rest | None, because they cover every device. The bar shows how many are capturing |
 
-Use **+** to open a stopped emulator, create one or set up the chosen phone. A connected phone without a tab appears there with the reason, for example a USB debugging prompt you have not accepted.
+Use **+** to open a stopped emulator, create one or set up the chosen phone. When nothing is being captured, the emulator you open is chosen and its capture starts once it boots. When another device is being captured, the new one only gets a tab, and you decide whether to capture it too. A connected phone without a tab appears there with the reason, for example a USB debugging prompt you have not accepted.
 
 ## Start and stop
 

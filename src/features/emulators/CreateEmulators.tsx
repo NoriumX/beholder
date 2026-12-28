@@ -11,6 +11,7 @@ import { invoke } from "../../lib/tauri";
 import { useInvalidateDevices } from "../../queries/devices";
 import { useAvdsQuery, useImagesQuery, useProfilesQuery } from "../../queries/emulators";
 import { useTraffic } from "../../store/traffic";
+import { openEmulator } from "../capture/startCapture";
 import { clearBatch, emulatorNames, provision, useEmulatorBatch } from "./provision";
 
 export function useProvision() {
@@ -111,7 +112,7 @@ export function CreateEmulators({ lab = false, onClose, onReady }: {
       names,
       create: { image, profile: selected },
       onboard: capture ? (avdName) => {
-        useTraffic.getState().setOnboarding({ avdName, createdNew: true });
+        openEmulator(avdName, true);
         onReady([], avdName);
       } : undefined,
     });
