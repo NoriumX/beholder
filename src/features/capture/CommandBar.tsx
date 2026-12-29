@@ -19,6 +19,7 @@ import { useRoutesStatus } from "../../queries/routes";
 import { useShareStatus } from "../../queries/share";
 import { peerName } from "../routes/share";
 import type { AvdInfo } from "../../store/types";
+import { clearTraffic } from "./clearTraffic";
 import { useTraffic, type View } from "../../store/traffic";
 import { usePalette } from "../palette/store";
 import { ErrorBox } from "../../components/ui/ErrorBox";
@@ -93,7 +94,7 @@ export function CommandBar() {
 
   const restart = (tab: DeviceTab) => change(tab, async () => {
     await restartTab(tab);
-    if (!sessions.some((s) => s.capturing && s !== tab.session)) useTraffic.getState().clear();
+    if (!sessions.some((s) => s.capturing && s !== tab.session)) clearTraffic();
   });
 
   const addItems = buildTargetItems({

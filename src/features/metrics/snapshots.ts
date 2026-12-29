@@ -1,7 +1,35 @@
-import type { HttpExchange } from "../../store/types";
-import { computeMetrics, type DomainStat, type MetricTotals } from "./metrics";
+import type { Report } from "./report";
 
 export const MAX_SNAPSHOTS = 20;
+
+export interface MetricTotals {
+  count: number;
+  failed: number;
+  bytesIn: number;
+  wireBytesIn: number;
+  bytesOut: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  avgTtfbMs: number | null;
+}
+
+export interface DomainStat {
+  host: string;
+  count: number;
+  failed: number;
+  bytesIn: number;
+  wireBytesIn: number;
+  bytesOut: number;
+  p95Ms: number | null;
+}
+
+export interface AppStats {
+  package: string;
+  memoryPeak: number | null;
+  cpuAverage: number | null;
+  lateFrames: number | null;
+  coldStartMs: number | null;
+}
 
 export interface MetricSnapshot {
   id: string;
@@ -10,6 +38,7 @@ export interface MetricSnapshot {
   totals: MetricTotals;
   domains: DomainStat[];
   coverage: { captured: number; total: number };
+  app?: AppStats;
 }
 
 export interface SnapshotDomainRow {
@@ -31,25 +60,45 @@ export interface SnapshotComparison {
   domains: SnapshotDomainRow[];
 }
 
-export function buildSnapshot(
-  exchanges: HttpExchange[],
-  meta: {
-    id: string;
-    label: string;
-    createdAt: number;
-    captured: number;
-    total: number;
-  },
-): MetricSnapshot {
-  const metrics = computeMetrics(exchanges, { domainLimit: Infinity });
+export function buildSnapshot(report: Report, meta: { id: string; label: string; createdAt: number }): MetricSnapshot {
+  const { session, network, app } = report;
+  const cold = app?.starts.filter((start) => start.cold).pop();
   return {
-    id: meta.id,
-    label: meta.label,
-    createdAt: meta.createdAt,
-    totals: metrics.totals,
-    domains: metrics.byDomain,
-    coverage: { captured: meta.captured, total: meta.total },
+    ...meta,
+    totals: {
+      count: session.count,
+      failed: session.failed,
+      bytesIn: network.decoded_bytes,
+      wireBytesIn: session.wire_bytes_in,
+      bytesOut: session.bytes_out,
+      p50Ms: network.latency?.p50 ?? null,
+      p95Ms: network.latency?.p95 ?? null,
+      avgTtfbMs: network.first_byte_ms,
+    },
+    domains: network.hosts.map((h) => ({
+      host: h.host, count: h.count, failed: h.failed, bytesIn: h.decoded_bytes, wireBytesIn: h.wire_bytes, bytesOut: h.sent_bytes, p95Ms: h.p95_ms,
+    })),
+    coverage: { captured: report.kept, total: session.count },
+    ...(app && {
+      app: {
+        package: app.package,
+        memoryPeak: app.memory?.peak ?? null,
+        cpuAverage: app.cpu?.average ?? null,
+        lateFrames: app.frames?.total ? (app.frames.late / app.frames.total) * 100 : null,
+        coldStartMs: cold?.ms ?? null,
+      },
+    }),
   };
+}
+
+export function chooseSides(
+  snapshots: MetricSnapshot[], current: MetricSnapshot | null, beforeId?: string | null, afterId?: string | null,
+): { before: MetricSnapshot | null; after: MetricSnapshot | null } {
+  const newest = [...snapshots].reverse();
+  const all = current ? [current, ...newest] : newest;
+  const after = all.find((s) => s.id === afterId) ?? all[0] ?? null;
+  const before = all.find((s) => s.id === beforeId) ?? newest.find((s) => s.id !== after?.id) ?? null;
+  return { before, after };
 }
 
 export function serializeSnapshots(list: MetricSnapshot[]): string {

@@ -229,12 +229,23 @@ function mockLab(): Lab {
   };
 }
 
+function metricsRanges(visits: { screen: string; from: number; to: number }[], args: Record<string, unknown>) {
+  if (args.screen) return visits.filter((v) => v.screen === args.screen).map((v) => [v.from, v.to]);
+  return args.range ? [args.range] : [];
+}
+
 async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (cmd === "screenmap_set_recording") mockMapped = args?.enabled ? String(args.serial) : null;
   if (ROUTE_MOCK_COMMANDS.includes(cmd)) return routesMock.invoke(cmd, args) as Promise<T>;
   if (MOCK_COMMANDS.includes(cmd)) return browserMocks(cmd, args) as Promise<T>;
   if (LAB_DEMO_COMMANDS.includes(cmd)) return browserLab(cmd, args ?? {}, mockLab()) as T;
   switch (cmd) {
+    case "metrics_report": {
+      const { default: report } = await import("../features/metrics/report.fixture.json");
+      return { ...report, ranges: metricsRanges(report.visits, args ?? {}) } as T;
+    }
+    case "metrics_clear":
+      return undefined as T;
     case "device_sessions":
       return (await mockDeviceSessions()) as T;
     case "capture_start":
