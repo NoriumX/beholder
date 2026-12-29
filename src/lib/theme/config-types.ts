@@ -26,6 +26,10 @@ export interface MetroConfig {
   port: number;
 }
 
+export interface MetricsConfig {
+  sample_device: boolean;
+}
+
 export interface RoutesConfig {
   files: string[];
 }
@@ -50,6 +54,7 @@ export interface UiConfig {
   console?: ConsoleConfig;
   apks?: ApksConfig;
   metro?: MetroConfig;
+  metrics?: MetricsConfig;
   emulator?: { gpu?: "auto" | "host" | "software" | null };
   lab?: {
     dir?: string | null;
@@ -77,5 +82,6 @@ export const DEFAULT_CONFIG: UiConfig = {
     download_dir: null,
   },
   metro: { port: 8081 },
+  metrics: { sample_device: true },
   window: { sidebar_opacity: null, main_pane_glass: null, blur_radius: null },
 };
