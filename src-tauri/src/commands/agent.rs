@@ -1,6 +1,21 @@
 use std::path::Path;
 use tauri::{Emitter, Manager, State};
 
+#[tauri::command(async)]
+pub fn metrics_report(
+    agent: State<'_, crate::state::AgentState>,
+    device: Option<String>,
+    screen: Option<String>,
+    range: Option<(f64, f64)>,
+) -> Result<bh_agent::metrics::Report, String> {
+    agent.store.metrics(&bh_agent::metrics::Query { device, screen, range, last_ms: None, series: true })
+}
+
+#[tauri::command]
+pub fn metrics_clear(agent: State<'_, crate::state::AgentState>) {
+    agent.store.clear_metrics();
+}
+
 #[tauri::command]
 pub fn agent_pin_request(agent: State<'_, crate::state::AgentState>, id: u64) -> Result<(), String> {
     agent.store.pin_request(id);

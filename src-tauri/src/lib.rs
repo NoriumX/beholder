@@ -5,6 +5,7 @@ mod console;
 mod metro;
 pub mod profile;
 mod route_lease;
+mod sampler;
 mod sessions;
 mod screenshots;
 mod state;
@@ -200,6 +201,7 @@ pub fn run() {
             commands::agent::spawn_agent_connections_task(app.handle().clone());
             tauri::async_runtime::spawn(commands::share::run(app.handle().clone()));
             tauri::async_runtime::spawn(sessions::watch(app.handle().clone()));
+            tauri::async_runtime::spawn(sampler::run(app.handle().clone()));
 
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -392,6 +394,8 @@ pub fn run() {
             commands::console::console_shell_stop,
             commands::console::console_shell_input,
             commands::console::console_shell_resize,
+            commands::agent::metrics_report,
+            commands::agent::metrics_clear,
             commands::agent::agent_pin_request,
             commands::agent::agent_unpin_request,
             commands::agent::agent_pin_log,
