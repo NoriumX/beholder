@@ -161,3 +161,10 @@ describe("compact tree", () => {
     expect([text, button, input, list].map(nodeKind)).toEqual(["text", "button", "input", "list"]);
   });
 });
+
+it("finds actionable controls without names while respecting nested labels", async () => {
+  const { unnamedControls } = await import("./tree");
+  const nodes = withIds([node({ clickable: true, text: "  " }), node({ clickable: true }, [node({ text: "Next" })]),
+    node({ clickable: true, enabled: false }), node({ clickable: true, contentDesc: "Go back" })]);
+  expect(unnamedControls(nodes).map((n) => n.id)).toEqual(["0"]);
+});

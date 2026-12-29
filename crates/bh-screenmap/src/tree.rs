@@ -13,6 +13,7 @@ pub struct UiNode {
     pub clickable: bool,
     pub enabled: bool,
     pub focused: bool,
+    pub focusable: bool,
     pub checked: bool,
     pub scrollable: bool,
     pub children: Vec<UiNode>,
@@ -32,6 +33,7 @@ fn build(tag: &str) -> UiNode {
             "clickable" => node.clickable = flag,
             "enabled" => node.enabled = flag,
             "focused" => node.focused = flag,
+            "focusable" => node.focusable = flag,
             "checked" => node.checked = flag,
             "scrollable" => node.scrollable = flag,
             _ => {}

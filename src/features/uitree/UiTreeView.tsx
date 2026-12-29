@@ -24,6 +24,7 @@ import {
   shortClass,
   shortId,
   visibleRows,
+  unnamedControls,
   withIds,
 } from "./tree";
 import type { NodeKind } from "./tree";
@@ -246,6 +247,7 @@ export function UiTreeView() {
   const treeRef = useRef<HTMLDivElement>(null);
 
   const roots = useMemo(() => withIds(query.data?.roots ?? []), [query.data]);
+  const unnamed = useMemo(() => unnamedControls(roots), [roots]);
   const screen = query.data?.screen ?? null;
   const filtering = filter.trim().length > 0;
   const base = useMemo(() => (layout ? roots : compactTree(roots)), [roots, layout]);
@@ -318,6 +320,11 @@ export function UiTreeView() {
         </div>
         {roots.length > 0 && (
           <>
+            <Button size="sm" variant="subtle" disabled={!unnamed.length}
+              title="Find the next enabled clickable control without text or an accessible description"
+              onClick={() => pick(unnamed[(unnamed.findIndex((n) => n.id === selected) + 1) % unnamed.length])}>
+              Unnamed controls · {unnamed.length}
+            </Button>
             <label className="ml-auto flex items-center gap-2 text-[12px] text-muted" title="Also list the containers that have no text, id or action">
               Show layout
               <Toggle checked={layout} onChange={setLayout} label="Show layout containers" />
