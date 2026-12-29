@@ -115,6 +115,7 @@ fn valid(field: &Value, value: &Value) -> bool {
             .as_str()
             .is_some_and(|s| !s.trim().is_empty() && !s.contains('\0')),
         Some("integer") => value.as_i64().is_some_and(|n| n >= 0),
+        Some("number") => value.as_f64().is_some_and(|n| n >= 0.0),
         Some("boolean") => value.is_boolean(),
         Some("object") if field["properties"].is_object() => validate_object(field, value).is_ok(),
         Some("object") => value.is_object(),
@@ -191,8 +192,8 @@ pub fn catalog() -> &'static [Tool] {
         },
         Tool {
             name: "beholder_metrics",
-            description: "Session traffic metrics: lifetime totals (requests, failures, downloaded/uploaded wire bytes) plus top domains in the visible window with p95 latency. Call to answer data-usage or slowness questions.",
-            input: json!({"type": "object", "properties": {}, "additionalProperties": false}),
+            description: "Measurements of the capture session, the same numbers the Metrics view shows. network: response time percentiles, answers, bytes, hosts, slowest endpoints with slowest_id. app: memory, CPU by thread, late frames, launch times, crashes, freezes and JS errors, read from one device (pass serial when several are captured). screens: time to load, requests, bytes, late frames and memory change per visit. findings: duplicate, polling, refetch, burst, uncompressed and failing calls, each with a fix, the avoidable bytes and request_ids to open with beholder_request. Times are milliseconds from started_at, bytes are bytes. Narrow with one of screen, last_ms or from_ms and to_ms; findings, screens and visits always cover the whole session. Call it before and after a change to compare.",
+            input: json!({"type": "object", "properties": {"serial": {"type": "string", "description": "Device serial or emulator name."}, "screen": {"type": "string", "description": "Only the visits to this screen, named as in screens."}, "last_ms": {"type": "number", "minimum": 0, "description": "Only the most recent part of the session."}, "from_ms": {"type": "number", "minimum": 0}, "to_ms": {"type": "number", "minimum": 0}, "series": {"type": "boolean", "default": false, "description": "Add 120 points over time for response time, bytes, requests in flight, memory, CPU and late frames."}}, "additionalProperties": false}),
             action: None,
             permission: None,
         },
@@ -537,6 +538,15 @@ pub fn catalog() -> &'static [Tool] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metrics_accepts_its_time_filters() {
+        let metrics = tool("beholder_metrics").unwrap();
+        assert!(metrics.validate(&json!({ "last_ms": 60000, "series": true })).is_ok());
+        assert!(metrics.validate(&json!({ "from_ms": 1500.5, "to_ms": 9000.0 })).is_ok());
+        assert_eq!(metrics.validate(&json!({ "last_ms": -1 })).unwrap_err(), "invalid field: last_ms");
+        assert!(metrics.validate(&json!({ "last_ms": "60000" })).is_err());
+    }
 
     #[test]
     fn rejects_empty_ambiguous_and_malformed_lab_targets() {
