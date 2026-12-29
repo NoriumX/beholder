@@ -1,3 +1,4 @@
+use crate::metrics::{self, SessionTotals};
 use bh_core::types::{HttpExchange, Timing, TrafficEvent};
 use bh_console::LogLine;
 use serde_json::{json, Value};
@@ -81,77 +82,6 @@ pub fn is_failed(ex: &HttpExchange) -> bool {
         Some(r) => r.status >= 400,
         None => ex.error.is_some(),
     }
-}
-
-#[derive(Debug, Default, Clone, PartialEq, serde::Serialize)]
-pub struct SessionTotals {
-    pub count: u64,
-    pub failed: u64,
-    pub wire_bytes_in: u64,
-    pub bytes_out: u64,
-}
-
-#[derive(Debug, PartialEq, serde::Serialize)]
-pub struct DomainStat {
-    pub host: String,
-    pub count: u64,
-    pub failed: u64,
-    pub wire_bytes_in: u64,
-    pub bytes_out: u64,
-    pub p95_ms: Option<u64>,
-}
-
-fn wire_bytes_in(ex: &HttpExchange) -> u64 {
-    ex.response
-        .as_ref()
-        .and_then(|r| r.body.as_ref())
-        .map(|b| b.wire_size.unwrap_or(b.size) as u64)
-        .unwrap_or(0)
-}
-
-fn percentile(sorted: &[u64], p: u64) -> Option<u64> {
-    if sorted.is_empty() {
-        return None;
-    }
-    let rank = ((p as f64 / 100.0) * sorted.len() as f64).ceil() as usize;
-    Some(sorted[rank.saturating_sub(1).min(sorted.len() - 1)])
-}
-
-pub fn top_domains<'a>(
-    exchanges: impl IntoIterator<Item = &'a HttpExchange>,
-    limit: usize,
-) -> Vec<DomainStat> {
-    use std::collections::BTreeMap;
-    let mut acc: BTreeMap<String, (u64, u64, u64, u64, Vec<u64>)> = BTreeMap::new();
-    for ex in exchanges {
-        let entry = acc.entry(ex.request.host.clone()).or_default();
-        entry.0 += 1;
-        if is_failed(ex) {
-            entry.1 += 1;
-        }
-        entry.2 += wire_bytes_in(ex);
-        entry.3 += ex.request.body.as_ref().map(|b| b.size as u64).unwrap_or(0);
-        if let Some(t) = ex.timing.total_ms {
-            entry.4.push(t);
-        }
-    }
-    let mut rows: Vec<DomainStat> = acc
-        .into_iter()
-        .map(|(host, mut e)| {
-            e.4.sort_unstable();
-            DomainStat {
-                host,
-                count: e.0,
-                failed: e.1,
-                wire_bytes_in: e.2,
-                bytes_out: e.3,
-                p95_ms: percentile(&e.4, 95),
-            }
-        })
-        .collect();
-    rows.sort_by(|a, b| b.wire_bytes_in.cmp(&a.wire_bytes_in).then(a.host.cmp(&b.host)));
-    rows.truncate(limit);
-    rows
 }
 
 #[derive(Debug, Default, Clone, PartialEq, serde::Serialize)]
@@ -520,7 +450,7 @@ pub struct AgentStore {
     pinned_req: Mutex<BTreeSet<u64>>,
     pinned_logs: Mutex<Vec<LogLine>>,
     console: Mutex<VecDeque<LogLine>>,
-    session: Mutex<SessionTotals>,
+    metrics: Mutex<metrics::Recorder>,
     snapshots: Mutex<Vec<Value>>,
     databases: Mutex<Vec<Value>>,
     connections: Mutex<AgentConnections>,
@@ -550,7 +480,7 @@ impl AgentStore {
             pinned_req: Mutex::new(BTreeSet::new()),
             pinned_logs: Mutex::new(Vec::new()),
             console: Mutex::new(VecDeque::new()),
-            session: Mutex::new(SessionTotals::default()),
+            metrics: Mutex::new(metrics::Recorder::default()),
             snapshots: Mutex::new(Vec::new()),
             databases: Mutex::new(Vec::new()),
             connections: Mutex::new(AgentConnections::default()),
@@ -1438,6 +1368,34 @@ impl AgentStore {
         }
     }
 
+    fn recorder(&self) -> std::sync::MutexGuard<'_, metrics::Recorder> {
+        self.metrics.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn name_device(&self, serial: &str, name: &str) {
+        self.recorder().name_device(serial, name);
+    }
+
+    pub fn app_reading(&self, serial: &str, reading: metrics::device::Reading) {
+        self.recorder().reading(serial, reading);
+    }
+
+    pub fn app_note(&self, serial: &str, note: &str) {
+        self.recorder().app_note(serial, note);
+    }
+
+    pub fn app_event(&self, serial: &str, event: metrics::device::AppEvent) {
+        self.recorder().app_event(serial, event);
+    }
+
+    pub fn metrics(&self, query: &metrics::Query) -> Result<metrics::Report, String> {
+        self.recorder().report(query)
+    }
+
+    pub fn clear_metrics(&self) {
+        self.recorder().clear();
+    }
+
     pub fn tag_exchange(&self, id: u64, serial: &str) {
         self.exchange_serials.lock().unwrap_or_else(|e| e.into_inner()).insert(id, serial.to_string());
     }
@@ -1461,65 +1419,40 @@ impl AgentStore {
                     }
                 }
                 drop(q);
-                let mapping = self.mapping_session().map(|epoch| (epoch, serials.get(id).cloned()));
+                let serial = serials.get(id).cloned();
                 drop(serials);
-                {
-                    let mut st = self.session.lock().unwrap();
-                    st.count += 1;
-                    st.bytes_out += request.body.as_ref().map(|b| b.size as u64).unwrap_or(0);
-                }
-                if let Some((epoch, serial)) = mapping {
+                let options = self.screenmap_options();
+                let signals = bh_screenmap::signal_batch(request, &options.rule)
+                    .map(|batch| bh_screenmap::kept(batch.views, &options.ignore));
+                self.recorder().started(*id, request, serial.as_deref(), signals);
+                if let Some(epoch) = self.mapping_session() {
                     self.record_signals(request, epoch, serial.as_deref());
                 }
             }
             TrafficEvent::ExchangeCompleted { id, response, timing, protocol } => {
                 let mut q = self.exchanges.lock().unwrap();
                 if let Some(ex) = q.iter_mut().rev().find(|e| e.id == *id) {
-                    if ex.response.is_none() {
-                        let mut st = self.session.lock().unwrap();
-                        st.wire_bytes_in +=
-                            response.body.as_ref().map(|b| b.wire_size.unwrap_or(b.size) as u64).unwrap_or(0);
-                        if response.status >= 400 {
-                            st.failed += 1;
-                        }
-                    }
                     ex.response = Some(response.clone());
                     ex.timing = timing.clone();
                     ex.protocol = protocol.clone();
                 }
+                drop(q);
+                self.recorder().completed(*id, response, timing);
             }
             TrafficEvent::ExchangeFailed { id, error } => {
                 let mut q = self.exchanges.lock().unwrap();
                 if let Some(ex) = q.iter_mut().rev().find(|e| e.id == *id) {
-                    if ex.response.is_none() && ex.error.is_none() {
-                        self.session.lock().unwrap().failed += 1;
-                    }
                     ex.error = Some(error.clone());
                 }
+                drop(q);
+                self.recorder().failed(*id, now_ms() as f64);
             }
             TrafficEvent::Ws(_) => {}
         }
     }
 
     pub fn session_totals(&self) -> SessionTotals {
-        self.session.lock().unwrap().clone()
-    }
-
-    pub fn metrics_json(&self) -> Value {
-        let q = self.exchanges.lock().unwrap();
-        let st = self.session.lock().unwrap();
-        serde_json::json!({
-            "session": {
-                "count": st.count,
-                "failed": st.failed,
-                "wire_bytes_in": st.wire_bytes_in,
-                "bytes_out": st.bytes_out,
-            },
-            "window": {
-                "count": q.len(),
-                "domains": top_domains(q.iter(), 10),
-            }
-        })
+        self.recorder().totals()
     }
 
     pub fn ingest_console(&self, line: &LogLine) {
@@ -2167,8 +2100,8 @@ mod tests {
         });
         let b = s.clone();
         std::thread::spawn(move || {
-            for _ in 0..n {
-                b.metrics_json();
+            for _ in 0..20 {
+                let _ = b.metrics(&metrics::Query::default());
             }
             tx.send(()).ok();
         });
@@ -2813,47 +2746,6 @@ mod tests {
             s.database_path("emu-1", "com.app", "users.db").as_deref(),
             Some("/tmp/two.db")
         );
-    }
-
-    #[test]
-    fn top_domains_orders_by_wire_bytes_then_host() {
-        let mk = |host: &str, wire: u64, status: u16, total: u64| HttpExchange {
-            id: 0,
-            request: HttpRequest {
-                method: "GET".into(),
-                url: format!("https://{host}/p"),
-                host: host.into(),
-                path: "/p".into(),
-                headers: vec![],
-                body: None,
-                started_at: 0.0,
-                routed: None,
-            },
-            response: Some(bh_core::types::HttpResponse {
-                status,
-                headers: vec![],
-                body: Some(BodyCapture::from_bytes(&vec![b'x'; wire as usize], None, 4096)),
-                ended_at: 1.0,
-            }),
-            error: None,
-            timing: bh_core::types::Timing { ttfb_ms: None, download_ms: None, total_ms: Some(total) },
-            protocol: String::new(),
-        };
-        let rows = vec![
-            mk("big.com", 500, 200, 10),
-            mk("big.com", 100, 500, 300),
-            mk("small.com", 50, 200, 20),
-            mk("small.com", 50, 200, 40),
-        ];
-        let top = top_domains(rows.iter(), 10);
-        assert_eq!(top.len(), 2);
-        assert_eq!(top[0].host, "big.com");
-        assert_eq!(top[0].wire_bytes_in, 600);
-        assert_eq!(top[0].failed, 1);
-        assert_eq!(top[0].p95_ms, Some(300));
-        assert_eq!(top[1].host, "small.com");
-        assert_eq!(top[1].p95_ms, Some(40));
-        assert!(top_domains(rows.iter(), 1).len() == 1);
     }
 
     #[test]

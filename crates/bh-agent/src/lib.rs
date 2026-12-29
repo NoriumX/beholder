@@ -7,6 +7,7 @@ pub mod lab_data;
 pub mod lab_env;
 pub mod lab_plan;
 pub mod lab_suite;
+pub mod metrics;
 pub mod store;
 pub mod tools;
 
