@@ -10,6 +10,7 @@ Beholder shows what a React Native app sends over the network, from an Android e
 
 ## Traffic
 
+- [Metrics](./guide/metrics.md): response times, memory, CPU, frames and what each screen costs.
 - [Mocks](./guide/mocks.md): answer a request with an error, an empty list or your own JSON.
 - [Local routes](./guide/routes.md): send some paths to a stack on your machine.
 - [Databases](./guide/databases.md): query the app's databases.

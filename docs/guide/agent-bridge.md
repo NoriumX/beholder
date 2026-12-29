@@ -220,6 +220,22 @@ Poll `beholder_lab_progress` while tests run. Read `beholder_lab` for full evide
 4. Check the result. Call `beholder_db_apply` with the same `serial`, `pkg`, `db` and `review_id`. The review expires after five minutes. A fresh preview for this target replaces the previous one. Local edits, another pull or a changed target can invalidate the review.
 5. Pull again to verify. Beholder applies the reviewed changes in a transaction on the device. Conflicting rows or schema changes abort it. The database file stays in place and the app stays open. An app that caches values may need to reload its view. The device needs SQLite and access to the app database.
 
+## Measure the app
+
+`beholder_metrics` returns the report behind the [Metrics](./metrics.md) view. It needs no permission.
+
+| Argument | Effect |
+|---|---|
+| `serial` | One device, by serial or emulator name. Required to read the app and screens when several devices are captured |
+| `screen` | Only the visits to that screen |
+| `last_ms` | Only the most recent part of the session |
+| `from_ms`, `to_ms` | Only that part of the session, counted from its start |
+| `series` | Adds 120 points over time for each chart |
+
+Use one way to narrow at a time. `findings`, `screens` and `visits` always cover the whole session. Each finding lists `request_ids` that `beholder_request` can open.
+
+To check a change, call it with `screen` before and after, and compare `network.latency`, `app.memory` and `app.frames`.
+
 ## Inspect without starting a recording
 
 Use `beholder_capture_health`, `beholder_requests`, `beholder_request`, `beholder_console`, `beholder_metrics`, `beholder_snapshots` and `beholder_snapshot` for current and saved data. `beholder_locate` searches the client's working directory with ripgrep. `beholder_to_curl` generates a command. `beholder_routes`, `beholder_mocks`, `beholder_hosts` and `beholder_apks` list existing resources.
