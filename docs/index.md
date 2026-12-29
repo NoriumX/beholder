@@ -27,6 +27,7 @@ Beholder shows what a React Native app sends over the network, from an Android e
 - [Screen map](./guide/screen-map.md): the screens of your app, how you reach them and what they request.
 - [Lab](./guide/lab.md): run repeatable tests and see their requests.
 - [Action catalog](./guide/lab-catalog.md): describe scenarios and check their results.
+- [Release verification](./guide/lab-verification.md) covers paired drafts, CI reports and mobile checks.
 - [Lab validation](./guide/lab-validation.md): what has been tried so far, with its evidence.
 - [Lab roadmap](./guide/lab-roadmap.md): what is done and what is next.
 

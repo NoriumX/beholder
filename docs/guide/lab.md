@@ -1,6 +1,14 @@
 # Lab
 
-Lab runs your saved tests on emulators and shows what failed. You say what to run in one line:
+Open **Lab** and choose a [Lab folder](../config/index.md#test-lab). A new folder opens **Overview**. Choose **Set up Lab** to prepare a local environment, then **Create test** to record your first steps. A folder with saved tests or suites and no action catalog opens **Test suites**.
+
+For Android regression work, start in **Requirements**, link clean cases and use **Generate scenarios** to review variations. **Test runs** schedules approved cases. **Overview** shows the latest evidence for each requirement, clean case and deliberate fault. **Coverage** excludes deliberate faults. Check **Defects** for failures and quarantine, or **Reports** to compare campaigns and export anonymous measurements. See [Run an Android regression plan](./lab-verification.md#run-an-android-regression-plan).
+
+Edit local profiles and environments in **Devices**. **Settings** opens the project folder and setup controls. Use **Library** for individual tests, recordings and catalog tools.
+
+## Run suites
+
+Choose **Test suites** and build a run from three parts.
 
 > Test **Checkout** on **Shop QA** as **Preseller MX**
 
@@ -14,16 +22,18 @@ Press a part to change it, then press **Run**. Choose the [Lab folder](../config
 
 Lab runs every test once for each environment and profile you picked. Two environments and two profiles run each test four times. Up to four emulators work at the same time and the rest wait for their turn.
 
+For paired clean installs and CI, see [Verify a release in Lab](./lab-verification.md).
+
 ## Create an environment
 
-Open **on** and choose **New environment**. The pencil next to a name edits it. You can change its name at any time: saved combinations and past results stay with it.
+In **Devices**, choose **New environment**. Select an existing environment to edit it. Renaming it preserves saved combinations and past results.
 
-- **Who answers your app?** Turn on a group of [mocks](./mocks.md), a [local service](./routes.md) or both. Mocks answer first, then the local service. Everything else goes to the real server. If the group or the service is missing when you press **Run**, Lab names it and does not start
+- In **Request handling**, choose a group of [mocks](./mocks.md), a [local service](./routes.md) or both. Mocks answer first, then the local service. **Local only** blocks unmatched proxy requests. With it off, unmatched requests can reach the real server. If a selected group or service is missing, Lab names it and stops before the run.
 - **Block real orders** starts turned on. Lab refuses the requests that change data on the server and shows which ones under the switch. It copies the rules of the environment you started from. If none of them covers orders, it adds `PUT`, `PATCH`, `DELETE` and every `POST` with `order` in its path. Check that this covers your app: an order sent to another path is not blocked. **More settings** shows the full list. Your mocks and your local service still answer orders, because those never leave your computer
 
 ## Create a profile
 
-Open **as** and choose **New profile**. Give it a role, a country and the emulator it runs on. Two profiles with their own emulators run at the same time. Two profiles on the same emulator take turns.
+In **Devices**, choose **New profile**. Give it a role, a country and the emulator it runs on. Two profiles with their own emulators run at the same time. Two profiles on the same emulator take turns.
 
 ## Save a combination
 
@@ -53,4 +63,4 @@ The canvas only watches. Closing a device there does not stop its test. **Stop**
 
 ## Everything else
 
-The three dots open **Library**, with the suites, single tests, variants, coverage and the [action catalog](./lab-catalog.md). Its suites and tests show the last result in the environment under **Run in**, with any profile. While Lab runs a line of tests, Library cannot start another one. **Stop all** ends the whole line from there.
+The **Library** button opens a separate view with the suites, single tests, variants, coverage and the [action catalog](./lab-catalog.md). Its suites and tests show the last result in the environment under **Run in**, with any profile. While Lab runs a line of tests, Library cannot start another one. **Stop all** ends the whole line from there.

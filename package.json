@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "lab:synthetic": "node scripts/lab-pilot/synthetic/main.mjs",
     "check": "tsc --noEmit",
     "test": "vitest run",
     "lint": "eslint src"

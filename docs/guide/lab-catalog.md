@@ -4,15 +4,15 @@ A catalog module groups reusable actions and scenarios for one Android app. A sc
 
 ## Library and catalog overview
 
-This page covers the **Library** of Lab. Open it from the three dots in [Lab](./lab.md). It lists suites, environments, tests and the action catalog. **Back to Lab** returns to your runs.
+Open **Library** at the bottom of the [Lab](./lab.md) sidebar. The catalog lists original modules first. Expand **Generated cases** or **Fault probes** to see approved variants by requirement. Search the catalog to find modules and variants together. **Back to Lab** returns to your runs.
 
-Choose **Catalog overview** under **Action catalog** for the views below. **Back to Library** returns to your tests.
+Choose **Catalog overview** at the top of the sidebar for the views below. **Back to Library** returns to your tests.
 
-Open **Set up Lab** to check your device, Argent, folder, app build and service routes. A route listed in a file still needs a service check. Choose a module and select **Connect & check services** to verify its targets and fixture before navigation.
+Select **Set up Lab** next to the folder to check your device, Argent, folder, app build and service routes. A route listed in a file still needs a service check. Choose a module and select **Connect & check services** to verify its targets and fixture before navigation.
 
 **Start** shows saved scenarios for the selected module. Choose **View steps** to inspect a case or **Compose scenario** to select actions manually. For a request in your own words, ask a [connected agent](./agent-bridge.md#connect-a-lab-client) to propose a case. Check its steps under **Agent review**. **Customize** controls which panels appear on Start. Expand **Testing tools** for Screen Map, Network, SQLite, routes and APKs.
 
-**Results** shows the latest verdict per case. **Needs review** groups failed, blocked, mixed and outdated results. Filter by name or group and open a case to inspect its evidence. **Coverage & performance** compares runs under matching conditions.
+In **Results**, **Test cases** shows the latest regular runs. **Needs review** groups failed, blocked, mixed and outdated results. **Fault probes** shows deliberate faults separately. A detected fault can have a failed assertion. Open its **Business checks** to compare the expected and observed values. **Coverage & performance** compares runs under matching conditions.
 
 **Live devices** opens the [canvas](./lab.md#watch-the-devices) to compare screens.
 
@@ -28,7 +28,7 @@ Choose **Review on canvas** to inspect the UI steps, enter synthetic test values
 
 ## Start with a screen check
 
-1. Configure a [Lab folder](../config/index.md#test-lab) outside Beholder. Open **Lab → Library** and click **+** beside **Action catalog**. Enter the module name and the Android package.
+1. Configure a [Lab folder](../config/index.md#test-lab) outside Beholder. Open **Lab → Library** and choose **New module** or the **+** beside **Action catalog**. Enter the module name and the Android package.
 2. Choose **New action**. Name a start state, such as Cart. Leave the end state blank when the action stays on that screen. Choose a testID recorded by [Screen map](./screen-map.md) or enter one you verified on the device.
 3. Choose **Check a value** and give the expected text a parameter name such as `amount`. End the action with a check. Save it.
 4. Open **Scenarios** and choose **Compose scenario**. Describe the feature and the required starting screen and data. Pick actions in order. Each subsequent choice starts where the previous action ends. Enter each named value once.
@@ -53,7 +53,7 @@ To copy the last case, open **Cart review → Open and verify the cart** in **Sc
 
 ## Replay a recorded test offline
 
-In the desktop Lab sidebar choose **Replay trace**. Try **Healthy cart**, **Already at goal** and **Split observations**. The last example reaches quantity 2 and total 100 at different times. Only a single final observation containing both values can pass. The table shows the start and up to four updates from the last attempted action, with up to eight goal fields. The engine checks every required field.
+In the Library sidebar choose **Testing tools → Replay trace**. Try **Healthy cart**, **Already at goal** and **Split observations**. The last example reaches quantity 2 and total 100 at different times. Only a single final observation containing both values can pass. The table shows the start and up to four updates from the last attempted action, with up to eight goal fields. The engine checks every required field.
 
 **Open trace** accepts a local version 1 YAML or JSON document up to 4 MiB. Use synthetic values or a reviewed recording. The replay command compares recorded facts and acknowledgments without opening a device, invoking a driver, fetching services or writing Lab history. An offline pass describes the recording. It cannot establish the current state of the app.
 
@@ -723,7 +723,7 @@ See the [delivery plan](./lab-roadmap.md) for fixture isolation, wider coverage,
 
 ## Coverage and performance
 
-Open **Lab → Results → Coverage & performance**. The canvas connects suites and features to individual tests, matrix variants and catalog scenarios. Select a scenario to inspect its last result, then use **Open scenario** to go to the definition. Drag nodes, pan or zoom to rearrange the view. Each page shows up to four cases. Switch to **Table** to scan all matching cases.
+Open **Lab → Coverage**. The canvas connects suites and features to individual tests, matrix variants and catalog scenarios. Select a scenario to inspect its last result, then use **Open scenario** to go to the definition. Drag nodes, pan or zoom to rearrange the view. Each page shows up to four cases. Switch to **Table** to scan all matching cases.
 
 Filter by suite or action catalog, search by name or select a status. The totals count loaded cases within the search and scope. Shared tests count once even when several suites point to the same node. Unreadable definitions are excluded.
 
@@ -810,11 +810,11 @@ A confirmed action fails as soon as one timely observation matches every rejecte
 
 ## Inspect a recorded input
 
-Open **Lab → Library → Replay trace** and select a local trace with an embedded plan. In **Input history**, select an input and an observation to compare the preceding state, that exact sample and the expected values. Intermediate states can differ while the final verdict still passes. An absent field reads **Missing**. A dash means there is no aligned expectation. Plans with conditional steps or shared flows show observations without guessing which step matched by position. Replaying leaves the device and the source trace untouched.
+Open **Lab → Library → Testing tools → Replay trace** and select a local trace with an embedded plan. In **Input history**, select an input and an observation to compare the preceding state, that exact sample and the expected values. Intermediate states can differ while the final verdict still passes. An absent field reads **Missing**. A dash means there is no aligned expectation. Plans with conditional steps or shared flows show observations without guessing which step matched by position. Replaying leaves the device and the source trace untouched.
 
 ## Compare two recorded runs
 
-Open **Lab → Library → Replay trace → Compare runs**. Select a passing reference and a candidate. Both files are replayed locally. The comparison opens the first differing input. Each row compares the final observation after that input. A missing observation or frame stays missing. Expand a step to inspect it. See **Single trace** for earlier observations, including transient forbidden states.
+Open **Lab → Library → Testing tools → Replay trace → Compare runs**. Select a passing reference and a candidate. Both files are replayed locally. The comparison opens the first differing input. Each row compares the final observation after that input. A missing observation or frame stays missing. Expand a step to inspect it. See **Single trace** for earlier observations, including transient forbidden states.
 
 Prepare each file from an embedded-plan JSON trace and a context file. Use only screenshots you have reviewed. For example, a 720 × 1600 recording can mask the two system bars with these pixel rectangles.
 
@@ -869,7 +869,7 @@ Collect at least 30 pairs per layout on two layouts, alternate runner order, and
 
 ## Record, review and repair a case
 
-Open **Lab → Library → Case editor** on desktop. The experimental editor uses the running Screen Map session for recording and the per-action engine for device runs.
+Open **Lab → Library → Testing tools → Case editor** on desktop. The experimental editor uses the running Screen Map session for recording and the per-action engine for device runs.
 
 1. Start capture for one test app, enable mapping with taps, and choose **Record taps**. Use the emulator, check that the last tap has appeared, then choose **Finish recording** before stopping mapping. The editor uses only events from this recording. A changed session invalidates the draft.
 2. Resolve unidentified taps using stable app IDs. Enter a text field ID, the starting text and expected text. Choose **Review checks**. Both values must be explicit and distinct.
@@ -901,7 +901,7 @@ The JSON summary includes the workflow commit, expected build, selection, expect
 
 ## Explore faults offline
 
-Choose **Lab → Library → Replay trace → Healthy order → Explore faults**. Start from a passing trace and inspect the expected and observed verdict for each change. A mismatch identifies an engine or evidence contract problem. Simulated faults never count as device coverage.
+Choose **Lab → Library → Testing tools → Replay trace → Healthy order → Explore faults**. Start from a passing trace and inspect the expected and observed verdict for each change. A mismatch identifies an engine or evidence contract problem. Simulated faults never count as device coverage.
 
 With Node 24 and a local engine build, run `node scripts/lab-pilot/explore.mjs trace.json 42`. Use the same version 1 trace and unsigned 32-bit seed to reproduce the same sample. The check changes one input, observation, request, receipt or row count per copy. It evaluates up to 24 variants and reports the untested count. Choose **Check remaining** in Lab or append `--all` on the command line to exhaust the defined single faults. Lab can pause and resume from the last completed batch. Orders include a preexisting row, a rejected or late receipt and a second acceptance. Exit 0 means all generated cases matched, 1 indicates a mismatch, 2 indicates partial coverage and 3 indicates invalid input or an execution error. The report omits app data.
 
@@ -921,7 +921,7 @@ node scripts/lab-pilot/audit.mjs client/send.ts service/save.ts review.json
 
 The scanner uses Beholder's TypeScript parser and local Git metadata. It reads only the two selected JS or TS files, capped at 256 KiB each. It skips symbolic links, hidden paths, common build and dependency directories and common secret filenames. It never installs or executes the selected projects. The new JSON file carries relative paths, revisions, file change flags, candidate line numbers and parser status. A changed file is compared against HEAD. Exit 2 indicates an unsupported file, parse error or more than 50 candidate lines. Exit 3 indicates a rejected scope or output error.
 
-1. In **Lab → Library → Repository audit**, open the source review. Check the revision and any uncommitted changes. A literal fetch POST, a post method or a possible write call is only a candidate.
+1. In **Lab → Library → Testing tools → Repository audit**, open the source review. Check the revision and any uncommitted changes. A literal fetch POST, a post method or a possible write call is only a candidate.
 2. Select both call sites after confirming they describe the same operation. Choose whether the service commits once per request or once per operation ID. The parser cannot infer transaction semantics or delivery guarantees.
 3. Inspect the control and paths with one to three lost responses on the freeform canvas. The model assumes one user, a stable ID and a final successful response. A counterexample describes those assumptions. An unsupported source stays inconclusive.
 4. Select a path with lost responses and choose **Run in Lab**. Node 24 starts three independent loopback receivers. Each uses a new in-memory SQLite database. One is a healthy control. Two deliberately drop the connection after committing each of the first one to three requests. One inserts on every request, the other enforces a unique operation ID. Compare the observed row count after every POST with the model and check the final receipt. The chosen repositories and Android devices remain untouched.
@@ -1021,13 +1021,13 @@ node scripts/lab-pilot/parallel.mjs fleet.json reference
 node scripts/lab-pilot/parallel.mjs fleet.json candidate --seed-defect
 ```
 
-The runner reserves guest port 18792 without replacing a reverse mapping. All four apps must be ready with zero drafts in their new scopes before any tap. Only payment preview is reachable. The overlap in `summary.json` measures the common interval of the four first live driver commands, including observations. Each `.json` trace combines confirmed inputs with UI, request and scoped SQLite evidence. Open the matching `.review.json` pair in **Lab → Library → Replay trace → Compare runs**.
+The runner reserves guest port 18792 without replacing a reverse mapping. All four apps must be ready with zero drafts in their new scopes before any tap. Only payment preview is reachable. The overlap in `summary.json` measures the common interval of the four first live driver commands, including observations. Each `.json` trace combines confirmed inputs with UI, request and scoped SQLite evidence. Open the matching `.review.json` pair in **Lab → Library → Testing tools → Replay trace → Compare runs**.
 
 The seeded server case must fail on its first input when a 500 appears as an empty catalog. The other three must pass. A successful command means all expected outcomes matched. A failed setup, ambiguous observation, missing interruption, unexpected request, mismatched outcome or absent overlap prevents a successful batch. Use a fresh output directory each time.
 
 ### Run the four scenarios from Lab
 
-Start Beholder with the [private restore session](#connect-a-private-restore-session) configured. Choose **Lab → Library → Parallel checkout** and review the four assignments before selecting **Run on 4 devices**. Lab checks the fleet manifest again, verifies the private transports, AVDs and both installed APKs, then restarts the synthetic probe on each device.
+Start Beholder with the [private restore session](#connect-a-private-restore-session) configured. Choose **Lab → Library → Testing tools → Parallel checkout** and review the four assignments before selecting **Run on 4 devices**. Lab checks the fleet manifest again, verifies the private transports, AVDs and both installed APKs, then restarts the synthetic probe on each device.
 
 Each device gets a separate Beholder HTTP proxy, request history and reverse mapping to its own loopback entry point. This capture is limited to the probe. It leaves Android's system proxy, certificates, the Routes selection and unrelated captures alone. The four entry points use one shared checkout service. A verified row requires matching HTTP paths and statuses, service receipts, UI observations and the expected SQLite draft. The HTTP count includes session setup and interrupted requests. Only completed business reads get receipts.
 
@@ -1077,7 +1077,7 @@ Lab checks the source and target again before starting. A different trace, manif
 
 ### Restore a state on the canvas
 
-1. Open **Lab → Library → Restore state**. Choose **Open run folder** and select the original checkout folder. Use the folder containing the trace and the matching `.draft.json` file.
+1. Open **Lab → Library → Testing tools → Restore state**. Choose **Open run folder** and select the original checkout folder. Use the folder containing the trace and the matching `.draft.json` file.
 2. Choose **Source run**. The canvas shows the saved draft and the original path to payment. Open any recorded node to see the full frame, SQLite count and request status. Without a private fleet, the inspector stays in review mode.
 3. Under **Continue with**, keep the same case or choose a compatible branch. For example, choose **Standard checkout** as the source and **Connection loss** as the continuation. A dashed line marks the plan. No input has been sent yet.
 4. Review the named emulator and transport. **Confirm restore** restarts the test app and sends live taps. **Stop restore** requests cancellation before the next action. Wait for the active driver call to finish.

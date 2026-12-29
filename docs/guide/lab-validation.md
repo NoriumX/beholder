@@ -4,6 +4,17 @@
 
 **M3 remains open.** Clean installs reached sign-in on both Android 37 profiles. Local authentication and payment preview passed in a separate exercise. The installed app still needs a supported test issuer, client and callback to complete that journey.
 
+## Synthetic release verification
+
+The [synthetic Lab](./lab-verification.md#start-with-the-synthetic-lab) ran through the desktop executable and the local regression command on two Android 36 emulators. Both profiles started from a clean installation twice. Each attempt went from a fresh test identity through sync and a single local draft row to a read-only preview. The APK, startup JavaScript and compiled test matched across all four attempts.
+
+| Exercise | UI result | Independent evidence | Release verdict |
+| --- | --- | --- | --- |
+| Normal pair | Four previews at 50.00 | 104 checks passed across six layers. The fixture recorded four sessions and zero effects. The drivers overlapped for 10,557 ms and 9,149 ms. | Verified. JSON, JUnit XML and HTML agreed. |
+| Inject one queue entry per attempt | Both previews still showed 50.00 | Each attempt showed one enqueued item and zero submitted rows. Only the queue count failed among the 26 checks. | Rejected after round one. |
+
+The local service uses a synthetic session tied to each attempt and an in-memory ledger. The exercise covers the Android test APK, local service protocol and desktop runner. Validation against an independently supplied app, external identity provider and hosted CI remains separate.
+
 ## Review a proposed scenario
 
 Choose a module in **Lab → Library → Catalog overview**. Use **Discover scenarios** to find uncovered paths, or ask a [connected MCP agent](./agent-bridge.md#discover-missing-scenarios) to propose one. Open **Agent review → Review proposal**, check the path and expected results on the canvas, then choose the devices and verify the services. A saved proposal starts untested.

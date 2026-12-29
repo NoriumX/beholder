@@ -1,0 +1,17 @@
+<resources>
+    <item type="id" name="sign_in" />
+    <item type="id" name="signed_in" />
+    <item type="id" name="synced" />
+    <item type="id" name="select_item" />
+    <item type="id" name="summary" />
+    <item type="id" name="review" />
+    <item type="id" name="preview" />
+    <item type="id" name="submit" />
+    <item type="id" name="estimate" />
+    <item type="id" name="quantity" />
+    <item type="id" name="units" />
+    <item type="id" name="check" />
+    <item type="id" name="decision" />
+    <item type="id" name="rollback" />
+    <item type="id" name="done" />
+</resources>
