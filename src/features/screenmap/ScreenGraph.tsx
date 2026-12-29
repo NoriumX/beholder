@@ -1,3 +1,5 @@
+import { formatBytes, formatMs } from "../../lib/format";
+import type { ScreenStat } from "../metrics/report";
 import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { Maximize, Minus, Plus } from "lucide-react";
@@ -24,6 +26,7 @@ function metaLine(screen: Screen): string {
 }
 
 function ScreenNode({
+  metric,
   app,
   screen,
   x,
@@ -36,6 +39,7 @@ function ScreenNode({
   onSelect,
 }: {
   app: string;
+  metric?: ScreenStat;
   screen: Screen;
   x: number;
   y: number;
@@ -63,7 +67,12 @@ function ScreenNode({
       style={{ left: x, top: y, width: NODE_WIDTH, height: NODE_HEIGHT, opacity: dimmed ? 0.28 : 1 }}
     >
       <span className="relative block w-full shrink-0 border-b border-line bg-surface" style={{ height: SHOT_HEIGHT }}>
-        {shot != null ? <img src={shot} alt="" className="h-full w-full object-cover object-top" /> : <ElementMap screen={screen} />}
+        {metric ? <span className="flex h-full flex-col justify-center gap-2 px-3 text-left tabular-nums">
+          <span className="text-[12px] text-muted">{metric.loaded_ms == null ? "Per visit" : "Network load"}</span>
+          <strong className="text-[17px]">{metric.loaded_ms == null ? formatBytes(metric.wire_bytes_per_visit) : formatMs(metric.loaded_ms)}</strong>
+          <span className="text-[12px]">{metric.requests_per_visit} req / visit</span>
+          {!!metric.failed && <span className="text-[12px] font-medium text-danger">{metric.failed} failed</span>}
+        </span> : shot != null ? <img src={shot} alt="" className="h-full w-full object-cover object-top" /> : <ElementMap screen={screen} />}
         {check && (
           <span className={clsx("absolute bottom-2 left-2 rounded-md bg-surface px-2 py-1 text-[11px] font-semibold shadow-[var(--shadow-2)]",
             check === "Value checked" ? "text-ok" : check === "Visibility only" ? "text-accent" : "text-warn")}>
@@ -86,7 +95,7 @@ function ScreenNode({
       </span>
       <span className="flex w-full flex-1 flex-col justify-center px-2.5">
         <span className="w-full truncate text-[12px] font-medium">{screen.name}</span>
-        <span className="w-full truncate text-[11px] text-muted">{metaLine(screen)}</span>
+        <span className="w-full truncate text-[11px] text-muted">{metric ? plural(metric.visits, "visit") : metaLine(screen)}</span>
       </span>
     </button>
   );
@@ -163,6 +172,7 @@ function Pill({ edge, routes, text, x, y, active, dimmed }: {
 }
 
 export function ScreenGraph({
+  metrics,
   map,
   checks,
   routes,
@@ -173,6 +183,7 @@ export function ScreenGraph({
   onSelect,
 }: {
   map: ScreenMap;
+  metrics?: Map<string, ScreenStat>;
   checks?: Map<string, ScreenChecks>;
   routes?: RouteChecks;
   selected: string | null;
@@ -224,6 +235,7 @@ export function ScreenGraph({
               key={screen.name}
               app={map.app}
               screen={screen}
+              metric={metrics?.get(screen.name)}
               check={checks?.get(screen.name)?.label}
               x={x}
               y={y}

@@ -69,13 +69,34 @@ pub fn read_table_count(
     database: &str,
     table: &str,
 ) -> Result<Option<u64>, DbError> {
+    Ok(read_counts(runner, serial, package, database, table, None)?.map(|v| v.0))
+}
+
+pub fn read_counts(
+    runner: &dyn CommandRunner,
+    serial: &str,
+    package: &str,
+    database: &str,
+    table: &str,
+    filter: Option<(&str, &str)>,
+) -> Result<Option<(u64, Option<u64>)>, DbError> {
     ensure_serial(serial)?;
     ensure_component("package", package, false)?;
     ensure_component("database name", database, true)?;
     ensure_component("table name", table, true)?;
+    let matching = if let Some((column, expected)) = filter {
+        ensure_component("column", column, true)?;
+        if expected.len() > 256 {
+            return Err(DbError::Other("SQLite expected text is too long".into()));
+        }
+        let hex = expected.as_bytes().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        format!(", count(*) FILTER (WHERE CAST([{column}] AS TEXT) = CAST(x'{hex}' AS TEXT))").replace('\'', "'\\''")
+    } else {
+        String::new()
+    };
     let file = format!("databases/{database}");
     let command = format!(
-        "timeout 3 run-as {package} sh -c 'if [ -f {file} ]; then exec sqlite3 -batch -bail -cmd \".timeout 800\" -readonly {file} \"SELECT count(*) FROM [{table}]\"; else echo missing; fi'"
+        "timeout 3 run-as {package} sh -c 'if [ -f {file} ]; then exec sqlite3 -batch -bail -cmd \".timeout 800\" -readonly {file} \"SELECT count(*){matching} FROM [{table}]\"; else echo missing; fi'"
     );
     let out = runner
         .run(&["-s", serial, "shell", "-T", &command])
@@ -85,8 +106,14 @@ pub fn read_table_count(
         if text == "missing" {
             return Ok(None);
         }
-        if let Ok(rows) = text.parse::<u64>() {
-            return Ok(Some(rows));
+        if filter.is_some() {
+            if let Some((Ok(total), Ok(matches))) = text.split_once('|').map(|(a,b)| (a.parse::<u64>(), b.parse::<u64>())) {
+                if matches <= total {
+                    return Ok(Some((total, Some(matches))));
+                }
+            }
+        } else if let Ok(rows) = text.parse::<u64>() {
+            return Ok(Some((rows, None)));
         }
     }
     Err(DbError::Other(format!(
@@ -551,6 +578,19 @@ pub fn delete_snapshot(
 mod tests {
     use super::*;
     use bh_device::FakeRunner;
+
+    #[test]
+    fn filters_live_rows_without_interpreting_values_as_shell_or_sql() {
+        let runner = FakeRunner::new();
+        let read = |column| read_counts(&runner, "emu", "dev.sample", "app.db", "items", Some((column, "O'Reilly $(echo)")));
+        assert!(read("bad]").is_err());
+        runner.enqueue_ok("3|1");
+        assert_eq!(read("state").unwrap(), Some((3, Some(1))));
+        let calls = runner.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0][4].contains("[state]"));
+        assert!(!calls[0][4].contains("Reilly"));
+    }
 
     #[test]
     fn reads_one_live_count_without_copying_or_creating_a_database() {

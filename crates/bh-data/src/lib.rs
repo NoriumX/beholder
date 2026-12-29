@@ -9,6 +9,10 @@ pub use edit::{create_state, delete_state, remove_answer, save_answer, save_host
 
 pub const BASE: &str = "base";
 
+fn no_delay(ms: &u32) -> bool {
+    *ms == 0
+}
+
 fn ok() -> u16 {
     200
 }
@@ -26,6 +30,8 @@ pub struct Reply {
     pub json: String,
     #[serde(default)]
     pub lost: bool,
+    #[serde(default, skip_serializing_if = "no_delay")]
+    pub delay_ms: u32,
     #[serde(default)]
     pub base: bool,
 }
@@ -42,6 +48,7 @@ struct Entry {
     status: Option<u16>,
     json: Option<String>,
     lost: Option<bool>,
+    delay_ms: Option<u32>,
     then: Option<Vec<Reply>>,
     enabled: Option<bool>,
 }
@@ -64,6 +71,8 @@ pub struct Answer {
     pub json: String,
     #[serde(default)]
     pub lost: bool,
+    #[serde(default, skip_serializing_if = "no_delay")]
+    pub delay_ms: u32,
     #[serde(default)]
     pub then: Vec<Reply>,
     #[serde(default = "yes")]
@@ -153,6 +162,7 @@ impl Entry {
                 status: 200,
                 json: String::new(),
                 lost: false,
+                delay_ms: 0,
                 then: Vec::new(),
                 enabled: true,
             },
@@ -174,6 +184,10 @@ impl Entry {
             answer.json = self.json.unwrap_or_default();
             answer.lost = self.lost.unwrap_or(false);
             answer.then = self.then.unwrap_or_default();
+            answer.delay_ms = 0;
+        }
+        if let Some(delay) = self.delay_ms {
+            answer.delay_ms = delay;
         }
         Ok(answer)
     }
@@ -184,12 +198,12 @@ impl Answer {
         let mut then = Vec::new();
         for reply in &self.then {
             if !reply.base {
-                then.push(bh_proxy::Reply { status: reply.status, body: body(&reply.json)?, lost: reply.lost });
+                then.push(bh_proxy::Reply { status: reply.status, body: body(&reply.json)?, lost: reply.lost, delay_ms: reply.delay_ms });
                 continue;
             }
             let base = base.ok_or("then: base = true only works in a state, for an id that the base answers")?;
             let mock = base.mock(None)?;
-            then.push(bh_proxy::Reply { status: mock.status, body: mock.body, lost: mock.lost });
+            then.push(bh_proxy::Reply { status: mock.status, body: mock.body, lost: mock.lost, delay_ms: mock.delay_ms });
             then.extend(mock.then);
         }
         let mock = Mock {
@@ -202,6 +216,7 @@ impl Answer {
             status: self.status,
             body: body(&self.json)?,
             lost: self.lost,
+            delay_ms: self.delay_ms,
             then,
             devices: Vec::new(),
             group: None,
@@ -218,7 +233,7 @@ fn text(body: &Value) -> String {
 
 impl From<&Mock> for Answer {
     fn from(mock: &Mock) -> Self {
-        let reply = |r: &bh_proxy::Reply| Reply { status: r.status, json: text(&r.body), lost: r.lost, base: false };
+        let reply = |r: &bh_proxy::Reply| Reply { status: r.status, json: text(&r.body), lost: r.lost, delay_ms: r.delay_ms, base: false };
         Answer {
             id: mock.id.clone(),
             method: mock.method.clone(),
@@ -229,6 +244,7 @@ impl From<&Mock> for Answer {
             status: mock.status,
             json: text(&mock.body),
             lost: mock.lost,
+            delay_ms: mock.delay_ms,
             then: mock.then.iter().map(reply).collect(),
             enabled: mock.enabled,
         }

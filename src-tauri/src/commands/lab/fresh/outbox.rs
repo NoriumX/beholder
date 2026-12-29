@@ -110,15 +110,9 @@ impl Audit<'_> {
         if rows != Some(1) {
             return Err(format!("Expected one pending row while the app was stopped. Observed {rows:?}"));
         }
-        let resolved = adb(&["shell", "cmd", "package", "resolve-activity", "--brief",
-            "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", package])?;
-        let component = resolved.lines().last().map(str::trim).unwrap_or_default();
-        if !component.split_once('/').is_some_and(|(owner, activity)| owner == package
-            && !activity.is_empty() && activity.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))) {
-            return Err(format!("Expected a launcher for {package}. adb shell cmd package resolve-activity: {resolved}"));
-        }
+        let component = super::launcher(self.runner, self.serial, package)?;
         verify()?;
-        let output = adb(&["shell", "am", "start", "-W", "-n", component])?;
+        let output = adb(&["shell", "am", "start", "-W", "-n", &component])?;
         let new = pid()?;
         if !output.lines().any(|s| s.trim() == "Status: ok") || new.trim().parse::<u32>().is_err() || new.trim() == old.trim() {
             return Err(format!("Expected a new app process. adb shell am start: {output} adb shell pidof {package}: {new}"));

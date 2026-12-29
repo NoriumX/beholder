@@ -46,7 +46,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<Decision, String> {
         }
         _ => {
             return Err(
-                "Usage: bh-engine replay <trace.json|trace.yaml|-> [--plan test.yaml] or bh-engine live test.yaml --serial emulator-PORT --app PACKAGE".into(),
+                "Usage: bh-engine replay <trace.json|trace.yaml|-> [--plan test.yaml] or bh-engine plan test.yaml or bh-engine live test.yaml --serial emulator-PORT --app PACKAGE".into(),
             )
         }
     };
@@ -63,6 +63,14 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<Decision, String> {
 fn execute() -> Result<ExitCode, String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if let [cmd, path] = args.as_slice() {
+        if cmd == "plan" {
+            let plan = yaml::plan(&read(Path::new(path))?)?;
+            let mut expanded = serde_json::json!(plan);
+            expanded["steps"] = serde_json::json!(plan.compile()?);
+            expanded["flows"] = serde_json::json!({});
+            println!("{expanded}");
+            return Ok(ExitCode::SUCCESS);
+        }
         if cmd == "pilot" {
             let report = bh_engine::pilot::pilot(read(Path::new(path))?.as_bytes())?;
             println!("{}", serde_json::json!(report));

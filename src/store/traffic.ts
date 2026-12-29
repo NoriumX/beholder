@@ -73,6 +73,8 @@ interface TrafficState {
   setPackage: (serial: string, packageName: string | null) => void;
   onboarding: OnboardingTarget | null;
   pendingSelectId: number | null;
+  metricScreen: string | null;
+  openScreenMetrics: (view: "metrics" | "screenmap", screen: string | null) => void;
   screenFilter: ScreenFilter | null;
   openScreenRequests: (screen: string, ids: number[]) => void;
   clearScreenFilter: () => void;
@@ -120,6 +122,8 @@ export const useTraffic = create<TrafficState>((set) => ({
     }),
   onboarding: null,
   pendingSelectId: null,
+  metricScreen: null,
+  openScreenMetrics: (activeView, metricScreen) => set({ activeView, metricScreen }),
   screenFilter: null,
   openScreenRequests: (screen, ids) =>
     set((s) => ({ screenFilter: { screen, ids }, activeView: "requests", allDevices: s.allDevices || isElsewhere(s, ids[0]) })),
@@ -128,9 +132,9 @@ export const useTraffic = create<TrafficState>((set) => ({
   setAllDevices: (allDevices) => set({ allDevices }),
   seenDevices: [],
   requestSelect: (id) =>
-    set((s) => ({ pendingSelectId: id, activeView: "requests", allDevices: s.allDevices || isElsewhere(s, id) })),
+    set((s) => ({ pendingSelectId: id, activeView: "requests", metricScreen: null, screenFilter: null, allDevices: s.allDevices || isElsewhere(s, id) })),
   setPendingSelectId: (id) => set({ pendingSelectId: id }),
-  setActiveView: (v) => set({ activeView: v }),
+  setActiveView: (v) => set({ activeView: v, metricScreen: null }),
   setMetro: (m) => set({ metro: m }),
   setInstallLog: (line) => set({ installLog: line }),
   setUiConfig: (c) => set({ uiConfig: c }),
@@ -153,6 +157,7 @@ export const useTraffic = create<TrafficState>((set) => ({
       seen: new Set(),
       routedHits: new Map(),
       screenFilter: null,
+      metricScreen: null,
       seenDevices: [],
     }),
   ingest: (events) =>

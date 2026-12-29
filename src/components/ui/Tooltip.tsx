@@ -90,7 +90,7 @@ export function Tooltip({ label, children, side = "top", delayMs = 300 }: Toolti
           leave();
         },
       })}
-      {show &&
+      {label && show &&
         pos &&
         createPortal(
           <span

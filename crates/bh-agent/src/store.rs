@@ -1261,6 +1261,8 @@ impl AgentStore {
                     "count": s.get("totals").and_then(|t| t.get("count")).cloned().unwrap_or(Value::Null),
                     "wire_bytes_in": s.get("totals").and_then(|t| t.get("wireBytesIn")).cloned().unwrap_or(Value::Null),
                     "coverage": s.get("coverage").cloned().unwrap_or(Value::Null),
+                    "baseline": s.get("baseline").and_then(Value::as_bool).unwrap_or(false),
+                    "build": s.get("build"),
                 })
             })
             .collect();
@@ -1374,6 +1376,10 @@ impl AgentStore {
 
     pub fn name_device(&self, serial: &str, name: &str) {
         self.recorder().name_device(serial, name);
+    }
+
+    pub fn lab_build(&self, serial: &str, package: &str, version: &str, code: u32) {
+        self.recorder().lab_build(serial, package, version, code);
     }
 
     pub fn app_reading(&self, serial: &str, reading: metrics::device::Reading) {
@@ -1499,6 +1505,13 @@ impl AgentStore {
         }
         out.reverse();
         out.into_iter().cloned().collect()
+    }
+
+    pub fn lab_network_failure(&self, serial: &str, since_ms: u64, checks: &crate::lab_catalog::Business) -> Option<String> {
+        let serials = self.exchange_serials.lock().unwrap_or_else(|e| e.into_inner());
+        let queue = self.exchanges.lock().unwrap();
+        let scoped = queue.iter().filter(|e| serials.get(&e.id).is_some_and(|s| s == serial));
+        checks.network_failure(scoped, since_ms as f64, now_ms() as f64)
     }
 
     pub fn observed_requests(&self, serial: &str, since_ms: u64, limit: usize) -> Vec<Value> {

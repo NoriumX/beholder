@@ -335,7 +335,7 @@ export default function App() {
                   const shortcut = VIEW_SHORTCUTS.find((s) => s.view === id)?.digit;
                   const active = activeView === id;
                   return (
-                    <Tooltip key={id} label={shortcut ? `${label} · ${shortcut}` : label} side="right">
+                    <Tooltip key={id} label={active && id === "metrics" ? "" : shortcut ? `${label} · ${shortcut}` : label} side="right">
                       <button
                         type="button"
                         onClick={() => {

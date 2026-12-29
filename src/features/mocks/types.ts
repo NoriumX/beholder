@@ -2,6 +2,7 @@ export interface Reply {
   status: number;
   json: string;
   lost: boolean;
+  delay_ms?: number;
   base: boolean;
 }
 
@@ -15,6 +16,7 @@ export interface Mock {
   status: number;
   json: string;
   lost: boolean;
+  delay_ms?: number;
   then: Reply[];
   devices: string[];
   group: string | null;

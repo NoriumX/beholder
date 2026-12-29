@@ -227,3 +227,11 @@ describe("the table", () => {
     ]);
   });
 });
+
+it("preserves bounded delays when editing a one-time failure and a recovery", () => {
+  const form = { ...formFrom(exchange()), kind: "error" as const, once: true, delay: "250" };
+  const saved = mockFrom(form, null, "slow");
+  saved.then[0].delay_ms = 10;
+  expect(mockFrom(formOf(saved, null), saved, saved.id)).toMatchObject({ delay_ms: 250, then: [{ delay_ms: 10 }] });
+  for (const delay of ["-1","60001","1.2"]) expect(problemOf({ ...form, delay })?.field).toBe("delay");
+});

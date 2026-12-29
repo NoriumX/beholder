@@ -567,6 +567,9 @@ impl HttpHandler for RecordingHttpHandler {
             return undeclared().into();
         }
 
+        if let Some(reply) = mock.as_ref().filter(|r| r.delay_ms > 0) {
+            tokio::time::sleep(std::time::Duration::from_millis(reply.delay_ms.into())).await;
+        }
         if let Some(mock) = mock.as_ref().filter(|m| m.lost) {
             self.shared.sink.emit(TrafficEvent::ExchangeFailed {
                 id,

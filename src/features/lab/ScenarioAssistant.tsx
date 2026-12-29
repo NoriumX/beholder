@@ -34,7 +34,7 @@ export function PlanCanvas({ draft, values }: { draft: ScenarioDraft; values: Re
     const check = checks.length === 1 ? checks[0] : undefined;
     const expected = check?.equals_var ? values[check.equals_var] || "Value needed" : check?.equals;
     return {
-      id: String(i), x: (i % 2) * 294, y: 112 * i, width: 232, height: 126,
+      id: String(i), x: (i % 2) * 314, y: 122 * i, width: 252, height: 140,
       content: <button type="button" aria-label={"Inspect step " + (i + 1) + " · " + action.name}
         aria-pressed={i === index} onClick={() => setIndex(i)}
         className={clsx("focus-ring flex h-full w-full cursor-[inherit] flex-col justify-between rounded-xl border bg-surface p-3.5 text-left",
@@ -42,7 +42,7 @@ export function PlanCanvas({ draft, values }: { draft: ScenarioDraft; values: Re
         <span className={clsx("flex items-center gap-2 font-medium", navigate ? "text-accent" : "text-ok")}>
           <Icon size={14} />{i + 1} · {navigate ? "Interaction" : "Check"}
         </span>
-        <strong className="w-full truncate text-[15px]">{action.name}</strong>
+        <strong className="line-clamp-2 w-full break-words text-[15px] leading-[18px]" title={action.name}>{action.name}</strong>
         <span className="w-full truncate text-muted">{action.from === action.to ? "On " + action.from : action.from + " → " + action.to}</span>
         <span className="w-full truncate">{expected != null ? "Expected · " + expected
           : check ? "Visible · " + check.visible : checks.length ? checks.length + " checks" : "Interaction only"}</span>
@@ -77,9 +77,21 @@ export function Expectations({ scenario }: { scenario: CatalogScenario }) {
   return <details className="break-words rounded-lg bg-surface-2 p-2.5 text-muted">
     <summary className="cursor-pointer font-medium text-txt">Business checks · {scenario.name}</summary>
     {expect.within_ms && <p>Within {expect.within_ms} ms</p>}
+    {!!expect.label_checks?.length && <p>Named controls required · {expect.label_checks.length} checkpoints</p>}
+    {expect.max_cpu_percent != null && <p>CPU ≤ {expect.max_cpu_percent}%</p>}
+    {expect.max_rss_bytes != null && <p>Peak RSS ≤ {expect.max_rss_bytes} bytes</p>}
+    {expect.max_late_percent != null && <p>Late frames ≤ {expect.max_late_percent}%</p>}
+    {expect.sqlite?.matches != null && <p>Matching SQLite rows · {expect.sqlite.matches}</p>}
     {expect.sqlite && <p>SQLite · {expect.sqlite.table} · {expect.sqlite.before} → {expect.sqlite.after}</p>}
     {expect.screens?.length ? <p>{expect.screens.join(" → ")}</p> : null}
-    {expect.requests?.map((r) => <p key={r.method + r.path}>{r.method} {r.path} · {r.status} × {r.count}</p>)}
+    {expect.requests?.map((r) => <p key={r.method + r.path}>{r.method} {r.path} · {r.status} × {r.count}
+      {r.timeout_ms && ` · Timeout ${r.timeout_ms} ms`}
+      {r.retry_status && ` · One retry after HTTP ${r.retry_status}`}
+      {(["request", "response"] as const).map((side) => {
+        const count = Object.keys(r[`${side}_json`] ?? {}).length;
+        return count ? ` · ${count} ${side} field${count === 1 ? "" : "s"}` : "";
+      })}
+    </p>)}
   </details>;
 }
 

@@ -66,18 +66,18 @@ export function PreviewMap({ fleet, rows, busy, stopping, stop }: {
       const Mark = passed ? CheckCircle2 : failed ? CircleAlert : running ? CircleDashed : Circle;
       if (!first) links.push({ from: String(id - 1), to: String(id) });
       items.push({ id: String(id), x: 235 * index, y: 178 * i, width: 190, height: 124,
-        content: <div className={clsx("relative h-full rounded-2xl shadow-[var(--shadow-2)]",
+        content: <div className={clsx("relative h-full rounded-xl",
           focus === id && "ring-2 ring-accent ring-offset-2 ring-offset-bg")}>
           <button type="button" onClick={() => select(id)} aria-pressed={focus === id}
             aria-label={`Inspect emulator ${i + 1} ${name} · ${current}`}
-            className={clsx("focus-ring flex size-full cursor-[inherit] flex-col items-start rounded-2xl border p-3.5 text-left",
-              first ? "border-transparent bg-txt text-bg" : "border-line bg-surface hover:border-muted",
+            className={clsx("focus-ring flex size-full cursor-[inherit] flex-col items-start rounded-xl border p-3.5 text-left",
+              first ? "border-line bg-surface-2 text-txt" : "border-line bg-surface hover:border-muted",
               running && "border-accent!", failed && "border-danger!")}>
             <span className="flex w-full items-center justify-between">
               <Icon size={20} />
               <span className={clsx("flex items-center gap-1 text-[11px] font-medium",
-                first ? "text-bg" : passed ? "text-ok" : failed ? "text-danger" : running ? "text-accent" : "text-muted")}>
-                <Mark size={13} className={running ? "motion-safe:animate-spin" : ""} />{current}
+                passed ? "text-ok" : failed ? "text-danger" : running ? "text-accent" : "text-muted")}>
+                <Mark size={13} className={running ? "motion-safe:animate-spin" : ""} />{current === "Pending" ? <span className="sr-only">Pending</span> : current}
               </span>
             </span>
             <span className="mt-auto text-[15px] font-semibold tracking-tight">{title}</span>

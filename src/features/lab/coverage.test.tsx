@@ -159,3 +159,102 @@ describe("coverage and performance", () => {
     expect(coverage(data, [entry])[0].state).toBe("blocked");
   });
 });
+
+it("counts each requirement once and keeps untested variants visible", async () => {
+  const { requirements } = await import("./coverage");
+  const catalog = [{ file: "catalog/sample.toml", name: "Shop", scenarios: [
+    { id: "first", feature: "Pricing", name: "Basic", last },
+    { id: "other", feature: "Pricing", name: "Discount" },
+    { id: "third", feature: "Sync", name: "Retry", last },
+  ] }] as Lab["catalog"];
+  expect(requirements(coverage({ ...lab, catalog }, []))).toEqual([
+    { name: "Shop · Pricing", passed: 1, total: 2 }, { name: "Shop · Sync", passed: 1, total: 1 },
+  ]);
+});
+it("keeps empty requirements visible and excludes fault probes from the regression", async () => {
+  const { AndroidPlan } = await import("./AndroidPlanPanel");
+  const client = new QueryClient();
+  client.setQueryData(["lab", "requirements", lab.dir], { revision: "v1", proposals: {}, requirements: [
+    { id: "gap", title: "Uncovered rule", priority: "high", cases: [] },
+    { id: "negative", title: "Deliberate failure", priority: "normal", cases: [], probe: true },
+  ] });
+  const html = renderToStaticMarkup(<QueryClientProvider client={client}>
+    <AndroidPlan history={[]} lab={lab} cases={[]} affected={new Map()} onOpen={vi.fn()} />
+  </QueryClientProvider>);
+  expect(html).toContain("0 of 1 verified");
+  expect(html).toContain("Uncovered rule");
+  expect(html).not.toContain("Deliberate failure");
+});
+it("keeps a prior failure, metrics and checks out of the Android run in progress", async () => {
+  const { AndroidPlan } = await import("./AndroidPlanPanel");
+  const client = new QueryClient();
+  const file = "catalog/a.toml";
+  const active: Lab = { ...lab, running: { catalog: file, row: "preview", queue: [], matrix: null, startedAt: 200, step: 0 },
+    catalog: [{ file, name: "Preview", regressions: ["preview"], fresh_install: { avd: "ProfileA" }, scenarios: [{
+      id: "preview", feature: "Draft", name: "Preview", last: { ...last, ok: false, failed: 1,
+        resources: { cpuPercent: 55, peakRssBytes: 1048576, observedMs: 50, samples: 2 },
+        businessChecks: [{ layer: "Queue", label: "Enqueued", status: "failed", expected: "0", observed: "1" }] }
+    }] }] as Lab["catalog"] };
+  client.setQueryData(["lab", "requirements", lab.dir], { revision: "v1", proposals: {}, requirements: [
+    { id: "review", title: "Preview", priority: "high", cases: [file + "#preview"] },
+  ] });
+  const html = renderToStaticMarkup(<QueryClientProvider client={client}>
+    <AndroidPlan history={[]} lab={active} cases={coverage(active, [])} affected={new Map()} onOpen={vi.fn()} />
+  </QueryClientProvider>);
+  expect(html).toContain("Running");
+  expect(html).not.toMatch(/Enqueued|Business checks|CPU 55|0\/0 checks|1 clean installs/);
+  expect(html).toContain("Waiting for this run");
+});
+it("does not propose new routine scenarios from a generated fault", async () => {
+  const { AndroidPlan } = await import("./AndroidPlanPanel");
+  const client = new QueryClient();
+  const file = "catalog/negative.toml";
+  const source: Lab = { ...lab, catalog: [{ file, name: "Fault", revision: "rev", regressions: ["preview"],
+    scenarios: [{ id: "preview", name: "Preview", feature: "Draft" }] }] as Lab["catalog"] };
+  client.setQueryData(["lab", "requirements", lab.dir], { revision: "v1",
+    proposals: { queue: { file, scenario: "preview", revision: "rev" } }, requirements: [
+      { id: "queue", title: "Queue", priority: "normal", cases: [], probe: true,
+        generate: { from: "catalog/base.toml#preview", fixture: "drift" } },
+    ] });
+  const html = renderToStaticMarkup(<QueryClientProvider client={client}>
+    <AndroidPlan history={[]} lab={source} cases={coverage(source, [])} affected={new Map()} onOpen={vi.fn()} />
+  </QueryClientProvider>);
+  expect(html).not.toContain("Generate Android scenarios");
+});
+it("keeps deliberate faults outside the canvas and table totals, including generated proposals", () => {
+  const client = new QueryClient();
+  const file = "catalog/fault.toml";
+  const source: Lab = {...lab, catalog:[{file,name:"Injected fault",scenarios:[{id:"fault",name:"Write twice",last:{...last,ok:false,failed:1}}]}] as Lab["catalog"]};
+  client.setQueryData(["lab","requirements",lab.dir], {revision:"1",requirements:[{id:"dup",title:"Duplicate",probe:true,cases:[]}],
+    proposals:{dup:{file,scenario:"fault",revision:"one"}}});
+  const html=renderToStaticMarkup(<QueryClientProvider client={client}><CoveragePanel lab={source} onOpen={vi.fn()}/></QueryClientProvider>);
+  expect(html).toContain("1 / 1");
+  expect(html).toContain("1 fault probe excluded");
+  expect(html).not.toContain("Write twice");
+});
+
+it("uses a single workspace toolbar and omits empty coverage filters", () => {
+  const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
+    <CoveragePanel lab={lab} onOpen={vi.fn()} embedded />
+  </QueryClientProvider>);
+  expect(html).toContain("Canvas workspace");
+  expect(html).toContain("100% passing");
+  expect(html).not.toMatch(/Coverage &amp; performance|Shared cases count|>Refresh<|>Failed |Needs rerun|>Blocked /);
+  expect(html).toContain("Scenario details");
+});
+
+it("names each approved generated variant by its requirement without mislabeling other revisions", () => {
+  const client = new QueryClient();
+  const file = "catalog/plan-synthetic.toml";
+  const source = { ...lab, tests: [], suites: [], catalog: [{file,name:"Preview",revision:"a",scenarios:[
+    {id:"first",name:"Review",feature:"Cart",last}
+  ]}] as Lab["catalog"] };
+  const render = (revision: string) => {
+    client.setQueryData(["lab","requirements",lab.dir], {revision:"1",requirements:[
+      {id:"rotate",title:"Rotate to landscape",cases:[],generate:{from:"catalog/base.toml#first"}}
+    ],proposals:{rotate:{file,scenario:"first",revision}}});
+    return renderToStaticMarkup(<QueryClientProvider client={client}><CoveragePanel lab={source} onOpen={vi.fn()} /></QueryClientProvider>);
+  };
+  expect(render("a")).toContain('aria-label="Inspect Rotate to landscape · Preview · Cart"');
+  expect(render("b")).toContain('aria-label="Inspect Review · Preview · Cart"');
+});

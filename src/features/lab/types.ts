@@ -61,6 +61,7 @@ export interface LabRun {
   resources?: {
     cpuPercent: number | null;
     peakRssBytes: number;
+    latePercent?: number | null;
     observedMs: number;
     samples: number;
   };
@@ -329,7 +330,7 @@ export interface LabEnvironment {
   capture?: boolean;
   wait_updates?: boolean;
   secrets?: string[];
-  guard?: { allow_writes?: boolean; requests?: LabGuardRequest[] };
+  guard?: { local_only?: boolean; allow_writes?: boolean; requests?: LabGuardRequest[] };
   secretsNeeded?: string[];
 }
 

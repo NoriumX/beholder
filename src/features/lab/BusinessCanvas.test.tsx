@@ -36,3 +36,16 @@ it("keeps missing readings distinct from zero and stale or failed runs distinct 
   expect(text(run)).toContain("Failed");
   expect(text({ ...run, revisionMatches: false })).toContain("Revision changed");
 });
+
+it("distinguishes the probe verdict from the assertion and highlights only exceptions", () => {
+  const view = renderToStaticMarkup(<BusinessCanvas run={run} checks={[checks[0],checks[2]]} probe="Fault detected" />);
+  expect(view).toContain("Fault detected");
+  expect(view).toContain("Expected</span>0");
+  expect(view).toContain("Observed</span>1");
+  expect(view).not.toMatch(/<mark[^>]*>Passed|Select a layer|Values are summarized/);
+  expect(view).toContain("Failed");
+  const missed = renderToStaticMarkup(<BusinessCanvas run={{...run,ok:true}} checks={[checks[0]]} probe="Fault missed" />);
+  expect(missed).toMatch(/<mark[^>]*>Fault missed<\/mark>/);
+  expect(renderToStaticMarkup(<BusinessCanvas run={{ ...run, revisionMatches:false }} checks={checks} probe="Fault detected" />))
+    .not.toContain("Fault detected");
+});

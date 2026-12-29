@@ -31,14 +31,14 @@ export function DraftRegression({ module, scenario, busy }: { module: CatalogMod
   const stale = !!selection && !partner;
   useEffect(() => () => controller.current?.abort(), []);
 
-  async function start() {
+  async function start(verified = false) {
     const lab = client.getQueryData<Lab>(labQueryKey);
     if (!lab || controller.current || stale) return;
     const schedule = new AbortController();
     controller.current = schedule;
     setPending(true);
     try {
-      await regress({ regressionDir: lab.dir, file: module.file, revision: module.revision, scenario, profile, partner, delayMs: delay },
+      await regress({ regressionDir: lab.dir, file: module.file, revision: module.revision, scenario, profile, partner, verified, delayMs: delay },
         schedule.signal, setStatus, () => void client.invalidateQueries({ queryKey: labQueryKey }));
     } catch (e) {
       setStatus(qError(e) ?? "Could not finish the regression.");
@@ -66,6 +66,8 @@ export function DraftRegression({ module, scenario, busy }: { module: CatalogMod
       </Select>
       {pending ? <Button size="sm" onClick={() => controller.current?.abort()}>Cancel schedule</Button>
         : <Button size="sm" disabled={busy || stale} onClick={() => void start()}>{partner ? "Schedule two parallel rounds" : "Schedule two runs"}</Button>}
+      {partner && !pending && <Button size="sm" disabled={busy || stale} onClick={() => void start(true)}
+        title="Require the same APK, startup bundle, fixture and pinned services across all four runs">Verify release</Button>}
       <span role="status">{status}</span>
     </div>
   </details>;

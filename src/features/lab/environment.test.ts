@@ -166,3 +166,10 @@ describe("environment helpers", () => {
     expect(recordPrompt("/lab", ".argent/e2e/sign-in.yaml", { ...env, sign_in: ".argent/e2e/sign-in.yaml", secrets: ["U"] })).toContain("{{secret:U}}");
   });
 });
+
+it("keeps local-only routing when order rules change", () => {
+  const local = withProtection({ ...env, guard: { local_only: true } }, false);
+  expect(whoAnswers(local)).toContain("Other proxy requests are blocked");
+  expect(ordersRule(local)).toContain("Local only");
+  expect(stored(local)).toMatchObject({ guard: { local_only: true } });
+});

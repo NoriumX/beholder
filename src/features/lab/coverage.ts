@@ -2,6 +2,10 @@ import { activeRuns, directTests, matrixName, suiteName, testName, verdict } fro
 import type { Lab, LabRun } from "./types";
 
 export interface Sample {
+  campaign?: { id: string; slot: number; total: number; round: number; mode: string; maxMs?: number } | null;
+  conditions?: string | null;
+  build?: string | null;
+  failureLayer?: string | null;
   scenario: string;
   row: string;
   scope: string;
@@ -32,6 +36,7 @@ export const statuses = {
 };
 
 interface Case {
+  featureFile?: string;
   name: string;
   group: string;
   scenario: string;
@@ -152,6 +157,19 @@ export function coverage(lab: Lab, samples: Sample[]) {
 }
 
 export type CoverageCase = ReturnType<typeof coverage>[number];
+
+export function requirements(cases: CoverageCase[]) {
+  const groups = new Map<string, { name: string; passed: number; total: number }>();
+  for (const item of cases) {
+    if (item.target.kind !== "catalog") continue;
+    const key = JSON.stringify([item.featureFile ?? item.scenario, item.group]);
+    const group = groups.get(key) ?? { name: item.group, passed: 0, total: 0 };
+    group.total++;
+    if (item.state === "passed") group.passed++;
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
 
 export function changeImpact(cases: CoverageCase[], input: string, rules: Record<string, string[]> = {}) {
   const paths = [...new Set(input.split(/\r?\n/).map((p) => p.trim().replace(/\\/g, "/").replace(/^\.\//, "")).filter(Boolean))];

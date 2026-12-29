@@ -39,8 +39,8 @@ function Details({ item, paths, onOpen }: { item: CoverageCase; paths?: string[]
   const labels = [...new Set(checks.map((c) => c.layer))];
   const change = timing?.change;
   const lastPass = timing?.lastPass ?? (run && item.state === "passed" ? run.startedAt : null);
-  return <aside aria-label="Scenario details" className="w-[29%] min-w-[248px] max-w-[340px] overflow-y-auto border-l border-line bg-surface">
-    <header className="space-y-1.5 border-b border-line px-4 py-3">
+  return <aside aria-label="Scenario details" className="w-[29%] min-w-[248px] max-w-[340px] overflow-y-auto border-l border-line bg-surface @max-[806px]/coverage:grid @max-[806px]/coverage:w-full @max-[806px]/coverage:max-w-none @max-[806px]/coverage:grid-cols-2 @max-[806px]/coverage:overflow-visible @max-[806px]/coverage:border-t @max-[806px]/coverage:border-l-0">
+    <header className="col-span-2 space-y-1.5 border-b border-line px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-1 text-muted">
         <Status item={item} />
         {run && <span>{run.attempt || timing?.cleanInstall ? "Clean install" : start === "warm" ? "Warm app" : start === "cold" ? "Cold app" : "Start unknown"}</span>}
@@ -136,7 +136,7 @@ export function CoverageCanvas({ rows, scope, paths, onOpen }: {
   const groups = new Map<string, CoverageCase[]>();
   const links: BoardLink[] = [];
   const items: BoardItem[] = visible.map((item, i) => {
-    const { evidence: { total, passed, checks, run } } = item;
+    const { evidence: { total, passed, run } } = item;
     const parents = item.suites.length ? (scope ? [scope] : item.suites) : [item.group];
     for (const group of parents) {
       if (!groups.has(group)) groups.set(group, []);
@@ -144,35 +144,35 @@ export function CoverageCanvas({ rows, scope, paths, onOpen }: {
       links.push({ from: "group:" + group, to: item.id });
     }
     return {
-      id: item.id, x: 296, y: (i - (visible.length - 1) / 2) * 116 - 48, width: 266, height: 96,
+      id: item.id, x: 260, y: (i - (visible.length - 1) / 2) * 80 - 34, width: 310, height: 68,
       content: <button type="button" aria-label={"Inspect " + item.name + " · " + item.group} aria-pressed={selected === item}
         onClick={() => setFocus(item.id)}
-        className={clsx("focus-ring flex h-full w-full cursor-[inherit] flex-col justify-between rounded-xl border bg-surface px-4 py-3 text-left shadow-[var(--shadow-2)]",
+        className={clsx("focus-ring flex h-full w-full cursor-[inherit] flex-col justify-center gap-1 rounded-lg border bg-surface px-3 py-1 text-left",
           selected === item ? "border-accent ring-4 ring-accent/10" : "border-line hover:border-muted")}>
-        <strong className="w-full truncate text-[15px] font-medium">{item.name}</strong>
-        <span className="flex w-full items-center justify-between text-[13px]">
-          <Status item={item} /><span className="inline-flex items-center gap-1"><Timer size={13} />{time(run?.durationMs)}</span>
+        <strong className="line-clamp-2 w-full break-words text-[14px] font-medium leading-[17px]" title={item.name}>{item.name}</strong>
+        <span className="flex w-full items-center justify-between text-[13px] leading-5">
+          <Status item={item} />
+          {run && total > 0 && <span className="text-muted">{passed}/{total}</span>}
+          {run && <span className="inline-flex items-center gap-1"><Timer size={13} />{time(run.durationMs)}</span>}
         </span>
-        <span className="text-muted">{run && total ? passed + " / " + total + (checks.length ? " checks" : " steps") : "No current evidence"}</span>
       </button>,
     };
   });
   [...groups].forEach(([id, cases], index) => {
     const count = cases.filter((item) => item.state === "passed").length;
-    items.push({ id: "group:" + id, x: 0, y: (index - (groups.size - 1) / 2) * Math.max(112, visible.length * 116 / groups.size) - 46,
-      width: 210, height: 92, content: <div className="flex h-full flex-col justify-between rounded-xl border border-line bg-surface p-3.5">
-        <span className="flex items-center gap-1.5 text-[12px] text-accent"><Layers size={14} />
+    items.push({ id: "group:" + id, x: 0, y: (index - (groups.size - 1) / 2) * Math.max(80, visible.length * 80 / groups.size) - 34,
+      width: 208, height: 68, content: <div className="flex h-full flex-col justify-center rounded-lg border border-line bg-surface px-3">
+        <strong className="line-clamp-2 break-words text-[14px] font-medium leading-[17px]" title={suiteName(id)}>{suiteName(id)}</strong>
+        <span className="text-[12px] text-muted">
           {cases[0].suites.length ? "Suite" : cases[0].target.kind === "catalog" ? "Feature" : "Tests"}
+          {cases.length > 1 && " · " + count + "/" + cases.length + " passed"}
         </span>
-        <strong className="truncate text-[15px] font-medium">{suiteName(id)}</strong>
-        <span className="text-muted">{cases.length === 1 ? statuses[cases[0].state] :
-          count + " / " + cases.length + " passing" + (rows.length > pageSize ? " on page" : "")}</span>
-      </div> });
+    </div> });
   });
-  return <div className="flex min-h-[440px] flex-1 overflow-hidden rounded-xl border border-line">
-    <div className="relative flex min-w-0 flex-1">
+  return <div className="flex min-h-[414px] flex-1 overflow-hidden rounded-xl border border-line @max-[806px]/coverage:min-h-0 @max-[806px]/coverage:flex-none @max-[806px]/coverage:flex-col @max-[806px]/coverage:overflow-visible">
+    <div className="relative flex min-w-0 flex-1 @max-[806px]/coverage:min-h-[360px]">
       <CanvasBoard key={current} items={items} links={links} selected={selected.id} />
-      {rows.length > pageSize && <div className="absolute right-3 top-3 flex items-center gap-2 rounded-lg bg-surface p-1 ring-1 ring-line">
+      {rows.length > pageSize && <div className="absolute right-2 top-1 flex items-center gap-2 rounded-lg bg-surface p-0.5 ring-1 ring-line">
         <Button size="icon" icon={ChevronLeft} disabled={!current} aria-label="Previous cases" onClick={() => setPage(current - 1)} />
         {current + 1} / {Math.ceil(rows.length / pageSize)}
         <Button size="icon" icon={ChevronRight} disabled={(current + 1) * pageSize >= rows.length} aria-label="Next cases" onClick={() => setPage(current + 1)} />

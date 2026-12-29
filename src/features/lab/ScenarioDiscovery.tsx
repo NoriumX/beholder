@@ -51,7 +51,7 @@ export function ScenarioDiscovery({ dir, module, onReview, onClose }: Props) {
   const data = result.data;
   const names = new Map(module.actions.map((a) => [a.id, a.name]));
   const labels = (ids: string[]) => ids.map((id) => names.get(id) ?? id).join(" → ");
-  return <Modal open onClose={onClose} ariaLabel="Discover scenarios" className="max-w-none" width={660}>
+  return <Modal open onClose={onClose} ariaLabel="Discover scenarios" className="!max-w-[calc(100vw-3rem)]" width={660}>
     <div className="space-y-4 p-5 text-[12px]">
       <header className="flex items-center gap-2">
         <Waypoints size={18} className="text-accent" />

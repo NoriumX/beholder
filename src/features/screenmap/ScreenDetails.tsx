@@ -1,3 +1,4 @@
+import { ScreenMetrics } from "./SessionMap";
 import { Copy, FlaskConical, ListTree, X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { toast } from "../../components/ui/toast";
@@ -140,6 +141,7 @@ export function ScreenDetails({
         )}
       </div>
       <div className="anim-view-enter flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-3 py-3">
+        <ScreenMetrics app={map.app} screen={screen.name} />
         {(pathCases || outgoing.length > 0) && (
           <section aria-label="Route evidence" className="space-y-2 text-[12px]">
             <Heading>Route evidence</Heading>

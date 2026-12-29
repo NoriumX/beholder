@@ -82,7 +82,9 @@ it("flags a repair, shows changed fields and keeps the original template locked"
 it("keeps actions, inputs and business checks when only the starting state needs repair", async () => {
   const lab = await invoke<Lab>("lab_read");
   const shop = lab.catalog!.find((m) => m.file === "catalog/shop.toml")!;
-  const source = { ...shop.scenarios[1], expect: { within_ms: 25000, screens: ["Catalog", "Cart"] } };
+  const source = { ...shop.scenarios[1], expect: { within_ms: 25000, screens: ["Catalog", "Cart"],
+    max_cpu_percent: 150, max_late_percent: 0, max_rss_bytes: 5000,
+    requests: [{ method: "GET", path: "/items", status: 200, count: 1, response_json: { "/state": "private-value" } }] } };
   const original = structuredClone(source);
   const module = { ...shop, scenarios: [source] };
   const requires = "Start with draft-only event routing";
@@ -96,6 +98,10 @@ it("keeps actions, inputs and business checks when only the starting state needs
   </QueryClientProvider>);
   expect(html).toContain("Changed fields · Starting state.");
   expect(html).toContain("Within 25000 ms");
+  expect(html).toContain("CPU ≤ 150%");
+  expect(html).toContain("Late frames ≤ 0%");
+  expect(html).toContain("1 response field");
+  expect(html).not.toContain("private-value");
   expect(module.scenarios).toEqual([original]);
 });
 

@@ -1,0 +1,66 @@
+version = 1
+name = "Synthetic preview"
+app = "dev.example.preview"
+version_name = "1.0"
+block = ["/orders*", "/submit*", "/payments*"]
+inspect_only = ["submit"]
+
+[fresh_install]
+avd = "Preview_A"
+apk = "preview.apk"
+version_code = 1
+
+[local]
+environment = "disposable"
+services = ["identity", "sync", "inventory", "pricing", "draft", "preview"]
+
+[local.fixture]
+id = "sample"
+service = "draft"
+scoped_draft = true
+draft_revision = "empty"
+post_reads = [{ service = "draft", path = "/events" }]
+service_revisions = { identity = "v1", sync = "v1", inventory = "v1", pricing = "v1", draft = "v1", preview = "v1" }
+
+[[actions]]
+id = "login"
+name = "Sign in with the test provider"
+from = "launch"
+to = "ready"
+steps = [{ visible = "sign_in", tap = true }, { visible = "signed_in" }, { visible = "synced" }]
+
+[[actions]]
+id = "select"
+name = "Select one item"
+from = "ready"
+to = "summary"
+steps = [{ visible = "select_item", tap = true }, { visible = "summary", equals = "1 item" }]
+
+[[actions]]
+id = "review"
+name = "Verify the preview"
+from = "summary"
+to = "preview"
+steps = [{ visible = "review", tap = true }, { visible = "preview", equals = "50.00" }, { visible = "submit" }]
+
+[[scenarios]]
+id = "preview"
+name = "Review without submitting"
+feature = "Authenticated preview"
+requires = "Clean installation with an isolated test identity"
+mode = "navigate"
+actions = ["login", "select", "review"]
+
+[scenarios.expect]
+within_ms = 90000
+label_checks = ["sign_in", "select_item", "review", "submit"]
+screens = ["SignIn", "Home", "Summary", "Preview"]
+sqlite = { database = "sample.db", table = "items", before = "missing", after = 1, column = "state", equals = "draft", matches = 1 }
+requests = [
+  { method = "POST", path = "/events", status = 200, count = 4, request_json = { "/events/0/event_type" = "screen_viewed" } },
+  { method = "GET", path = "/session", status = 200, count = 1, response_json = { "/authenticated" = true } },
+  { method = "GET", path = "/sync", status = 200, count = 1 },
+  { method = "GET", path = "/items", status = 200, count = 1 },
+  { method = "GET", path = "/prices", status = 200, count = 1 },
+  { method = "GET", path = "/preview", status = 200, count = 1, timeout_ms = 10000, response_json = { "/total" = 50 } }
+]

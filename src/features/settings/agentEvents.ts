@@ -1,5 +1,8 @@
 import { emit, type listen } from "@tauri-apps/api/event";
 import type { ReportRequest } from "../lab/agentReports";
+import type { MetricRequest } from "../metrics/agentReports";
+
+type DesktopRequest = (ReportRequest & { area: "lab" }) | (MetricRequest & { area: "metrics" });
 import { toast } from "../../components/ui/toast";
 import { queryClient } from "../../lib/query";
 import { refreshDeviceSessions } from "../../queries/deviceSessions";
@@ -34,11 +37,16 @@ export function listenAgentEvents(on: typeof listen) {
       useRoutes.getState().acceptChange(payload.key, payload.enabled);
       void queryClient.invalidateQueries({ queryKey: ["routes"] });
     }),
-    on<ReportRequest>("agent-lab-report", async ({ payload }) => {
-      const { respondToReport } = await import("../lab/agentReports");
-      await respondToReport(payload);
+    on<DesktopRequest>("agent-report", async ({ payload }) => {
+      if (payload.area === "metrics") {
+        const { respondToMetrics } = await import("../metrics/agentReports");
+        await respondToMetrics(payload);
+      } else if (payload.area === "lab") {
+        const { respondToReport } = await import("../lab/agentReports");
+        await respondToReport(payload);
+      }
     }).then(async (stop) => {
-      await emit("agent-lab-ready");
+      await emit("agent-report-ready");
       return stop;
     }),
     on<string>("agent-changed", ({ payload }) => {

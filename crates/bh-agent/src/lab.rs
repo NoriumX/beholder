@@ -287,6 +287,22 @@ pub fn run_test(
     progress: &mut dyn FnMut(&Value),
     on_spawn: &mut dyn FnMut(u32),
 ) -> Result<Value, String> {
+    run_watched(dir, program, test, vars, out, serial, context, progress, on_spawn, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_watched(
+    dir: &Path,
+    program: &[String],
+    test: &str,
+    vars: &Value,
+    out: &Path,
+    serial: Option<&str>,
+    context: &RunContext,
+    progress: &mut dyn FnMut(&Value),
+    on_spawn: &mut dyn FnMut(u32),
+    mut watch: Option<&mut dyn FnMut() -> Option<String>>,
+) -> Result<Value, String> {
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let (bin, base) = program.split_first().ok_or("no argent program")?;
     let mut command = std::process::Command::new(bin);
@@ -300,6 +316,8 @@ pub fn run_test(
     }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    let began = now();
     let mut child = command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -317,11 +335,43 @@ pub fn run_test(
     });
     let mut result = None;
     if let Some(stdout) = child.stdout.take() {
-        for line in std::io::BufRead::lines(std::io::BufReader::new(stdout)).map_while(Result::ok) {
-            let Some(start) = line.find('{') else { continue };
-            let Ok(event) = serde_json::from_str::<Value>(line[start..].trim()) else { continue };
+        use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+        let (tx, rx) = sync_channel(32);
+        std::thread::spawn(move || {
+            for line in std::io::BufRead::lines(std::io::BufReader::new(stdout)).map_while(Result::ok) {
+                let Some(start) = line.find('{') else { continue };
+                let Ok(event) = serde_json::from_str::<Value>(line[start..].trim()) else { continue };
+                if tx.send(event).is_err() { break; }
+            }
+        });
+        let mut steps = Vec::<Value>::new();
+        loop {
+            let event = match rx.recv_timeout(std::time::Duration::from_millis(150)) {
+                Ok(event) => event,
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    if result.is_some() { continue; }
+                    let Some(reason) = watch.as_mut().and_then(|poll| poll()) else { continue };
+                    if child.try_wait().ok().flatten().is_some() { continue; }
+                    let ended = now();
+                    let at = steps.last().and_then(|s| Some(s["startedAt"].as_u64()? + s["durationMs"].as_u64()?))
+                        .unwrap_or(began).min(ended);
+                    let failure = json!({"index":steps.len(),"kind":"network","status":"fail","reason":reason,
+                        "startedAt":at,"durationMs":ended-at,"target":"Response check"});
+                    let _ = child.kill();
+                    progress(&failure);
+                    steps.push(failure);
+                    result = Some(json!({"ok":false,"device":serial,"startedAt":began,"durationMs":ended.saturating_sub(began),
+                        "passed":steps.iter().filter(|s|s["status"]=="pass").count(),"failed":1,"errored":0,"skipped":0,"steps":steps}));
+                    break;
+                }
+            };
             match event["event"].as_str() {
-                Some("progress") => progress(&event["data"]),
+                Some("progress") => {
+                    let step = &event["data"];
+                    if watch.is_some() && step["status"] == "pass" { steps.push(step.clone()); }
+                    progress(step);
+                }
                 Some("result") => result = Some(event["data"].clone()),
                 _ => {}
             }
@@ -1634,6 +1684,24 @@ mod tests {
         write(&alone, json!({ "ok": true, "startedAt": 4.0, "runContexts": [{ "test": test, "runContext": { "environment": "environments/shop.toml" } }] }));
         assert_eq!(seen(), [empty, row("environments/shop.toml", "", 4.0)]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn lab_watch_can_interrupt_a_silent_driver_and_retain_progress() {
+        let dir = std::env::temp_dir().join(format!("bh-network-watch-{}",std::process::id()));
+        let script = r#"echo '{"event":"progress","data":{"index":0,"kind":"launch","status":"pass"}}'
+exec sleep 8"#;
+        let program = vec!["sh".to_string(),"-c".to_string(),script.into(),"argent".into()];
+        let began = std::time::Instant::now();
+        let report = run_watched(&dir,&program,"test",&Value::Null,&dir,Some("demo"),&RunContext::new(&dir,"test"),
+            &mut |_| {},&mut |_| {},Some(&mut || (began.elapsed().as_millis()>200).then(||"GET #1 · HTTP 500".into()))).unwrap();
+        assert!(began.elapsed().as_secs()<4);
+        assert_eq!(report["ok"],false);
+        assert_eq!(report["steps"][0]["status"],"pass");
+        assert_eq!(report["steps"][1]["kind"],"network");
+        assert_eq!(report["steps"][1]["reason"],"GET #1 · HTTP 500");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

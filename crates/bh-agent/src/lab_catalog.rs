@@ -1,4 +1,5 @@
 mod business;
+pub mod requirements;
 pub mod discovery;
 pub mod proposal;
 mod replay;
@@ -38,6 +39,8 @@ pub struct Module {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FreshInstall {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exercise: Option<Exercise>,
     pub avd: String,
     pub apk: String,
     pub version_code: u32,
@@ -49,6 +52,16 @@ pub struct FreshInstall {
     pub location: Option<Location>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outbox: Option<Outbox>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Exercise {
+    Resume,
+    Rotate,
+    Restart,
+    Denied,
+    Granted,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -184,6 +197,11 @@ pub struct Plan {
     pub out: PathBuf,
     pub navigate: bool,
     pub business: Business,
+}
+
+fn numeric_input(value:&str)->bool{
+    let digits=value.strip_prefix('-').unwrap_or(value);
+    !digits.is_empty() && digits.len()<=9 && digits.bytes().all(|b|b.is_ascii_digit())
 }
 
 fn identifier(value: &str) -> Result<(), String> {
@@ -381,6 +399,9 @@ fn parse(text: &str) -> Result<Module, String> {
             return Err(format!("Duplicate scenario {}", case.id));
         }
         module.compile(case)?;
+        if module.fresh_install.as_ref().is_some_and(|f| f.exercise.is_some()) && !module.can_schedule(&case.id) {
+            return Err("Android exercises require an isolated, guarded draft".into());
+        }
     }
     Ok(module)
 }
@@ -393,6 +414,36 @@ impl Module {
     pub fn parallel_install(&self) -> bool {
         self.fresh_install.is_some() && self.local.as_ref().and_then(|s| s.fixture.as_ref())
             .is_some_and(|f| f.scoped_draft || (f.post_reads.is_empty() && f.draft_revision.is_none()))
+    }
+
+    pub fn contract(&self, id: &str) -> String {
+        let expect = self.scenarios.iter().find(|s| s.id == id).and_then(|s| s.expect.as_ref());
+        let profile = self.fresh_install.as_ref().map(|f| {
+            json!([f.avd, f.exercise, f.location, f.grant, f.required_packages, f.outbox])
+        });
+        baseline::revision(&json!([self.app, self.block, self.inspect_only, self.local, expect, profile]).to_string())
+    }
+
+    pub fn exploration_inputs(&self,id:&str)->Result<BTreeMap<String,String>,String>{
+        let case=self.scenarios.iter().find(|s|s.id==id).ok_or("Unknown draft")?;
+        let mut inputs=BTreeMap::new();
+        for step in self.actions.iter().filter(|a|case.actions.contains(&a.id)).flat_map(|a|&a.steps) {
+            let Some(key)=&step.type_var else { continue; };
+            let value=case.values.get(key).filter(|s|numeric_input(s)).ok_or("Exploration only types declared numeric test inputs.")?;
+            if inputs.insert(step.visible.clone(),value.clone()).is_some() { return Err("Ambiguous form field".into()); }
+        }
+        Ok(inputs)
+    }
+
+    pub fn exploration_controls(&self, id: &str) -> Result<(Vec<&str>, Vec<&str>), String> {
+        if !self.can_schedule(id) || self.fresh_install.as_ref().is_some_and(|f| f.exercise.is_some()) {
+            return Err("Choose an isolated navigation draft without a lifecycle exercise.".into());
+        }
+        let case = self.scenarios.iter().find(|s| s.id == id).unwrap();
+        let allowed = case.actions.iter().filter_map(|id| self.actions.iter().find(|a| &a.id==id))
+            .flat_map(|a| &a.steps).filter(|s| s.tap && s.equals.is_none() && s.equals_var.is_none() && s.type_var.is_none())
+            .map(|s| s.visible.as_str()).collect();
+        Ok((allowed, self.inspect_only.iter().map(String::as_str).collect()))
     }
 
     pub fn can_schedule(&self, id: &str) -> bool {
@@ -745,6 +796,184 @@ sqlite = { database = "draft.db", table = "stages", before = "missing", after = 
 requests = [{ method = "GET", path = "/catalog", status = 200, count = 1 }]
 screens = ["Cart", "Review"]
 "#;
+
+    fn watched_preview(extra: &str) -> Business {
+        let source = format!("{SAMPLE}{RULES}").replace("count = 1", &format!("count = 1, timeout_ms = 1000{extra}"));
+        parse(&source).unwrap().plan(Path::new("."), "catalog/demo.toml", "cart").unwrap().business
+    }
+
+    fn exchange(at: f64, status: Option<u16>, error: Option<&str>) -> bh_core::types::HttpExchange {
+        use bh_core::types::*;
+        HttpExchange {
+            id: at as u64, request: HttpRequest { method: "GET".into(), url:"http://local.test/catalog".into(),
+                host:"local.test".into(), path:"/catalog".into(), headers:vec![], body:None, started_at:at, routed:None },
+            response:status.map(|status| HttpResponse {status, headers:vec![], body:None, ended_at:at+3.}),
+            error:error.map(str::to_owned), timing:Timing::default(), protocol:"http".into()
+        }
+    }
+
+    #[test]
+    fn lab_watch_stops_only_qualifying_exchanges_and_does_not_guess_timeouts() {
+        let plan = watched_preview("");
+        for (status, error, now, expected) in [
+            (None,None,1009.,None), (None,None,1010.,Some("Timeout")),
+            (None,Some("connection closed before message completed"),11.,Some("Disconnected")),
+            (None,Some("timed out"),11.,Some("Timeout")),
+            (Some(500),None,15.,Some("HTTP 500")), (Some(200),None,1500.,None),
+        ] {
+            let mut e = exchange(10.,status,error);
+            let reason = plan.network_failure(&[e.clone()], 5., now);
+            assert_eq!(reason.as_deref(),expected.map(|s|format!("GET #1 · {s}")).as_deref());
+            assert!(plan.network_failure(&[e.clone()],11.,now).is_none());
+            e.request.path = "/other".into();
+            assert!(plan.network_failure(&[e],5.,now).is_none());
+        }
+        let mut late = exchange(10.,Some(200),None);
+        late.response.as_mut().unwrap().ended_at = 1011.;
+        assert!(plan.network_failure(&[late],5.,1012.).is_some());
+    }
+
+    #[test]
+    fn lab_watch_reports_specific_failures_and_keeps_pending_distinct() {
+        let plan = watched_preview("");
+        for (status,expected) in [("pending","Pending"),("timeout","Timeout"),
+            ("client error: connection closed before message completed","Disconnected"),("500","HTTP 500")] {
+            let mut result = json!({"ok":false,"steps":[{"requests":[format!("GET /catalog {status}")]}]});
+            plan.review(&mut result);
+            let check = result["businessChecks"].as_array().unwrap().iter().find(|c|c["label"]=="GET #1").unwrap();
+            assert_eq!(check["observed"],format!("{expected} × 1"));
+            assert_eq!(check["status"],"failed");
+        }
+    }
+
+    #[test]
+    fn lab_watch_requires_a_single_ordered_get_retry_and_checks_the_success_body() {
+        use bh_core::types::BodyCapture;
+        let plan = watched_preview(", retry_status = 503, response_json = { '/total' = 50 }");
+        let first = exchange(10.,Some(503),None);
+        let mut second = exchange(30.,Some(200),None);
+        second.response.as_mut().unwrap().body = Some(BodyCapture::from_bytes(br#"{"total":50}"#,None,128));
+        assert!(plan.network_failure(&[first.clone()],5.,16.).is_none());
+        assert!(plan.network_failure(&[second.clone(), first.clone()],5.,40.).is_none());
+        assert!(plan.network_failure(&[exchange(30.,Some(503),None),first.clone()],5.,40.).is_some());
+        for (lines,expected) in [
+            (vec!["GET /catalog 503","GET /catalog 200"],"passed"),
+            (vec!["GET /catalog 200"],"failed"),
+            (vec!["GET /catalog 200","GET /catalog 503"],"failed"),
+            (vec!["GET /catalog 503","GET /catalog 200","GET /catalog 200"],"failed"),
+        ] {
+            let mut result = json!({"ok":true,"steps":[{"requests":lines}]});
+            plan.check_json(&mut result,&[first.clone(),second.clone()]);
+            assert_eq!(result["jsonChecks"]["0"]["response"],true);
+            plan.review(&mut result);
+            let check = result["businessChecks"].as_array().unwrap().iter().find(|c|c["label"]=="GET #1").unwrap();
+            assert_eq!(check["status"],expected);
+        }
+        let config = format!("{SAMPLE}{RULES}").replace("count = 1", "count = 1, retry_status = 503");
+        for bad in [config.replace("GET","POST"),config.replace("503","200"),config.replace("count = 1","count = 2"),
+            config.replace("retry_status = 503","timeout_ms = 0")] {
+            assert!(parse(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn lab_watch_requires_named_controls_on_every_requested_screen() {
+        use bh_screenmap::tree::UiNode;
+        let source = format!("{SAMPLE}{RULES}\nlabel_checks = [\"next\",\"total\"]");
+        let plan = parse(&source).unwrap().plan(Path::new("."),"catalog/demo.toml","cart").unwrap();
+        assert!(parse(&source.replace("[\"next\",\"total\"]","[\"absent\"]")).is_err());
+        let button = |name:&str| UiNode {resource_id:"com.example.shop:id/next".into(),package:"com.example.shop".into(),
+            enabled:true, clickable:true,text:name.into(),..Default::default()};
+        for (label,complete,expected) in [("Next",true,"passed"),(" ",true,"failed"),("Next",false,"missing")] {
+            let mut audit = plan.business.label_audit().unwrap();
+            audit.observe("com.example.shop",&[button(label),UiNode {package:"other".into(),..button("")}]);
+            if complete {
+                audit.observe("com.example.shop",&[UiNode {resource_id:"total".into(),clickable:false,..button("50")}]);
+            }
+            let mut run=json!({"ok":true,"steps":[],"accessibility":audit.summary()});
+            plan.business.review(&mut run);
+            let check = run["businessChecks"].as_array().unwrap().iter().find(|c|c["label"]=="Unnamed controls").unwrap();
+            assert_eq!(check["status"],expected);
+            assert!(!run["accessibility"].to_string().contains("Next"));
+        }
+    }
+
+    #[test]
+    fn resource_limits_require_observations_and_reject_slow_or_janky_runs() {
+        let source = format!("{SAMPLE}\n[scenarios.expect]\nmax_cpu_percent=150\nmax_rss_bytes=4096\nmax_late_percent=5");
+        let plan = parse(&source).unwrap().plan(Path::new("."), "catalog/demo.toml", "cart").unwrap();
+        for (cpu, rss, late, expected) in [(150,4096,json!(5),"passed"),(151,4096,json!(5),"failed"),
+            (0,4097,json!(5),"failed"),(0,100,json!(6),"failed"),(0,100,Value::Null,"missing")] {
+            let mut run = json!({"ok":true,"resources":{"cpuPercent":cpu,"peakRssBytes":rss,"latePercent":late}});
+            plan.business.review(&mut run);
+            let limits: Vec<_> = run["businessChecks"].as_array().unwrap().iter()
+                .filter(|c| c["label"].as_str().unwrap().starts_with("App ")).collect();
+            assert_eq!(limits.len(), 3);
+            assert!(limits.iter().any(|c| c["status"] == expected));
+            assert_eq!(limits.iter().all(|c| c["status"] == "passed"), expected == "passed");
+        }
+        assert!(parse(&source.replace("percent=5", "percent=105")).is_err());
+    }
+
+    #[test]
+    fn catalog_accepts_only_valid_content_checks_and_requires_evidence() {
+        let source = format!("{SAMPLE}{RULES}").replace("count = 1", "count = 1, request_json = { '/qty' = 2 }, response_json = { '/items/0/state' = 'ok' }")
+            .replace("after = 2", "after = 2, column = 'state', equals = 'ready', matches = 1");
+        let plan = parse(&source).unwrap().plan(Path::new("."), "catalog/demo.toml", "cart").unwrap();
+        let mut run = json!({"ok":true,"steps":[{"requests":["GET /catalog 200"]}]});
+        plan.business.review(&mut run);
+        for label in ["Request JSON #1", "Response JSON #1", "Matching rows"] {
+            assert!(run["businessChecks"].as_array().unwrap().iter().any(|c| c["label"] == label && c["status"] == "missing"));
+        }
+        for invalid in [source.replace("/qty", "qty"), source.replace("column = 'state'", "column = 'unsafe]'"), source.replace(", matches = 1", "")] {
+            assert!(parse(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn json_evidence_is_scoped_to_the_run_and_does_not_copy_values() {
+        use bh_core::types::{BodyCapture, HttpRequest, HttpResponse, Timing, TrafficEvent};
+        let source = format!("{SAMPLE}{RULES}").replace("count = 1",
+            "count = 1, request_json = { '/qty' = 2 }, response_json = { '/items/0/state' = 'ok' }");
+        let plan = parse(&source).unwrap().plan(Path::new("."), "catalog/demo.toml", "cart").unwrap();
+        for (state, truncated, expected) in [("ok", false, json!(true)), ("wrong", false, json!(false)), ("ok", true, Value::Null)] {
+            let store = crate::AgentStore::new(crate::AgentLimits::default());
+            let body = |value: Value| BodyCapture::from_bytes(value.to_string().as_bytes(), None, 1024);
+            let request = HttpRequest {
+                method: "GET".into(), url: "https://example.test/catalog".into(), host: "example.test".into(),
+                path: "/catalog".into(), headers: vec![], body: Some(body(json!({"qty":2}))), started_at: 12., routed: None,
+            };
+            let mut response = body(json!({"items":[{"state":state}], "note":"never-export"}));
+            response.truncated = truncated;
+            let response = HttpResponse { status: 200, headers: vec![], body: Some(response), ended_at: 13. };
+            store.tag_exchange(1, "one");
+            store.ingest_traffic(&TrafficEvent::ExchangeStarted { id: 1, request });
+            store.ingest_traffic(&TrafficEvent::ExchangeCompleted { id: 1, response, timing: Timing::default(), protocol: "h2".into() });
+            let observe = |device: &str| {
+                let mut result = json!({"device":device,"startedAt":10,"durationMs":10,"steps":[{"startedAt":11}]});
+                crate::lab_data::attach_traffic(&store, &mut result, Some(device), Some("dev.sample"), 10., 20., Some(&plan.business));
+                result
+            };
+            let result = observe("one");
+            assert_eq!(result["jsonChecks"]["0"]["request"], true);
+            assert_eq!(result["jsonChecks"]["0"]["response"], expected);
+            assert!(!result.to_string().contains("never-export"));
+            assert!(observe("two")["jsonChecks"]["0"]["request"].is_null());
+        }
+    }
+
+    #[test]
+    fn the_synthetic_preview_requires_the_whole_path_before_review() {
+        let source = include_str!("../../../docs/public/lab/preview.toml");
+        let module = parse(source).unwrap();
+        assert!(module.can_schedule("preview"));
+        assert_eq!(module.services().unwrap().services.len(), 6);
+        let plan = module.plan(Path::new("."), "catalog/preview.toml", "preview").unwrap();
+        for stage in ["sign_in","signed_in","synced","summary","preview"] {
+            assert!(plan.yaml.contains(stage));
+        }
+        assert!(parse(&source.replace("visible = \"preview\"", "visible = \"submit\", tap = true")).is_err());
+    }
 
     #[test]
     fn offline_cart_examples_match_the_documented_verdicts() {

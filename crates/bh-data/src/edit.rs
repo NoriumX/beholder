@@ -48,6 +48,7 @@ fn then(replies: &[Reply]) -> Option<Item> {
             table.insert("base", value(true));
         } else {
             put(&mut table, "status", (reply.status != 200).then(|| value(i64::from(reply.status))));
+            put(&mut table, "delay_ms", (reply.delay_ms > 0).then(|| value(i64::from(reply.delay_ms))));
             put(&mut table, "lost", reply.lost.then(|| value(true)));
             put(&mut table, "json", (!reply.json.trim().is_empty()).then(|| text(&reply.json)));
         }
@@ -74,6 +75,7 @@ fn fill(table: &mut Table, answer: &Answer, base: Option<&Answer>) {
     put(table, "body_contains", answer.body_contains.as_ref().filter(|_| base.is_none_or(|b| b.body_contains != answer.body_contains)).map(value));
     put(table, "enabled", (answer.enabled != base.is_none_or(|b| b.enabled)).then(|| value(answer.enabled)));
     put(table, "status", (answer.status != 200).then(|| value(i64::from(answer.status))));
+    put(table, "delay_ms", (answer.delay_ms > 0).then(|| value(i64::from(answer.delay_ms))));
     put(table, "lost", answer.lost.then(|| value(true)));
     put(table, "json", (!answer.lost).then(|| text(&answer.json)));
     put(table, "then", then(&answer.then));

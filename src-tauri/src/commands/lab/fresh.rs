@@ -1,7 +1,53 @@
+#[cfg(test)]
+mod exploration_tests {
+    use super::explore::{inspect,traffic};
+    use serde_json::json;
+
+    #[test]
+    fn excludes_background_traffic_from_screen_steps() {
+        let routes = vec![serde_json::from_value(json!({
+            "id":"data", "match":{"host":"sample.test","pathPrefix":"/data"}, "target":"http://127.0.0.1:3000"
+        })).unwrap()];
+        let requests = vec![
+            json!({"host":"os.test","path":"/data","failed":true}),
+            json!({"host":"sample.test","path":"/database","status":500}),
+            json!({"host":"sample.test","path":"/data","status":200}),
+            json!({"host":"sample.test","path":"/data/id","status":401}),
+        ];
+        assert_eq!(traffic(&requests,&routes),(2,1));
+    }
+    use bh_screenmap::tree::UiNode;
+
+    #[test]
+    fn only_taps_unique_approved_enabled_controls_in_the_app() {
+        let button = |id:&str| UiNode { package:"dev.example".into(), resource_id:format!("dev.example:id/{id}"),
+            class:"android.widget.Button".into(),text:"private value".into(),clickable:true,enabled:true,bounds:[10,10,50,30],..Default::default() };
+        let mut foreign = button("next");
+        foreign.package = "system".into();
+        let mut field = button("field");
+        field.class = "android.widget.EditText".into();
+        let mut nodes = vec![foreign,button("other"),button("send"),button("next"),field];
+        assert!(inspect(&nodes,"dev.example",&["next"],&["send"]).targets.is_empty());
+        for (index,node) in nodes.iter_mut().enumerate() {
+            let y = index as i32 * 50;
+            node.bounds = [10,y+10,50,y+30];
+        }
+        let check = |nodes: &[UiNode]| inspect(nodes,"dev.example",&["next","send","field"],&["send"]);
+        let screen = check(&nodes);
+        assert_eq!(screen.targets,vec![(30,170)]);
+        assert_eq!((screen.forms,screen.protected,screen.unknown),(1,1,1));
+        let mut repeated = nodes;
+        repeated.push(button("next"));
+        assert!(check(&repeated).targets.is_empty());
+        assert_ne!(check(&repeated).key,screen.key);
+    }
+}
+
+pub(super) mod explore;
 mod outbox;
 mod slot;
 
-use bh_agent::lab_catalog::{Connectivity, FreshInstall};
+use bh_agent::lab_catalog::{Business, Connectivity, Exercise, FreshInstall};
 use serde_json::{Value, json};
 use bh_device::{find_aapt, AdbScanner, CommandRunner, DeviceScanner, RealSdkRunner};
 use std::time::{Duration, Instant};
@@ -56,6 +102,25 @@ fn adb(runner: &dyn CommandRunner, serial: &str, args: &[&str]) -> Result<String
     Ok(output.stdout)
 }
 
+fn check_profile_available(runner: &dyn CommandRunner, serial: &str, avd: &str) -> Result<(), String> {
+    match adb(runner, serial, &["emu", "avd", "name"]) {
+        Ok(name) if name.lines().next() == Some(avd) => Err(format!(
+            "Close {avd} before a fresh run. Its current session was left untouched."
+        )),
+        Ok(_) => Ok(()),
+        Err(error) => {
+            std::thread::sleep(Duration::from_millis(750));
+            if runner.run(&["devices"]).is_ok_and(|out| {
+                out.success && out.stdout.starts_with("List of devices attached")
+                    && !out.stdout.lines().any(|line| line.split_whitespace().next() == Some(serial))
+            }) {
+                return Ok(());
+            }
+            Err(error)
+        }
+    }
+}
+
 fn verify_device(runner: &dyn CommandRunner, serial: &str, avd: &str, instance: &str) -> Result<(), String> {
     if serial
         .strip_prefix("emulator-")
@@ -75,6 +140,40 @@ fn verify_device(runner: &dyn CommandRunner, serial: &str, avd: &str, instance: 
         return Err(format!("Expected Lab instance {instance}. adb -s {serial} emu avd id: {id}"));
     }
     Ok(())
+}
+
+const NOTIFICATIONS: &str = "android.permission.POST_NOTIFICATIONS";
+
+fn check_permission(runner: &dyn CommandRunner, serial: &str, package: &str, granted: bool) -> Result<(), String> {
+    let dump = adb(runner, serial, &["shell", "dumpsys", "package", package])?;
+    let row = dump.lines().map(str::trim).find(|line| line.starts_with(&format!("{NOTIFICATIONS}: granted="))).unwrap_or_default();
+    if !row.starts_with(&format!("{NOTIFICATIONS}: granted={granted}")) {
+        return Err(format!("Expected notifications granted={granted}. adb -s {serial} shell dumpsys package {package}: {row}"));
+    }
+    Ok(())
+}
+
+fn launcher(runner: &dyn CommandRunner, serial: &str, package: &str) -> Result<String, String> {
+    let adb = |args: &[&str]| adb(runner, serial, args);
+    let resolved = adb(&["shell", "cmd", "package", "resolve-activity", "--brief",
+        "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", package])?;
+    let component = resolved.lines().last().map(str::trim).unwrap_or_default();
+    if !component.split_once('/').is_some_and(|(owner, activity)| owner == package
+        && !activity.is_empty() && activity.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))) {
+        return Err(format!("Expected a launcher for {package}. adb shell cmd package resolve-activity: {resolved}"));
+    }
+    Ok(component.to_owned())
+}
+
+fn health_event(package: &str, line: &str) -> Option<&'static str> {
+    let (kind, fields) = line.split_once(": [")?;
+    let process = fields.split(',').nth(2)?.trim().split(':').next()?;
+    if process != package { return None; }
+    match kind.split_whitespace().last()?.rsplit('/').next()? {
+        "am_crash" => Some("Crash"),
+        "am_anr" => Some("ANR"),
+        _ => None,
+    }
 }
 
 fn check_proxy(runner: &dyn CommandRunner, serial: &str, port: u16) -> Result<(), String> {
@@ -148,6 +247,7 @@ impl Install {
         let sink = crate::sessions::SerialSink::new(
             state.current_sink(), Some(app.state::<crate::state::AgentState>().store.clone()), serial, Some(&self.spec.avd),
         );
+        app.state::<crate::state::AgentState>().store.lab_build(serial, &self.package, &self.version, self.spec.version_code);
         let hosts = crate::commands::host_rules::effective_rules(&config.proxy);
         let proxy = tauri::async_runtime::block_on(bh_proxy::start_mitm_with_stats(
             0, &ca, bh_capture::start::body_cap(None), Arc::new(sink),
@@ -312,6 +412,11 @@ impl Install {
         for permission in &self.spec.grant {
             adb(runner, serial, &["shell", "pm", "grant", &self.package, permission])?;
         }
+        if let Some(exercise @ (Exercise::Denied | Exercise::Granted)) = self.spec.exercise {
+            let grant = exercise == Exercise::Granted;
+            adb(runner, serial, &["shell", "pm", if grant { "grant" } else { "revoke" }, &self.package, NOTIFICATIONS])?;
+            check_permission(runner, serial, &self.package, grant)?;
+        }
         if let Some(point) = &self.spec.location {
             let result = adb(runner, serial, &[
                 "emu", "geo", "fix", &point.longitude.to_string(), &point.latitude.to_string(),
@@ -321,6 +426,68 @@ impl Install {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn exercise(&self, runner: &Arc<bh_device::RealRunner>, serial: &str, business: &Business, result: &mut Value) {
+        let Some(kind) = self.spec.exercise else { return };
+        let device = runner.as_ref();
+        let app = self.package.as_str();
+        let run = |args: &[&str]| adb(device, serial, args);
+        let verify = || verify_device(device, serial, &self.spec.avd, &self.instance);
+        let check = || -> Result<(), String> {
+            verify()?;
+            match kind {
+                Exercise::Granted | Exercise::Denied => return check_permission(device, serial, app, kind == Exercise::Granted),
+                Exercise::Rotate => {
+                    run(&["shell", "wm", "user-rotation", "lock", "1"])?;
+                    let start = Instant::now();
+                    loop {
+                        let display = run(&["shell", "dumpsys", "window", "displays"])?;
+                        if display.lines().any(|l| l.contains("mRotation=ROTATION_90") || l.contains("mCurrentRotation=ROTATION_90")) { break; }
+                        if start.elapsed() > Duration::from_secs(6) {
+                            let evidence = display.lines().filter(|l| l.contains("Rotation=")).take(4).collect::<Vec<_>>();
+                            return Err(format!("Expected landscape. adb -s {serial} shell dumpsys window displays: {evidence:?}"));
+                        }
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                }
+                Exercise::Resume | Exercise::Restart => {
+                    let component = launcher(device, serial, app)?;
+                    let previous = run(&["shell", "pidof", app])?;
+                    if kind == Exercise::Restart {
+                        run(&["shell", "am", "force-stop", app])?;
+                    } else {
+                        run(&["shell", "input", "keyevent", "KEYCODE_HOME"])?;
+                        std::thread::sleep(Duration::from_millis(700));
+                        if super::catalog::foreground(&run(&["shell", "dumpsys", "activity", "activities"])?, app) {
+                            return Err("The app did not enter the background.".into());
+                        }
+                    }
+                    verify()?;
+                    let launch = run(&["shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+                        "-f", "0x10200000", "-n", &component])?;
+                    let next = run(&["shell", "pidof", app])?;
+                    if !launch.lines().any(|s| s.trim() == "Status: ok") || previous.trim().parse::<u32>().is_err() ||
+                        next.trim().parse::<u32>().is_err() || (previous.trim() == next.trim()) != (kind == Exercise::Resume) {
+                        return Err(format!("Unexpected process transition. adb shell am start: {launch} adb shell pidof {app}: {previous} -> {next}"));
+                    }
+                }
+            }
+            let start = Instant::now();
+            loop {
+                let xml = crate::taps::hierarchy_xml(runner, serial)?;
+                if business.final_screen(app, &bh_screenmap::tree::parse_tree(&xml)) { return Ok(()); }
+                if start.elapsed() > Duration::from_secs(10) { return Err("The final Android controls or values changed.".into()); }
+                std::thread::sleep(Duration::from_millis(350));
+            }
+        };
+        let checked = (result["ok"] == true).then(check);
+        let health = verify().and_then(|_| run(&["logcat", "-b", "events", "-d", "-v", "tag", "am_crash:I", "am_anr:I", "*:S"]));
+        let status = health.as_ref().ok().map(|events| events.lines().find_map(|l| health_event(app, l)).unwrap_or("Healthy"));
+        result["androidExercise"] = json!({"kind":kind,"verified":checked.as_ref().and_then(|r| r.as_ref().ok()).is_some(),"health":status});
+        if let Some(error) = checked.and_then(Result::err).or_else(|| health.err()) {
+            *result = super::catalog::failed_report(result.take(), "android", &error);
+        }
     }
 
     pub(super) fn wait_for_android(&self, runner: &dyn CommandRunner, serial: &str, stopped: impl Fn() -> bool) -> Result<(), String> {
@@ -344,7 +511,7 @@ impl Install {
         stopped: bool,
         error: Option<&str>,
         connectivity: Option<Connectivity>,
-    ) -> Result<(), String> {
+    ) -> Result<Value, String> {
         let ended = super::now_ms();
         let path = out.join("run.json");
         let mut report: Value = match std::fs::read(&path) {
@@ -382,7 +549,8 @@ impl Install {
             .and_then(|_| std::fs::rename(out.join("run.tmp"), path))
             .and_then(|_| std::fs::write(&latest, &self.instance))
             .and_then(|_| std::fs::rename(latest, out.parent().unwrap().join("latest")))
-            .map_err(|e| format!("Cannot save clean install report: {e}"))
+            .map_err(|e| format!("Cannot save clean install report: {e}"))?;
+        Ok(report)
     }
 
     pub(super) fn with_device(
@@ -396,15 +564,7 @@ impl Install {
         let avd = &self.spec.avd;
         let state = app.state::<crate::state::AppState>();
         for device in devices.iter().filter(|d| d.is_emulator && !state.sessions.owns_profile(&d.serial)) {
-            if adb(runner, &device.serial, &["emu", "avd", "name"])?
-                .lines()
-                .next()
-                == Some(avd)
-            {
-                return Err(format!(
-                    "Close {avd} before a fresh run. Its current session was left untouched."
-                ));
-            }
+            check_profile_available(runner, &device.serial, avd)?;
         }
         if store.stopped() {
             return Err("stopped".into());
@@ -465,6 +625,25 @@ mod tests {
     use bh_device::FakeRunner;
 
     #[test]
+    fn profile_check_only_ignores_disconnected_emulators_after_confirmed_removal() {
+        let runner = FakeRunner::new();
+        let serial = "emulator-5556";
+        runner.enqueue_fail("Connection refused");
+        runner.enqueue_ok("List of devices attached\nemulator-5558 device\n");
+        assert!(check_profile_available(&runner, serial, "Lab").is_ok());
+        runner.enqueue_fail("Connection refused");
+        runner.enqueue_ok("List of devices attached\nemulator-5556 offline\n");
+        assert!(check_profile_available(&runner, serial, "Lab").unwrap_err().contains("Connection refused"));
+        runner.enqueue_fail("Connection refused");
+        runner.enqueue_fail("Unavailable");
+        assert!(check_profile_available(&runner, serial, "Lab").is_err());
+        runner.enqueue_ok("Lab\nOK\n");
+        assert!(check_profile_available(&runner, serial, "Lab").is_err());
+        runner.enqueue_ok("Other\nOK\n");
+        assert!(check_profile_available(&runner, serial, "Lab").is_ok());
+    }
+
+    #[test]
     fn android_configuration_must_stay_quiet_after_the_last_change() {
         let mut samples = [(0, "day"), (1000, "night"), (1500, "day"), (2999, "day"), (3000, "day")].into_iter();
         wait_for_configuration(|| {
@@ -493,9 +672,10 @@ mod tests {
         std::fs::create_dir_all(&first).unwrap();
         std::fs::write(first.join("run.json"), r#"{"ok":true,"passed":3}"#).unwrap();
         let proof = Connectivity { previous_network: Some(100), network: 101, wifi: true, http: 204, https: 204 };
-        install.report(&first, 10, json!("emulator-5554"), false, None, Some(proof)).unwrap();
+        let finalized = install.report(&first, 10, json!("emulator-5554"), false, None, Some(proof)).unwrap();
         let read = |out: &Path| serde_json::from_slice::<Value>(&std::fs::read(out.join("run.json")).unwrap()).unwrap();
         let passed = read(&first);
+        assert_eq!(finalized, passed);
         assert_eq!(passed["attempt"]["status"], "passed");
         assert_eq!(passed["passed"], 3);
         assert_eq!(passed["attempt"]["connectivity"], json!({
@@ -514,10 +694,21 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn android_health_uses_only_the_installed_process_and_current_events() {
+        let app = "dev.example.demo";
+        assert_eq!(health_event(app, "I/am_crash: [0,20,dev.example.demo,42,x]"), Some("Crash"));
+        assert_eq!(health_event(app, "am_crash: [0,20,dev.example.demo,42,x]"), Some("Crash"));
+        assert_eq!(health_event(app, "am_anr: [0,20,dev.example.demo:worker,42,x]"), Some("ANR"));
+        assert_eq!(health_event(app, "am_anr: [0,20,dev.example.demo2,42,x]"), None);
+        assert_eq!(health_event(app, "am_start: [0,20,dev.example.demo,42,x]"), None);
+    }
+
     fn installer() -> Install {
         Install {
             instance: "run-1".into(),
             spec: FreshInstall {
+                exercise: None,
                 avd: "Sample".into(),
                 apk: "demo.apk".into(),
                 version_code: 12,

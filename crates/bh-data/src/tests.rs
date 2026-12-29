@@ -59,13 +59,14 @@ fn answer(id: &str, json: &str) -> Answer {
         status: 200,
         json: json.into(),
         lost: false,
+        delay_ms: 0,
         then: Vec::new(),
         enabled: true,
     }
 }
 
 fn as_base() -> Reply {
-    Reply { status: 200, json: String::new(), lost: false, base: true }
+    Reply { status: 200, json: String::new(), lost: false, delay_ms: 0, base: true }
 }
 
 #[test]
@@ -187,7 +188,7 @@ fn refuses_edits_that_would_break_a_file() {
 #[test]
 fn a_mock_survives_the_trip_to_text_and_back() {
     let mock = Mock {
-        then: vec![bh_proxy::Reply { status: 200, body: json!({"id": 9007199254740993u64}), lost: false }, bh_proxy::Reply { status: 200, body: Value::Null, lost: true }],
+        then: vec![bh_proxy::Reply { status: 200, body: json!({"id": 9007199254740993u64}), lost: false, delay_ms: 150 }, bh_proxy::Reply { status: 200, body: Value::Null, lost: true, delay_ms: 0 }],
         query: [("page".to_string(), "2".to_string())].into(),
         host: Some("api.example.test".into()),
         body_contains: Some("Ana".into()),

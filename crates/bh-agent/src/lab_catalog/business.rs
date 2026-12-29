@@ -1,4 +1,5 @@
 use super::{baseline, fixed_value, Delivery, Mode, Module, Scenario};
+use bh_core::types::HttpExchange;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -11,7 +12,15 @@ pub(super) struct Expect {
     requests: Vec<Request>,
     #[serde(default)]
     screens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    label_checks: Vec<String>,
     within_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_cpu_percent: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_rss_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_late_percent: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,6 +30,12 @@ struct Sqlite {
     table: String,
     before: Value,
     after: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    column: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    equals: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    matches: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,9 +45,51 @@ struct Request {
     path: String,
     status: u16,
     count: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_status: Option<u16>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    request_json: serde_json::Map<String, Value>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    response_json: serde_json::Map<String, Value>,
+}
+
+fn transport_error(message: &str) -> &'static str {
+    let message = message.to_ascii_lowercase();
+    if message == "pending" { return "Pending"; }
+    if message.contains("timeout") || message.contains("timed out") { return "Timeout"; }
+    if ["connection closed", "connection reset", "connection lost", "broken pipe", "unexpected eof", "disconnected"]
+        .iter().any(|s| message.contains(s)) { return "Disconnected"; }
+    "No response"
+}
+
+impl Request {
+    fn matches(&self, e: &HttpExchange) -> bool {
+        self.method == e.request.method && self.path == e.request.path
+    }
+
+    fn outcome(&self, e: &HttpExchange, now: f64) -> String {
+        if let Some(error) = &e.error { return transport_error(error).into(); }
+        let end = e.response.as_ref().map_or(now, |r| r.ended_at);
+        if self.timeout_ms.is_some_and(|ms| end - e.request.started_at >= ms as f64) {
+            return "Timeout".into();
+        }
+        e.response.as_ref().map_or_else(|| "Pending".into(), |r| r.status.to_string())
+    }
 }
 
 impl Expect {
+    pub(super) fn retry(&mut self, path: &str) -> Result<(), String> {
+        let mut matches = self.requests.iter_mut().filter(|r| r.path == path && r.method == "GET");
+        let request = matches.next().ok_or("Choose a declared GET for recovery.")?;
+        if matches.next().is_some() || request.retry_status.is_some() || request.count != 1 {
+            return Err("Recovery needs a single GET without a retry.".into());
+        }
+        request.retry_status = Some(503);
+        Ok(())
+    }
+
     pub(super) fn covers_draft(&self) -> bool {
         self.sqlite.is_some() && !self.requests.is_empty() && !self.screens.is_empty()
     }
@@ -41,10 +98,26 @@ impl Expect {
         if case.mode == Mode::Inspect && module.services().and_then(|s| s.fixture.as_ref()).is_none() {
             return Err("Business expectations need navigation or a captured fixture".into());
         }
-        if self.within_ms == Some(0) || (self.within_ms.is_none() && self.sqlite.is_none() && self.requests.is_empty() && self.screens.is_empty()) {
+        if self.max_late_percent.is_some_and(|p| p > 100) || self.max_rss_bytes == Some(0) {
+            return Err("Use 0–100 for late frames and a positive memory budget.".into());
+        }
+        if self.within_ms == Some(0) || (self.within_ms.is_none() && self.sqlite.is_none() && self.requests.is_empty()
+            && self.screens.is_empty() && self.label_checks.is_empty() && self.max_cpu_percent.is_none() && self.max_rss_bytes.is_none() && self.max_late_percent.is_none()) {
             return Err("Declare a business check and use a positive time limit".into());
         }
+        let mut anchors = BTreeSet::new();
+        for id in &self.label_checks {
+            if !anchors.insert(id) || !module.actions.iter().filter(|a| case.actions.contains(&a.id))
+                .flat_map(|a| &a.steps).any(|step| step.visible == *id) {
+                return Err("Use distinct visible scenario controls as accessibility checkpoints.".into());
+            }
+        }
         if let Some(db) = &self.sqlite {
+            match (&db.column, &db.equals, db.matches) {
+                (None, None, None) => {}
+                (Some(column), Some(value), Some(count)) if count <= db.after && value.len() <= 256 => super::identifier(column)?,
+                _ => return Err("Set a SQLite column, expected text and matching row count together.".into()),
+            }
             for name in [&db.database, &db.table] {
                 if matches!(name.as_str(), "" | "." | "..") || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)) {
                     return Err("Use a single SQLite database and table name".into());
@@ -56,6 +129,19 @@ impl Expect {
         }
         let mut seen = BTreeSet::new();
         for r in &self.requests {
+            if r.timeout_ms.is_some_and(|n| !(1..=300000).contains(&n)) {
+                return Err("Use a response timeout between 1 and 300000 ms.".into());
+            }
+            if r.retry_status.is_some_and(|code| r.method != "GET" || r.count != 1 || !(200..300).contains(&r.status)
+                || !matches!(code, 502 | 503 | 504)) {
+                return Err("A recovery check needs one successful GET after HTTP 502, 503 or 504.".into());
+            }
+            for (path, value) in r.request_json.iter().chain(&r.response_json) {
+                if !path.starts_with('/') || path.len() > 256 || path.split('~').skip(1).any(|s| !s.starts_with(['0','1']))
+                    || !matches!(value, Value::Bool(_) | Value::Number(_) | Value::String(_)) {
+                    return Err("Use a JSON pointer and a scalar expectation.".into());
+                }
+            }
             if !matches!(r.method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS")
                 || !r.path.starts_with('/') || !r.path.bytes().all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
                 || !(100..=599).contains(&r.status) || r.count == 0 || !seen.insert((&r.method, &r.path)) {
@@ -74,6 +160,8 @@ pub struct Business {
     expect: Option<Expect>,
     revision: String,
     visible: usize,
+    exercise: Option<super::Exercise>,
+    final_checks: Vec<(String, Option<String>)>,
     text: usize,
     guarded: bool,
     draft: bool,
@@ -81,6 +169,41 @@ pub struct Business {
     delivery: Option<Delivery>,
     outbox: bool,
     restart_client: bool,
+}
+
+pub struct LabelAudit {
+    remaining: BTreeSet<String>,
+    unnamed: usize,
+}
+
+impl LabelAudit {
+    pub fn complete(&self) -> bool {
+        self.remaining.is_empty()
+    }
+
+    pub fn observe(&mut self, app: &str, roots: &[bh_screenmap::tree::UiNode]) {
+        fn visit(node: &bh_screenmap::tree::UiNode, app: &str, remaining: &mut BTreeSet<String>, unnamed: &mut usize) -> bool {
+            if !node.package.is_empty() && node.package != app { return false; }
+            let id = node.resource_id.strip_prefix(&format!("{app}:id/")).unwrap_or(&node.resource_id);
+            remaining.remove(id);
+            let mut named = !node.text.trim().is_empty() || !node.content_desc.trim().is_empty();
+            for child in &node.children {
+                if visit(child, app, remaining, unnamed) && !child.clickable { named = true; }
+            }
+            if node.enabled && node.clickable && !named { *unnamed += 1; }
+            named
+        }
+        let mut count = 0;
+        let before = self.remaining.len();
+        for root in roots.iter().filter(|n| n.package == app) {
+            visit(root, app, &mut self.remaining, &mut count);
+        }
+        if self.remaining.len() < before { self.unnamed += count; }
+    }
+
+    pub fn summary(&self) -> Value {
+        json!({"missing":self.remaining.len(),"unnamed":self.unnamed})
+    }
 }
 
 #[derive(Serialize)]
@@ -119,6 +242,9 @@ impl Business {
             expect: case.expect.clone(),
             revision: baseline::revision(yaml),
             visible: steps.clone().count(),
+            exercise: module.fresh_install.as_ref().and_then(|f| f.exercise),
+            final_checks: steps.clone().rev().take_while(|s| !s.interacts()).map(|s|
+                (s.visible.clone(), s.equals.clone().or_else(|| case.values.get(s.equals_var.as_ref()?).cloned()))).collect(),
             text: steps.filter(|s| s.equals.is_some() || s.equals_var.is_some()).count(),
             guarded: case.mode == Mode::Navigate || fixture.is_some(),
             draft: fixture.is_some_and(|f| f.draft_revision.is_some()),
@@ -131,6 +257,83 @@ impl Business {
 
     pub fn sqlite_target(&self) -> Option<(&str, &str)> {
         self.expect.as_ref()?.sqlite.as_ref().map(|db| (db.database.as_str(), db.table.as_str()))
+    }
+
+    pub fn sqlite_filter(&self) -> Option<(&str, &str)> {
+        let db = self.expect.as_ref()?.sqlite.as_ref()?;
+        Some((db.column.as_deref()?, db.equals.as_deref()?))
+    }
+
+    pub fn final_screen(&self, app: &str, roots: &[bh_screenmap::tree::UiNode]) -> bool {
+        fn contains(roots: &[bh_screenmap::tree::UiNode], app: &str, resource: &str, value: Option<&str>) -> bool {
+            roots.iter().any(|node| (node.package == app && node.resource_id == resource &&
+                value.is_none_or(|s| s == node.text)) || contains(&node.children, app, resource, value))
+        }
+        !self.final_checks.is_empty() && self.final_checks.iter().all(|(id, value)| {
+            let resource = if id.contains(":id/") { id.clone() } else { format!("{app}:id/{id}") };
+            contains(roots, app, &resource, value.as_deref())
+        })
+    }
+
+    pub fn needs_frames(&self) -> bool {
+        self.expect.as_ref().is_some_and(|e| e.max_late_percent.is_some())
+    }
+
+    pub fn label_audit(&self) -> Option<LabelAudit> {
+        let anchors = &self.expect.as_ref()?.label_checks;
+        (!anchors.is_empty()).then(|| LabelAudit { remaining: anchors.iter().cloned().collect(), unnamed: 0 })
+    }
+
+    pub fn watches_requests(&self) -> bool {
+        self.expect.as_ref().is_some_and(|e| !e.requests.is_empty())
+    }
+
+    pub fn network_failure<'a>(&self, exchanges: impl IntoIterator<Item = &'a HttpExchange>, since: f64, now: f64) -> Option<String> {
+        let exchanges: Vec<_> = exchanges.into_iter().filter(|e| e.request.started_at >= since).collect();
+        for (index, rule) in self.expect.as_ref()?.requests.iter().enumerate() {
+            let mut hits: Vec<_> = exchanges.iter().copied().filter(|e| rule.matches(e)).collect();
+            hits.sort_by(|a,b| a.request.started_at.total_cmp(&b.request.started_at).then(a.id.cmp(&b.id)));
+            for (i, e) in hits.into_iter().enumerate() {
+                let expected = if i == 0 { rule.retry_status.unwrap_or(rule.status) } else { rule.status };
+                let status = rule.outcome(e,now);
+                if status == "Pending" { continue; }
+                let problem = if i >= rule.count as usize + usize::from(rule.retry_status.is_some()) {
+                    "Unexpected extra request".into()
+                } else if let Ok(code) = status.parse::<u16>() {
+                    if code == expected { continue; }
+                    format!("HTTP {code}")
+                } else { status };
+                return Some(format!("{} #{} · {problem}",rule.method,index+1));
+            }
+        }
+        None
+    }
+
+    pub(crate) fn request_outcome(&self, e: &HttpExchange, now: f64) -> Option<String> {
+        self.expect.as_ref()?.requests.iter().find(|rule| rule.matches(e)).map(|rule| rule.outcome(e,now))
+    }
+
+    pub(crate) fn check_json(&self, run: &mut Value, exchanges: &[bh_core::types::HttpExchange]) {
+        let Some(expect) = &self.expect else { return };
+        for (index, rule) in expect.requests.iter().enumerate() {
+            for (side, fields) in [("request", &rule.request_json), ("response", &rule.response_json)] {
+                if fields.is_empty() { continue; }
+                let mut count = 0;
+                let mut matches = true;
+                for exchange in exchanges.iter().filter(|e| rule.matches(e)) {
+                    if rule.retry_status.is_some() && exchange.response.as_ref().is_some_and(|r| Some(r.status) == rule.retry_status) {
+                        continue;
+                    }
+                    let body = if side == "request" { exchange.request.body.as_ref() }
+                        else { exchange.response.as_ref().and_then(|r| r.body.as_ref()) };
+                    let Some(json) = body.filter(|b| !b.truncated && !b.is_binary)
+                        .and_then(|b| serde_json::from_str::<Value>(&b.text).ok()) else { continue };
+                    count += 1;
+                    matches &= fields.iter().all(|(path, value)| json.pointer(path) == Some(value));
+                }
+                run["jsonChecks"][index.to_string()][side] = json!((count == rule.count).then_some(matches));
+            }
+        }
     }
 
     pub fn review(&self, run: &mut Value) {
@@ -149,6 +352,13 @@ impl Business {
             }
             let actual = (failed || passed >= expected as u64).then_some(passed);
             checks.push(Check::new("UI", label, expected, actual, !failed && passed == expected as u64));
+        }
+        if let Some(exercise) = self.exercise {
+            let proof = &run["androidExercise"];
+            let expected = json!(exercise);
+            checks.push(Check::new("Recovery", "Android state", expected.as_str().unwrap(), proof["kind"].as_str(),
+                proof["kind"] == expected && proof["verified"] == true));
+            checks.push(Check::new("Recovery", "Process health", "Healthy", proof["health"].as_str(), proof["health"] == "Healthy"));
         }
         let hits = run["guard"].as_array().map_or(0, Vec::len);
         if self.guarded || hits > 0 {
@@ -251,6 +461,21 @@ impl Delivery {
 
 impl Expect {
     fn evaluate(&self, run: &Value, steps: &[Value], checks: &mut Vec<Check>) {
+        if !self.label_checks.is_empty() {
+            let audit = &run["accessibility"];
+            let count = audit["unnamed"].as_u64().filter(|n| *n > 0 || audit["missing"] == 0);
+            checks.push(Check::count("UI", "Unnamed controls", 0, count));
+        }
+        for (key, label, limit) in [
+            ("cpuPercent", "App CPU (%)", self.max_cpu_percent.map(f64::from)),
+            ("peakRssBytes", "App peak RSS (bytes)", self.max_rss_bytes.map(|n| n as f64)),
+            ("latePercent", "App late frames (%)", self.max_late_percent.map(f64::from)),
+        ] {
+            if let Some(max) = limit {
+                let value = run["resources"][key].as_f64().filter(|n| *n >= 0.0);
+                checks.push(Check::new("UI", label, format!("≤ {max}"), value, value.is_some_and(|n| n <= max)));
+            }
+        }
         if let Some(limit) = self.within_ms {
             let duration = run["durationMs"].as_f64().filter(|n| *n >= 0.0);
             checks.push(Check::new("UI", "Scenario time", format!("≤ {limit} ms"), duration.map(|n| format!("{n} ms")),
@@ -267,25 +492,40 @@ impl Expect {
             let reading = matches && (after.is_u64() || after == "missing");
             checks.push(Check::new("SQLite", "Rows · end", spec.after, reading.then(|| rows(after)), after.as_u64() == Some(spec.after)));
         }
+        if let Some(count) = self.sqlite.as_ref().and_then(|db| db.matches) {
+            checks.push(Check::count("SQLite", "Matching rows", count, run["runContext"]["sqlite"]["matches"].as_u64()));
+        }
         let captured = run["trafficTruncated"] != true;
         for (index, rule) in self.requests.iter().enumerate() {
-            let mut seen = 0;
-            let mut statuses = BTreeSet::new();
+            let mut statuses = Vec::new();
             for line in steps.iter().filter_map(|s| s["requests"].as_array()).flatten().filter_map(Value::as_str) {
                 let mut parts = line.splitn(3, ' ');
                 if parts.next() == Some(&rule.method) && parts.next() == Some(&rule.path) {
-                    seen += 1;
-                    statuses.insert(parts.next().and_then(|s| s.parse::<u16>().ok()).filter(|n| (100..=599).contains(n)));
+                    let raw = parts.next().unwrap_or_default();
+                    statuses.push(raw.parse::<u16>().ok().filter(|n| (100..=599).contains(n))
+                        .map_or_else(|| transport_error(raw).into(), |code| format!("HTTP {code}")));
+                }
+            }
+            for (side, label, fields) in [("request", "Request", &rule.request_json), ("response", "Response", &rule.response_json)] {
+                if !fields.is_empty() {
+                    let observed = if captured { &run["jsonChecks"][index.to_string()][side] } else { &Value::Null };
+                    checks.push(Check::verified("HTTP", &format!("{label} JSON #{}", index + 1), observed));
                 }
             }
             let label = format!("{} #{}", rule.method, index + 1);
-            let expected = format!("HTTP {} × {}", rule.status, rule.count);
-            let actual = (captured && seen > 0).then(|| match statuses.first() {
-                Some(Some(code)) if statuses.len() == 1 => format!("HTTP {code} × {seen}"),
-                _ if statuses.len() > 1 => format!("Mixed × {seen}"),
-                _ => format!("No response × {seen}"),
-            });
-            checks.push(Check::new("HTTP", &label, &expected, actual.as_deref(), seen == rule.count && statuses.len() == 1 && statuses.contains(&Some(rule.status))));
+            let seen = statuses.len();
+            let success = format!("HTTP {}", rule.status);
+            let (expected, actual, matched) = if let Some(retry) = rule.retry_status {
+                let expected = format!("HTTP {retry} → {success}");
+                let actual = if seen > 2 { format!("{seen} requests") } else { statuses.join(" → ") };
+                let matched = expected == actual;
+                (expected, actual, matched)
+            } else {
+                let same = statuses.iter().all(|s| Some(s) == statuses.first());
+                let status = statuses.first().filter(|_| same).map_or("Mixed", String::as_str);
+                (format!("{success} × {}",rule.count), format!("{status} × {seen}"), status == success && seen == rule.count as usize)
+            };
+            checks.push(Check::new("HTTP", &label, expected, (captured && seen > 0).then_some(actual), matched));
         }
         if !self.screens.is_empty() {
             let mut names = Vec::new();

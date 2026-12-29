@@ -1,3 +1,4 @@
+import { resources } from "./resources";
 import type { Report } from "./report";
 
 export const MAX_SNAPSHOTS = 20;
@@ -39,6 +40,10 @@ export interface MetricSnapshot {
   domains: DomainStat[];
   coverage: { captured: number; total: number };
   app?: AppStats;
+  startedAt?: number;
+  build?: Report["build"];
+  resources?: ReturnType<typeof resources>;
+  baseline?: boolean;
 }
 
 export interface SnapshotDomainRow {
@@ -65,6 +70,9 @@ export function buildSnapshot(report: Report, meta: { id: string; label: string;
   const cold = app?.starts.filter((start) => start.cold).pop();
   return {
     ...meta,
+    startedAt: report.started_at,
+    build: report.build,
+    resources: resources(network),
     totals: {
       count: session.count,
       failed: session.failed,
@@ -97,7 +105,8 @@ export function chooseSides(
   const newest = [...snapshots].reverse();
   const all = current ? [current, ...newest] : newest;
   const after = all.find((s) => s.id === afterId) ?? all[0] ?? null;
-  const before = all.find((s) => s.id === beforeId) ?? newest.find((s) => s.id !== after?.id) ?? null;
+  const before = newest.find((s) => s.id === beforeId) ?? (after && baselineFor(snapshots, after))
+    ?? newest.find((s) => s.id !== after?.id) ?? null;
   return { before, after };
 }
 
@@ -105,12 +114,14 @@ export function serializeSnapshots(list: MetricSnapshot[]): string {
   return JSON.stringify(list);
 }
 
-export function parseSnapshots(raw: string | null): MetricSnapshot[] {
-  const parsed = raw == null ? null : tryParseSnapshots(raw);
+export function parseSnapshots(raw: string | null, strict = false): MetricSnapshot[] {
+  if (raw == null) return [];
+  const parsed = tryParseSnapshots(raw, strict);
+  if (strict && !parsed) throw new Error("Saved sessions need review before changes can be made.");
   return parsed ?? [];
 }
 
-function tryParseSnapshots(raw: string): MetricSnapshot[] | null {
+function tryParseSnapshots(raw: string, strict: boolean): MetricSnapshot[] | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -123,8 +134,8 @@ function tryParseSnapshots(raw: string): MetricSnapshot[] | null {
     const snap = tryParseSnapshot(entry);
     if (snap != null) snapshots.push(snap);
   }
-  const capped = snapshots.slice(-MAX_SNAPSHOTS);
-  return capped;
+  if (strict && (parsed.length !== snapshots.length || snapshots.length > MAX_SNAPSHOTS)) return null;
+  return snapshots.slice(-MAX_SNAPSHOTS);
 }
 
 function tryParseSnapshot(entry: unknown): MetricSnapshot | null {
@@ -168,4 +179,118 @@ export function compareSnapshots(a: MetricSnapshot, b: MetricSnapshot): Snapshot
     },
     domains,
   };
+}
+
+export function comparable(a: MetricSnapshot, b: MetricSnapshot) {
+  if (a.id === b.id || (a.startedAt != null && a.startedAt === b.startedAt)) return false;
+  if ([a,b].some(s => s.coverage.captured < s.coverage.total)) return false;
+  const left = a.build?.package ?? a.app?.package;
+  const right = b.build?.package ?? b.app?.package;
+  if (left || right) return !!left && left === right;
+  const hosts = new Set(a.domains.map(d => d.host));
+  return b.domains.some(d => hosts.has(d.host));
+}
+
+export function baselineFor(sessions: MetricSnapshot[], current: MetricSnapshot) {
+  const candidates = sessions.filter(s => comparable(s, current));
+  return candidates.find(s => s.baseline) ?? candidates[candidates.length - 1];
+}
+
+export function regressions(before: MetricSnapshot, after: MetricSnapshot) {
+  if (!comparable(before, after)) return [];
+  const warnings: string[] = [];
+  const growth = (key: string, was: number | null, now: number | null, floor: number) => {
+    if (was != null && now != null && now - was >= Math.max(floor, was * 0.2)) warnings.push(key);
+  };
+  const a = before.totals;
+  const b = after.totals;
+  if (b.failed > a.failed) warnings.push("Failed");
+  growth("95% within", a.p95Ms, b.p95Ms, 50);
+  growth("Median response", a.p50Ms, b.p50Ms, 25);
+  growth("First byte", a.avgTtfbMs, b.avgTtfbMs, 25);
+  growth("Downloaded", a.wireBytesIn, b.wireBytesIn, 100 * 1024);
+  growth("Uploaded", a.bytesOut, b.bytesOut, 100 * 1024);
+  if (before.resources && after.resources) {
+    growth("Image bytes", before.resources.imageBytes, after.resources.imageBytes, 100 * 1024);
+    growth("Repeated bytes", before.resources.repeatedBytes, after.resources.repeatedBytes, 20 * 1024);
+    growth("No policy", before.resources.missing, after.resources.missing, 1);
+    growth("Large images", before.resources.large, after.resources.large, 1);
+  }
+  if (before.app && after.app && before.app.package === after.app.package) {
+    growth("Peak memory", before.app.memoryPeak, after.app.memoryPeak, 5 * 1024 * 1024);
+    growth("Average CPU", before.app.cpuAverage, after.app.cpuAverage, 5);
+    growth("Late frames", before.app.lateFrames, after.app.lateFrames, 2);
+    growth("Cold start", before.app.coldStartMs, after.app.coldStartMs, 100);
+  }
+  return warnings;
+}
+
+type Change = [string, number | null, number | null, "count" | "ms" | "bytes" | "percent"];
+
+export function snapshotChanges(before: MetricSnapshot, after: MetricSnapshot) {
+  const a = before.totals;
+  const b = after.totals;
+  const rows: Change[] = [
+    ["Requests", a.count, b.count, "count"],
+    ["Failed", a.failed, b.failed, "count"],
+    ["Downloaded", a.wireBytesIn, b.wireBytesIn, "bytes"],
+    ["Uploaded", a.bytesOut, b.bytesOut, "bytes"],
+    ["Median response", a.p50Ms, b.p50Ms, "ms"],
+    ["95% within", a.p95Ms, b.p95Ms, "ms"],
+    ["First byte", a.avgTtfbMs, b.avgTtfbMs, "ms"],
+  ];
+  const earlier = before.resources;
+  const later = after.resources;
+  if (earlier && later) {
+    rows.push(
+      ["Image bytes", earlier.imageBytes, later.imageBytes, "bytes"],
+      ["Image downloads", earlier.images, later.images, "count"],
+      ["Large images", earlier.large, later.large, "count"],
+      ["Repeated bytes", earlier.repeatedBytes, later.repeatedBytes, "bytes"],
+      ["GETs with max-age", earlier.cacheable, later.cacheable, "count"],
+      ["No policy", earlier.missing, later.missing, "count"],
+      ["Revalidated · 304", earlier.revalidated, later.revalidated, "count"],
+    );
+  }
+  const x = before.app;
+  const y = after.app;
+  if (x && y && x.package === y.package) {
+    rows.push(
+      ["Peak memory", x.memoryPeak, y.memoryPeak, "bytes"],
+      ["Average CPU", x.cpuAverage, y.cpuAverage, "percent"],
+      ["Late frames", x.lateFrames, y.lateFrames, "percent"],
+      ["Cold start", x.coldStartMs, y.coldStartMs, "ms"],
+    );
+  }
+  return rows.filter(([,was,now]) => was != null || now != null).map(([name, was, now, unit]) => ({
+    name, was, now, unit, delta: was == null || now == null ? null : now - was,
+  }));
+}
+
+export type SnapshotEdit = "save_snapshot" | "set_baseline" | "delete_snapshot";
+export interface SnapshotArgs {
+  id?: string;
+  label?: string;
+  enabled?: boolean;
+  confirm?: boolean;
+}
+
+export function editSnapshots(kind: SnapshotEdit, saved: MetricSnapshot[], args: SnapshotArgs, report?: Report) {
+  if (kind === "save_snapshot") {
+    if (!report || (!report.session.count && !report.app) || report.ranges.length) throw new Error("Capture a whole session first.");
+    if (saved.length >= MAX_SNAPSHOTS) throw new Error("Saved sessions are full. Review them in Compare.");
+    const now = Date.now();
+    const time = new Date(now).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+    const build = report.build;
+    const label = [build && `v${build.version} (${build.code})`, args.label?.trim(), time].filter(Boolean).join(", ");
+    const id = "snap-" + now;
+    if (saved.some(s => s.id === id)) throw new Error("A session was just saved. Retry.");
+    return [...saved, buildSnapshot(report, { id, label, createdAt: now })];
+  }
+  if (saved.filter(s => s.id === args.id).length !== 1) throw new Error("Choose an existing session ID.");
+  if (kind === "delete_snapshot" && args.confirm === true) return saved.filter(s => s.id !== args.id);
+  if (kind === "set_baseline" && typeof args.enabled === "boolean") {
+    return saved.map(s => ({ ...s, baseline: args.enabled ? s.id === args.id : s.id !== args.id && !!s.baseline }));
+  }
+  throw new Error("Invalid saved session change.");
 }

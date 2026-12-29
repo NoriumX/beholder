@@ -55,10 +55,19 @@ describe("the Lab screen", () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*?Run 2 tests/);
   });
 
+  it("keeps suite creation with the page actions and avoids a zero-test run", () => {
+    const html = page({ ...lab, tests: [], suites: [{ ...lab.suites![0], scenarios: [] }] });
+    expect(html.split("</header>")[0]).toContain("New suite");
+    expect(html).not.toMatch(/Run 0 tests|Complete the line above/);
+    expect(html).toContain("These tests are empty");
+    expect(html).toContain("What do you want to test? Checkout");
+  });
+
   it("offers Stop and the progress while the queue runs", () => {
     const queue = { startedAt: 5, done: false, tests: ["suites/checkout.toml"], columns: [{ environment: qa, profile: "", state: "running", total: 2 }] };
     const html = page({ ...lab, queue } as unknown as Lab);
     expect(html).toContain("0 of 2 done");
+    expect(html).toContain("View suite progress");
     expect(html).toContain("Stop");
     expect(html).not.toContain("Run 2 tests");
   });
@@ -67,4 +76,13 @@ describe("the Lab screen", () => {
     useLabSession.getState().selectTest(test);
     expect(useLabSession.getState().library).toBe(true);
   });
+});
+it("opens the release workspace directly and keeps setup, library and core actions reachable", () => {
+  const html = page({ ...lab, suites: [], tests: [], catalog: [] });
+  expect(html).toContain('aria-label="Lab navigation"');
+  for (const label of ["Overview","Requirements","Scenarios","Test suites","Test runs","Coverage","Defects","Reports","Devices &amp; environments","Settings","Library","Create test","Generate scenarios","Run regression","Set up Lab","Create your first test"]) {
+    expect(html).toContain(label);
+  }
+  expect(html).toMatch(/aria-current="page"[^>]*>.*?Overview/);
+  expect(html).not.toContain("Release verified");
 });

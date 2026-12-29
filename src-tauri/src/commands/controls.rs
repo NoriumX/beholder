@@ -12,8 +12,8 @@ impl ReportWindow {
     async fn ready(&self) -> Result<(), String> {
         let mut ready = self.0.clone();
         tokio::time::timeout(std::time::Duration::from_secs(10), ready.wait_for(|v| *v))
-            .await.map_err(|_| "Lab is still starting. Open Beholder and retry.")?
-            .map_err(|_| "Lab window closed.")?;
+            .await.map_err(|_| "Beholder is still starting. Open Beholder and retry.")?
+            .map_err(|_| "Beholder window closed.")?;
         Ok(())
     }
 }
@@ -31,7 +31,7 @@ pub(super) fn change_mocks<T>(app: &tauri::AppHandle, state: &AppState, change: 
 pub fn connect(app: &tauri::AppHandle) {
     let (ready, window) = tokio::sync::watch::channel(false);
     app.manage(ReportWindow(window));
-    app.listen("agent-lab-ready", move |_| {
+    app.listen("agent-report-ready", move |_| {
         ready.send_replace(true);
     });
     app.manage(lab::catalog::Proposals::default());
@@ -89,23 +89,23 @@ fn apk_path(dir: &Path, name: &str) -> Result<String, String> {
     Ok(file.display().to_string())
 }
 
-async fn lab_report(app: &tauri::AppHandle, kind: &str, args: Value) -> Result<Value, String> {
+async fn desktop_report(app: &tauri::AppHandle, area: &str, kind: &str, args: Value) -> Result<Value, String> {
     app.state::<ReportWindow>().ready().await?;
-    let reply = format!("lab-report-{}", bh_agent::generate_token());
+    let reply = format!("{area}-report-{}", bh_agent::generate_token());
     let (send, receive) = tokio::sync::oneshot::channel();
     let listener = app.once(reply.clone(), move |e| {
         let _ = send.send(serde_json::from_str::<Value>(e.payload()).ok());
     });
     let result = async {
-        app.emit_to("main", "agent-lab-report", json!({"kind":kind,"args":args,"reply":reply}))
-            .map_err(|_| "Lab is unavailable")?;
+        app.emit_to("main", "agent-report", json!({"area":area,"kind":kind,"args":args,"reply":reply}))
+            .map_err(|_| "Beholder window is unavailable")?;
         let answer = tokio::time::timeout(std::time::Duration::from_secs(15), receive)
-            .await.map_err(|_| "Lab report timed out. Open Beholder and retry.")?
-            .ok().flatten().ok_or("Invalid Lab response")?;
+            .await.map_err(|_| "Desktop report timed out. Open Beholder and retry.")?
+            .ok().flatten().ok_or("Invalid desktop report response")?;
         if let Some(error) = answer["error"].as_str() {
             return Err(error.to_owned());
         }
-        answer.get("report").cloned().ok_or_else(|| "No Lab report returned".into())
+        answer.get("report").cloned().ok_or_else(|| "No desktop report returned".into())
     }.await;
     app.unlisten(listener);
     result
@@ -341,15 +341,16 @@ async fn execute(app: &tauri::AppHandle, op: Action, args: Value) -> Result<Valu
             doctor::run_doctor(state, app.clone(), serial.into()).await?
         )),
         Action::Act => bh_agent::act::execute(store, args),
-        Action::LabCoverage => lab_report(app, "coverage", args).await,
-        Action::LabCompare => lab_report(app, "compare", args).await,
-        Action::LabAudit => lab_report(app, "audit", args).await,
-        Action::LabDiagnose => lab_report(app, "diagnose", args).await,
-        Action::LabImpact => lab_report(app, "impact", args).await,
-        Action::LabRepository => lab_report(app, "repository", args).await,
+        Action::MetricReport(kind) => desktop_report(app, "metrics", kind, args).await,
+        Action::LabCoverage => desktop_report(app, "lab", "coverage", args).await,
+        Action::LabCompare => desktop_report(app, "lab", "compare", args).await,
+        Action::LabAudit => desktop_report(app, "lab", "audit", args).await,
+        Action::LabDiagnose => desktop_report(app, "lab", "diagnose", args).await,
+        Action::LabImpact => desktop_report(app, "lab", "impact", args).await,
+        Action::LabRepository => desktop_report(app, "lab", "repository", args).await,
         Action::LabRepair => {
             let root = store.lab_path().ok_or("Configure [lab].dir first")?;
-            let source = lab_report(app, "repair", args).await?;
+            let source = desktop_report(app, "lab", "repair", args).await?;
             if source["dir"].as_str().map(std::path::Path::new) != Some(&root) || store.lab_path().as_ref() != Some(&root) {
                 return Err("Lab folder changed. Refresh coverage.".into());
             }

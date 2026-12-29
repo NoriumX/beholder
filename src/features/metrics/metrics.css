@@ -1,0 +1,121 @@
+.metric-work {
+  display: grid;
+  gap: 20px;
+}
+
+.metric-inspector {
+  grid-row: 1;
+}
+
+@container metrics (min-width: 720px) {
+  .metric-work:has(.metric-inspector) {
+    grid-template-columns: minmax(0, 1fr) clamp(264px, 30%, 384px);
+  }
+
+  .metric-inspector {
+    position: sticky;
+    top: 0;
+    grid-column: 2;
+  }
+}
+
+.metric-panel .text-muted {
+  color: color-mix(in srgb, var(--muted) 76%, var(--txt));
+}
+
+.metric-panel [role="radio"] {
+  font-size: 13px;
+  min-height: 30px;
+}
+
+.metric-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  padding-block: 2px 16px;
+  margin-bottom: 16px;
+}
+
+.metric-stats dt {
+  font-size: 13px;
+  color: color-mix(in srgb, var(--muted) 76%, var(--txt));
+}
+
+.metric-stats dd {
+  margin-top: 4px;
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.metric-warning,
+.metric-panel .metric-warning {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+  border-radius: 5px;
+  padding-inline: 6px;
+  background: color-mix(in srgb, var(--warn) 11%, transparent);
+  color: var(--warn);
+}
+
+.asset-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(120px, .6fr) 132px;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 12px 6px;
+  overflow-wrap: anywhere;
+}
+
+.asset-row > :last-child {
+  justify-self: end;
+}
+
+.asset-head {
+  border-bottom: 1px solid var(--line);
+  padding-block: 8px;
+}
+
+.metric-work.metric-single {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 760px;
+  gap: 10px;
+  margin-inline: auto;
+}
+
+.metric-single .metric-inspector {
+  grid-area: auto;
+  position: static;
+}
+
+@container metrics (max-width: 780px) {
+  .asset-row {
+    grid-template-columns: minmax(0, 1fr) minmax(100px, auto);
+  }
+  .asset-head {
+    display: none;
+  }
+  .asset-row > :nth-child(2) {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .asset-row > :nth-child(3) {
+    text-align: right;
+  }
+}
+
+@container metrics (max-width: 440px) {
+  .asset-row:not(.asset-head) {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .asset-row > :nth-child(3) {
+    text-align: left;
+  }
+}

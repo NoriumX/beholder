@@ -4,6 +4,7 @@ import type { Mock, MockEntry, Reply } from "./types";
 export type Kind = "own" | "empty" | "error" | "offline";
 
 export interface Form {
+  delay?: string;
   kind: Kind;
   method: string;
   path: string;
@@ -192,6 +193,7 @@ export function formOf(mock: Mock, real: string | null): Form {
     ...formFrom(null),
     kind,
     method: mock.method,
+    delay: mock.delay_ms ? String(mock.delay_ms) : "",
     path: joinPath(mock),
     host: mock.host ?? "",
     contains: mock.body_contains ?? "",
@@ -228,6 +230,7 @@ export function mockFrom(form: Form, before: Mock | null, id: string): Mock {
     status: 200,
     json: "{}",
     lost: false,
+    ...(Number(form.delay) && { delay_ms: Number(form.delay) }),
     then: extraAnswers(form, before),
     devices: form.devices,
     group: form.group.trim() || null,
@@ -237,7 +240,7 @@ export function mockFrom(form: Form, before: Mock | null, id: string): Mock {
   if (form.kind === "offline") return { ...mock, json: "", lost: true };
   if (form.kind === "empty") return { ...mock, json: emptyJson(form.json) };
   if (form.kind === "own") return { ...mock, ...good };
-  return { ...mock, status: Number(form.errorStatus), then: form.once ? [{ ...good, lost: false, base: false }] : [] };
+  return { ...mock, status: Number(form.errorStatus), then: form.once ? [{ ...good, lost: false, base: false, ...(before?.then[0]?.delay_ms && { delay_ms: before.then[0].delay_ms }) }] : [] };
 }
 
 export function rivals(a: Mock, b: Mock): boolean {
@@ -248,7 +251,8 @@ export function rivals(a: Mock, b: Mock): boolean {
 
 const isStatus = (text: string) => /^[2-5]\d\d$/.test(text.trim());
 
-export function problemOf(form: Form): { field: "path" | "status" | "errorStatus" | "json"; text: string } | null {
+export function problemOf(form: Form): { field: "delay" | "path" | "status" | "errorStatus" | "json"; text: string } | null {
+  if (form.delay && (!/^\d+$/.test(form.delay) || Number(form.delay) > 60000)) return { field: "delay", text: "Use 0 to 60000 milliseconds." };
   if (!form.path.trim().startsWith("/")) return { field: "path", text: "Start the path with /, such as /v1/orders." };
   const shown = form.kind === "own" || (form.kind === "error" && form.once);
   if (form.kind === "error" && !/^[45]\d\d$/.test(form.errorStatus.trim())) return { field: "errorStatus", text: "Use an error from 400 to 599." };

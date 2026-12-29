@@ -1,7 +1,7 @@
 import { useState } from "react";
 import clsx from "clsx";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, FolderOpen, Play, RefreshCw } from "lucide-react";
+import { Check, Copy, FolderOpen, Play, RefreshCw, X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
 import { ErrorBox } from "../../components/ui/ErrorBox";
@@ -97,15 +97,15 @@ function Option({
         selected ? "bg-accent/[0.1] ring-1 ring-accent/60" : "bg-surface-2 hover:brightness-110",
       )}
     >
-      <span className="truncate text-[12px] font-semibold text-txt">{title}</span>
-      {detail && <span className="truncate text-[11px] text-muted">{detail}</span>}
+      <span className="break-words text-[12px] font-semibold text-txt">{title}</span>
+      {detail && <span className="break-words text-[12px] text-muted">{detail}</span>}
     </button>
   );
 }
 
 function Heading({ title, children }: { title: string; children?: React.ReactNode }) {
   return (
-    <div className="mb-3">
+    <div className="mb-3 pr-7">
       <h2 className="text-[14px] font-semibold text-txt">{title}</h2>
       {children && <p className="mt-1 text-[12px] text-muted">{children}</p>}
     </div>
@@ -506,9 +506,10 @@ export function LabSetup() {
   const last = step === STEPS.length - 1;
 
   return (
-    <Modal open onClose={hide} ariaLabel="Lab setup" width={760} className="max-w-none">
-      <div className="flex min-h-[460px]">
-        <nav className="flex w-[210px] shrink-0 flex-col gap-1 border-r border-line p-3" aria-label="Setup steps">
+    <Modal open onClose={hide} ariaLabel="Lab setup" width={760} className="!max-w-[calc(100vw-3rem)]">
+      <div className="relative flex min-h-[min(460px,82vh)]">
+        <Button className="absolute right-3 top-3" icon={X} size="icon" aria-label="Close setup" onClick={hide} />
+        <nav className="flex w-[min(210px,29vw)] shrink-0 flex-col gap-1 overflow-y-auto border-r border-line p-3" aria-label="Setup steps">
           {STEPS.map((s, i) => (
             <button
               key={s.title}

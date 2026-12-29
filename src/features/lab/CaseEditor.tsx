@@ -5,7 +5,7 @@ import { Input } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
 import { qError } from "../../lib/query";
 import { invoke, isTauri } from "../../lib/tauri";
-import { draft, repair, sentence, tapCounts, type CaseDocument, type CasePlan, type Recording } from "./caseDraft";
+import { boundaries, draft, repair, sentence, tapCounts, type CaseDocument, type CasePlan, type Recording } from "./caseDraft";
 import { ReplayResult, type Decision } from "./ReplayTrace";
 
 type Capture = Pick<Recording, "epoch" | "since">;
@@ -148,7 +148,7 @@ export function CaseEditor() {
   return (
     <>
       <Button icon={CircleDot} size="sm" className="w-full !justify-start" onClick={() => setOpen(true)}>Case editor</Button>
-      <Modal open={open} onClose={close} ariaLabel="Case editor" width={930} className="!max-w-[calc(100vw-3rem)]">
+      <Modal open={open} onClose={close} ariaLabel="Case editor" width={plan || recorded ? 930 : 600} className="!max-w-[calc(100vw-3rem)]">
         <div className="space-y-4 p-5 text-[13px] text-txt">
           <div className="flex items-center gap-2">
             <h2 className="mr-auto text-base font-semibold">Case editor</h2>
@@ -174,9 +174,9 @@ export function CaseEditor() {
           </div>
 
           {!plan && !recorded && (
-            <div className="rounded-lg border border-line p-5 leading-relaxed">
+            <div className="border-t border-line pt-4 leading-relaxed">
               <h3 className="mb-1 font-medium">Record a path from Screen Map</h3>
-              <p className="text-muted">Capture one test app and start mapping. Choose Record taps, use the emulator, then finish recording here before stopping the map. Only new taps with stable IDs are imported. Resolve unidentified taps before review.</p>
+              <p className="text-muted">Start mapping one app, then record taps on the emulator. Finish recording before stopping the map. Only taps with stable IDs are imported.</p>
             </div>
           )}
 
@@ -212,12 +212,20 @@ export function CaseEditor() {
               <ol className="divide-y divide-line rounded-lg border border-line bg-bg">
                 {plan.steps.map((step, index) => {
                   const tap = "tap" in step.action ? step.action.tap : "";
+                  const typed = "type" in step.action ? step.action.type : null;
                   return <li key={index} className="space-y-1 p-3">
                     <div className="flex items-center gap-2">
                       <span className="text-xs tabular-nums text-muted">{index + 1}</span>
                       <span className="flex-1 truncate" title={sentence(step)}>{sentence(step)}</span>
                       {tap && <Button icon={Pencil} size="sm" disabled={busy || changed || !!fix} onClick={() => beginFix(tap)}>Fix ID</Button>}
                     </div>
+                    {typed && /^-?\d+$/.test(typed.text) && <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
+                      <span>Try a boundary and review expected values</span>
+                      {[-1, 0, 1].map((delta, i) => <Button key={delta} size="sm" disabled={busy || changed}
+                        onClick={() => void perform(() => review(boundaries(plan, typed.into, Number(typed.text))[i]))}>
+                        {Number(typed.text) + delta}
+                      </Button>)}
+                    </div>}
                     {step.note && <p className="text-xs text-muted">{step.note}</p>}
                     {step.order && <p className="text-xs text-accent">Check POST {step.order.path} and SQLite · {step.order.id}</p>}
                     {Object.entries(step.expect ?? {}).map(([key, value]) => <p key={key} className="text-xs text-muted">Check {key} = {String(value)}</p>)}

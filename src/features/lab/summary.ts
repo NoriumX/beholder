@@ -1,9 +1,19 @@
 import type { Lab, LabMatrix, LabRow, LabRun, LabRunning, LabStep, LabTest, LabTestValue, RunContext } from "./types";
 
+export function counted(n: number, noun: string) {
+  return n + " " + noun + (n === 1 ? "" : "s");
+}
+
 export function startupBundle(context?: RunContext | null) {
   const digest = context?.activeBundle;
   return context?.appStart === "cold" && digest && digest === context.bundleAfterLaunch && /^[a-f0-9]{64}$/.test(digest)
     ? digest : null;
+}
+
+export function startupIssue(run?: LabRun | null) {
+  if (run?.attempt && !startupBundle(run.runContext)) {
+    return run.attempt.error || "Startup could not be verified. Check the emulator and repeat on a clean profile.";
+  }
 }
 
 export type RowState = "pass" | "fail" | "running" | "queued" | "never";

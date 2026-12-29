@@ -103,8 +103,8 @@ pub(super) fn audit(rows: &[&Row], start: f64) -> Vec<Finding> {
 
     for ((_, _, path), group) in &groups {
         let good: Vec<&Row> = group.iter().copied().filter(|r| !r.failed).collect();
-        let mut by_url: HashMap<u64, Vec<&Row>> = HashMap::new();
-        good.iter().filter(|r| r.method == "GET").for_each(|r| by_url.entry(r.url).or_default().push(r));
+        let mut by_url: HashMap<(usize, u64), Vec<&Row>> = HashMap::new();
+        good.iter().filter(|r| r.method == "GET").for_each(|r| by_url.entry((r.device, r.url)).or_default().push(r));
         let mut by_url: Vec<Vec<&Row>> = by_url.into_values().collect();
         by_url.sort_by_key(|same| same[0].id);
 
@@ -130,7 +130,7 @@ pub(super) fn audit(rows: &[&Row], start: f64) -> Vec<Finding> {
         for same in &by_url {
             let Some(gap) = period(same) else { continue };
             polls = true;
-            let unchanged: Vec<&Row> = same.windows(2).filter(|w| w[0].body == w[1].body).map(|w| w[1]).collect();
+            let unchanged: Vec<&Row> = same.windows(2).filter(|w| w[1].repeats(w[0])).map(|w| w[1]).collect();
             audit.add(
                 Note {
                     kind: "polling",
@@ -147,7 +147,7 @@ pub(super) fn audit(rows: &[&Row], start: f64) -> Vec<Finding> {
             let again: Vec<(&Row, bool)> = by_url
                 .iter()
                 .flat_map(|same| same.windows(2))
-                .filter(|w| w[0].body == w[1].body && w[1].wire > 0 && !together(w[0], w[1]))
+                .filter(|w| w[1].repeats(w[0]))
                 .map(|w| (w[1], w[0].max_age.is_some_and(|age| w[1].t - w[0].t < age as f64 * 1000.0)))
                 .collect();
             let bytes: u64 = again.iter().map(|(r, _)| r.wire).sum();

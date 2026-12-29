@@ -7,6 +7,20 @@ export function withIds(nodes: UiNode[], prefix = ""): TreeNode[] {
   });
 }
 
+export function unnamedControls(roots: TreeNode[]) {
+  const issues: TreeNode[] = [];
+  function visit(node: TreeNode): boolean {
+    let named = Boolean(node.text.trim() || node.contentDesc.trim());
+    for (const child of node.children) {
+      if (visit(child) && !child.clickable) named = true;
+    }
+    if (node.enabled && node.clickable && !named) issues.push(node);
+    return named;
+  }
+  roots.forEach(visit);
+  return issues;
+}
+
 export function shortClass(name: string): string {
   const at = name.lastIndexOf(".");
   return at === -1 ? name : name.slice(at + 1);

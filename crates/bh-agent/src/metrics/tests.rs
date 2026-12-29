@@ -194,6 +194,37 @@ fn screens_split_the_session_and_load_until_the_network_is_quiet() {
 }
 
 #[test]
+fn screen_batches_ahead_of_the_host_keep_the_last_visit_and_their_spacing() {
+    let mut s = Session::default();
+    s.ok("/feed", 0.0, 20);
+    let post = request("POST", "track.dev", "/batch", 4_000.0);
+    let marks = vec![(START + 1_181.0, "Home".into()), (START + 4_181.0, "Details".into())];
+    s.id += 1;
+    s.recorder.started(s.id, &post, Some("emu"), Some(marks.clone()));
+    s.answer(4_000.0, Answer { ms: 2, ..Answer::default() });
+    let report = s.report(Query::default());
+    assert_eq!(report.visits.len(), 2);
+    assert_eq!((report.visits[0].from, report.visits[1].from), (1_000.0, 4_000.0));
+    assert_eq!(report.visits[1].to, 4_002.0);
+    let details = Query { screen: Some("Details".into()), ..Query::default() };
+    assert_eq!(s.report(details).network.count, 1);
+    s.recorder.started(3, &request("POST", "track.dev", "/batch", 6_000.0), Some("emu"), Some(marks));
+    assert_eq!(s.report(Query::default()).visits.len(), 2);
+}
+
+#[test]
+fn an_instant_final_screen_is_visible_without_extending_other_requests() {
+    let mut s = Session::default();
+    s.ok("/feed", 0.0, 20);
+    s.recorder.started(2, &request("POST", "track.dev", "/batch", 2_000.0), Some("emu"),
+        Some(vec![(START + 2_000.0, "Done".into())]));
+    let report = s.report(Query::default());
+    assert_eq!(report.visits[0].from, 2_000.0);
+    assert_eq!(report.visits[0].to, 2_001.0);
+    assert_eq!(report.length_ms, 2_001.0);
+}
+
+#[test]
 fn the_app_section_follows_the_device_clock() {
     let mut s = Session::default();
     let ahead = 3_600_000.0;
@@ -514,4 +545,80 @@ fn the_view_fixture_matches_the_report() {
     let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(DEMO).unwrap()).unwrap();
     let now: serde_json::Value = serde_json::from_str(&serde_json::to_string(&report).unwrap()).unwrap();
     assert!(saved == now, "run UPDATE_FIXTURES=1 cargo test -p bh-agent the_view_fixture");
+}
+
+#[test]
+fn cache_evidence_separates_revalidation_redirects_and_repeated_bytes() {
+    let mut s = Session::default();
+    let img = || Answer {
+        mime: "image/png", body: "picture".into(), wire: Some(600_000),
+        headers: vec![Header { name: "Cache-Control".into(), value: "public, max-age=60".into() }],
+        ..Answer::default()
+    };
+    s.call("emu", "/img/a.png?v=one", 0.0, img());
+    let latest = s.call("emu", "/img/a.png?v=one", 200.0, img());
+    s.call("emu", "/img/a.png?v=two", 500.0, img());
+    s.call("elsewhere", "/img/a.png?v=one", 550.0, img());
+    s.call("emu", "/img/a.png?v=one", 800.0, Answer { status: 304, body: String::new(), ..Answer::default() });
+    s.call("emu", "/redirect", 900.0, Answer { status: 302, ..Answer::default() });
+    s.ok("/items", 1200.0, 50);
+    let n = s.report(Query::default()).network;
+    assert_eq!((n.answers.revalidated, n.answers.redirect, n.cacheable.part, n.cacheable.of), (1, 1, 4, 5));
+    let asset = n.assets.iter().find(|a| a.id == latest).unwrap();
+    assert_eq!((asset.downloads, asset.revalidated, asset.repeated_bytes, asset.max_age), (2, 1, 600_000, Some(60)));
+    assert_eq!((asset.path.as_str(), asset.mime.as_str()), ("/img/a.png","image/png"));
+    assert_eq!(n.assets.iter().filter(|a| a.policy == "missing").count(), 1);
+    assert_eq!(n.assets.iter().map(|a| a.repeated_bytes).sum::<u64>(), 600_000);
+    assert!(!serde_json::to_string(&n).unwrap().contains("?v="));
+}
+
+#[test]
+fn a_later_success_needs_the_same_device_and_url_and_a_finished_get() {
+    let mut s = Session::default();
+    let failed = || Answer { status: 503, ..Answer::default() };
+    let id = s.call("emu", "/preview?q=a", 0.0, failed());
+    s.call("second", "/preview?q=a", 250.0, Answer::default());
+    s.ok("/preview?q=b", 300.0, 30);
+    let retry = s.ok("/preview?q=a", 400.0, 30);
+    s.call("emu", "/overlap", 500.0, failed());
+    s.ok("/overlap", 550.0, 100);
+    s.call("emu", "/expired", 800.0, failed());
+    s.ok("/expired", 10_000.0, 100);
+    let n = s.report(Query::default()).network;
+    assert_eq!(n.failed, 3);
+    assert_eq!((n.failures[0].id, n.failures[0].status, n.failures[0].retry_id, n.failures[0].retry_status), (id, 503, Some(retry), Some(200)));
+    assert!(n.failures.iter().skip(1).all(|failure| failure.retry_id.is_none()));
+    let slice = s.report(Query { range: Some((0.0, 350.0)), ..Query::default() });
+    assert!(slice.network.failures[0].retry_id.is_none());
+}
+
+#[test]
+fn no_store_and_incomplete_or_overlapping_images_are_not_cache_savings() {
+    let mut s = Session::default();
+    for at in [0.0, 300.0] {
+        for (path, name, value) in [("/private", "Cache-Control", "no-store"), ("/validate", "ETag", "example")] {
+            s.call("emu", path, at, Answer { headers: vec![Header { name: name.into(), value: value.into() }], ..Answer::default() });
+        }
+        s.call("emu", "/large", at, Answer { body: "x".repeat(1_100_000), ..Answer::default() });
+    }
+    s.ok("/parallel", 0.0, 200);
+    s.ok("/parallel", 50.0, 200);
+    let assets = s.report(Query::default()).network.assets;
+    assert!(assets.iter().any(|a| a.policy == "no-store" && a.repeated_bytes == 0));
+    assert!(assets.iter().any(|a| a.policy == "validate"));
+    assert!(!assets.iter().any(|a| a.repeated_bytes != 0 && a.path != "/validate"));
+}
+
+#[test]
+fn build_labels_only_survive_a_single_known_lab_build() {
+    let mut s = Session::default();
+    s.recorder.lab_build("emu", "example", "1.0", 2);
+    s.ok("/items", 0.0, 20);
+    let build = s.report(Query::default()).build.unwrap();
+    assert_eq!((build.package.as_str(), build.version.as_str(), build.code), ("example", "1.0", 2));
+    s.recorder.lab_build("emu", "example", "2.0", 3);
+    s.ok("/items", 200.0, 20);
+    assert!(s.report(Query::default()).build.is_none());
+    s.recorder.clear();
+    assert!(s.report(Query::default()).build.is_none());
 }

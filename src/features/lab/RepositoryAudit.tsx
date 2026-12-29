@@ -207,9 +207,9 @@ export function RepositoryAudit() {
         </header>
         {lost !== null && <RetryFixture key={lost} lost={lost} />}
         {!scope && lost === null && <div className="space-y-3 rounded-lg border border-line p-4">
-          <p>Choose one client file and one service file in local Git checkouts. From Beholder, run the command with your paths and open the resulting JSON.</p>
-          <code className="block break-all rounded-lg bg-bg p-3">node scripts/lab-pilot/audit.mjs client.ts service.ts review.json</code>
-          <p className="text-muted">The scanner reads the two selected files. No repository code runs. Only relative file names, revisions, change flags and candidate line numbers enter the review.</p>
+          <p>Run from Beholder with your local client and service paths, then open the JSON.</p>
+          <code className="block select-text break-all rounded-lg bg-surface-2 p-3 text-[12px]">node scripts/lab-pilot/audit.mjs client.ts service.ts review.json</code>
+          <p className="text-muted">Read-only scan. The report contains relative paths, revisions, change flags and line numbers.</p>
         </div>}
         {error && <p role="alert" className="text-danger">{error}</p>}
         {scope && <Review scope={scope} />}

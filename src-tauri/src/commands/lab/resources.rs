@@ -4,6 +4,17 @@ use serde_json::{json, Value};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
+pub(super) fn late_percent(output: &str) -> Option<f64> {
+    for field in ["Total frames rendered", "Janky frames"] {
+        if output.lines().filter(|line| line.split_once(':').is_some_and(|(name, _)| name.trim() == field)).count() != 1 {
+            return None;
+        }
+    }
+    let frames = bh_agent::metrics::device::parse_frames(output.lines())?;
+    (frames.total >= 30 && frames.late <= frames.total)
+        .then(|| frames.late as f64 * 100.0 / frames.total as f64)
+}
+
 struct Sample {
     at: u64,
     process: (u32, u64),
@@ -26,6 +37,11 @@ fn parse(at: u64, output: &str) -> Option<Sample> {
         cpu_ms: ticks as f64 * 1000.0 / f64::from(hz),
         rss_bytes: number(21)?.checked_mul(page).filter(|n| *n > 0)?,
     })
+}
+
+pub(super) fn process_sample(output:&str)->Option<((u32,u64),u64)>{
+    let sample=parse(now_ms(),output)?;
+    Some((sample.process,sample.rss_bytes))
 }
 
 fn summarize(samples: impl Iterator<Item = Sample>, report: &Value) -> Option<Value> {
@@ -95,6 +111,14 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requires_enough_frames_and_a_late_count() {
+        assert_eq!(late_percent("Total frames rendered: 40\nJanky frames: 2"), Some(5.0));
+        assert_eq!(late_percent("Total frames rendered: 29\nJanky frames: 0"), None);
+        assert_eq!(late_percent("Total frames rendered: 40"), None);
+        assert_eq!(late_percent("Total frames rendered: 40\nTotal frames rendered: 40\nJanky frames: 2"), None);
+    }
 
     #[test]
     fn uses_device_units_and_only_counts_intervals_inside_one_process_and_run() {

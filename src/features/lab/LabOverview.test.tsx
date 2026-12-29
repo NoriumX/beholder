@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
+import type { Inventory } from "./androidPlan";
 import type { CatalogModule } from "./catalog";
 import type { OverviewState } from "./LabOverview";
 import { coverage } from "./coverage";
@@ -17,9 +18,11 @@ const module: CatalogModule = {
   scenarios: [{ id: "small", feature: "Prices", name: "Small cart", mode: "inspect", actions: ["total"], requires: "Ready", values: { price: "50" } }],
 };
 
-function overview(catalog: Lab["catalog"] = [], state: OverviewState = {}) {
+function overview(catalog: Lab["catalog"] = [], state: OverviewState = {}, inventory?: Inventory) {
   const lab: Lab = { dir: "lab", running: null, matrices: [], tests: [], problems: [], catalog };
-  return renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
+  const client = new QueryClient();
+  if (inventory) client.setQueryData(["lab", "requirements", lab.dir], inventory);
+  return renderToStaticMarkup(<QueryClientProvider client={client}>
     <LabOverview lab={lab} serial={null} open={vi.fn()} view={vi.fn()} library={vi.fn()} setup={vi.fn()} createModule={vi.fn()}
       state={state} update={vi.fn()} proposals={[]} proposalError={false} />
   </QueryClientProvider>);
@@ -87,6 +90,34 @@ it("restores the search and verdict filter when returning from a result", () => 
   expect(html).toContain('value="Small"');
   expect(html).toMatch(/aria-pressed="true"[^>]*>Needs review/);
   expect(html).toContain("No matching scenarios");
+});
+
+it("opens a source module first and separates detected faults from clean results", () => {
+  const fault = { ...module, name: "Cart · aaaaaa", file: "catalog/plan-one.toml", scenarios: [{ ...module.scenarios[0], last: {
+    startedAt: 1, durationMs: 22, passed: 1, failed: 1, skipped: 0, errored: 0, ok: false,
+    businessChecks: [{ layer: "Queue", status: "failed", label: "Enqueued", observed: "1", expected: "0" }],
+  } }] } satisfies CatalogModule;
+  const inventory: Inventory = {
+    revision: "a", requirements: [{ id: "one", title: "Detect duplicate", cases: [], priority: "normal", probe: true,
+      expected: "Queue", generate: { from: module.file + "#small" } }],
+    proposals: { one: { file: fault.file, revision: "a", scenario: "small" } },
+  };
+  const modules = [fault, module];
+  const start = overview(modules, {}, inventory);
+  expect(start).toMatch(/selected=""[^>]*>Cart<\/option>/);
+  expect(start).not.toContain("aaaaaa");
+  const all = overview(modules, { page: "results" }, inventory);
+  expect(all).toMatch(/Fault probes<span>1/);
+  expect(all).not.toMatch(/Needs review<span>1|>Failed<|aaaaaa/);
+  const view = () => overview(modules, { page: "results", results: { filter: "probes", query: "duplicate" } }, inventory);
+  expect(view()).toContain("Fault detected");
+  expect(view()).toContain("1/1 detected");
+  expect(view()).toContain("Detect duplicate");
+  inventory.requirements[0].expected = "HTTP";
+  expect(view()).toMatch(/<mark[^>]*>Wrong layer<\/mark>/);
+  inventory.buildChanges = [fault.file + "#small"];
+  expect(view()).not.toContain("Fault detected");
+  expect(view()).toContain("Needs rerun");
 });
 
 it("loads a template as an editable local copy, never an agent approval", () => {

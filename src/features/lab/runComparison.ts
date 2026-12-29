@@ -174,8 +174,18 @@ function escape(value: string) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-export function renderReview(report: Awaited<ReturnType<typeof compareRuns>>, threshold = 0) {
+export function visualVerdict(report: Awaited<ReturnType<typeof compareRuns>>, threshold: number) {
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) throw new Error("Invalid pixel threshold.");
+  const steps = report.steps.filter((s) => s.visual !== "Both skipped");
+  const exact = steps.flatMap(s => s.fields).filter(f => f.expected !== undefined);
+  if (report.decisions[1].verdict === "fail" || exact.some(f => f.next !== undefined && f.next !== f.expected)) return "fail";
+  if (steps.some((s) => s.difference !== null && s.difference > threshold)) return "fail";
+  if (report.decisions[1].verdict !== "pass" || exact.some(f => f.next === undefined)) return "inconclusive";
+  return steps.length && steps.every((s) => s.difference !== null) ? "pass" : "inconclusive";
+}
+
+export function renderReview(report: Awaited<ReturnType<typeof compareRuns>>, threshold = 0) {
+  const visualStatus = visualVerdict(report, threshold);
   const { name, builds, decisions, masks, steps } = report;
   const first = steps.findIndex((s) => s.changed || (s.difference ?? 0) > threshold);
   const title = first < 0 ? "No aligned step differences" : "First difference · Step " + (first + 1);
@@ -191,8 +201,10 @@ export function renderReview(report: Awaited<ReturnType<typeof compareRuns>>, th
     }).join("");
     const rows = [...step.fields].sort((a, b) => Number(b.base !== b.next) - Number(a.base !== a.next)).map((f) =>
       `<tr class="${f.base !== f.next ? "change" : ""}"><th>${escape(f.key)}</th><td>${escape(display(f.base))}</td><td>${escape(display(f.next))}</td><td>${f.expected === undefined ? "—" : escape(display(f.expected))}</td></tr>`).join("");
-    const visual = step.difference === null ? step.visual : step.difference === 0 ? "Same pixels"
+    const pixels = step.difference === null ? step.visual : step.difference === 0 ? "Same pixels"
       : `${step.difference.toPrecision(3)}% changed · ${step.difference > threshold ? "Above threshold" : "Within threshold"}`;
+    const visual = step.fields.some(f => f.expected !== undefined && f.next !== undefined && f.next !== f.expected)
+      ? `Expected field mismatch · ${pixels}` : pixels;
     return `<details ${i === Math.max(first,0) ? "open" : ""}><summary>Step ${i+1} · ${escape(step.name)} <small>${visual}</small></summary>
       <div class="pair">${cards}</div>
       <table><thead><tr><th>Field</th><th>Reference</th><th>Candidate</th><th>Expected</th></tr></thead><tbody>${rows}</tbody></table></details>`;
@@ -216,6 +228,6 @@ table{border-collapse:collapse;text-align:left;table-layout:fixed;width:100%;fon
 </style>
 <header><strong>BEHOLDER · OFFLINE REVIEW / V1</strong>${title}</header>
 <h1>${escape(name)}</h1><p>${escape(decisions[1].reason)}${decisions[1].step ? " · Step " + decisions[1].step : ""} · ${decisions[1].confirmed} inputs confirmed · ${decisions[1].skipped} skipped</p>
-<small>After each input · ${masked ? "Masked regions " + masked : "No masks"} · Pixel threshold ${threshold}% · Visual changes require review and do not affect the verdict.</small>
+<small>After each input · ${masked ? "Masked regions " + masked : "No masks"} · Pixel threshold ${threshold}% · Visual verdict · ${visualStatus}. Expected fields must match exactly and replay must pass.</small>
 ${sections}<footer>Local copy · Outside remote revocation. Missing evidence is unknown. Build and fixture labels come from the selected files.</footer></html>`;
 }

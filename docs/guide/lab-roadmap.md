@@ -6,9 +6,24 @@ The goal is to request a business behavior, inspect the plan that would exercise
 
 See the [Lab validation record](./lab-validation.md) for screenshots, measurements and the remaining M3 checks.
 
+### Implementation and acceptance plan
+
+Write the code tests for every phase first. Implement the phases in order, then run the combined integration and manual checks. Keep the existing [draft scheduler](./lab-catalog.md#schedule-two-clean-drafts) and its exploratory runs available.
+
+| Phase | Deliverable | Acceptance check |
+| --- | --- | --- |
+| 1. Isolation | Preserve suite protections across the picker, queue and agent assignments. Use pinned local services for clean installs. | A conflicting selection stops before boot. Missing routes or changed revisions block the run. |
+| 2. Verified regression | Run one approved path twice on two disposable Android profiles, from cold launch through test sign-in and sync to preview. | Four unique attempts, matching startup bundle and app build, overlapping drivers in both rounds, six evidence layers and zero writes. |
+| 3. Automation | Use the same verdict in Lab and CI. Keep reports free of raw device data. | A missing observation blocks success. A duplicate fails. A passing report identifies both rounds without exporting device or build identifiers. |
+| 4. Failure and performance checks | Verify JSON fields and persisted values, inject delayed or lost responses, and enforce optional resource budgets. | Seed one fault at a time and check that the expected layer catches it. |
+| 5. Authoring and review | Reuse recordings, link cases to requirements, review edge cases, compare pixels and audit accessible labels. | A changed or untested requirement stays visible. A missing screenshot cannot pass visual verification. |
+| 6. Device coverage | Run portable UI cases on Android and iOS using local or explicitly configured hosted devices. | Report platform coverage separately from Android business evidence. |
+
+For the final exercise, first verify a supported test issuer, client and callback, the startup receipt, six local services and disposable data. Use a known-good case and controls for service drift, duplicate writes, missing evidence and cancellation. Repeat from the same baseline without manual fixes. Check the UI, machine reports and independent service counters together. Verify cleanup after both success and interruption. Keep submission disabled. Test simulated delivery separately.
+
 The [action catalog](./lab-catalog.md) supports authoring, compilation, grouped checks on a prepared Android screen and navigation with local service checks.
 
-**Phase 2 is complete for the local pilot.** Lab reads connected route files directly or uses external discovery. It verifies the environment, route file, service targets and health. A dedicated local stack publishes three business services and three local adapters for visits, customers and configuration. The proxy restricts fixture runs to local reads and checks protected paths even for routed requests. The pilot uses a prepared device draft to revisit planning, all three guided selling stages, product search, cart and payment. The final control is inspection-only.
+**The earlier local pilot completed its service setup.** Lab reads connected route files directly or uses external discovery. It verifies the environment, route file, service targets and health. A dedicated local stack publishes three business services and three local adapters for visits, customers and configuration. The proxy restricts fixture runs to local reads and checks protected paths even for routed requests. The pilot uses a prepared device draft to revisit planning, all three guided selling stages, product search, cart and payment. The final control is inspection-only.
 
 **Phase 3 is in progress.** The stack provisions two synthetic stores on an empty SQL database and verifies priced and empty catalog results. Lab starts a disposable Android profile with the Beholder launcher, checks certificate trust and capture, and installs a pinned APK. The pilot requires Google Play services and a synthetic location. The fixture and module must agree on each local POST lookup. Local probes cover visit plans, customer details, delivery dates, product batches and the order entry event stream.
 
@@ -338,4 +353,4 @@ Expand into eligibility, promotions, rounding, returnables, credit, connectivity
 
 ## Handoff
 
-Start with the Lab guide, the configured private catalog and the latest run reports. Check the current branch and workspace before editing. Trace the pending upload through its local prerequisites and check for a successful intercepted submission. Keep business APIs isolated and preserve zero posting and outbox counts. Repeat the business draft flow twice from fresh baselines. Use the [synthetic pilot](#verified-draft-transitions) as the procedure and verify the business fixture independently. A session transcript is optional.
+Use [release verification](./lab-verification.md) to run the same preview on two disposable profiles and compare the evidence with CI. Keep the final control inspection-only. Treat synthetic checks as separate evidence until the full test build completes both rounds. Run any delivery simulation independently with an isolated receiver.

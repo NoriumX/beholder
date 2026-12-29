@@ -96,7 +96,14 @@ async fn tool_call(name: &str, args: &Value) -> Result<String, String> {
     if let Some(spec) = beholder_mcp::tool(name) {
         spec.validate(args)?;
         if spec.action.is_some() {
-            return api_post(&format!("/tools/{name}"), args).await.map(|v| v.to_string());
+            let mut result = api_post(&format!("/tools/{name}"), args).await?;
+            if name == "beholder_capabilities" && result.is_object() {
+                result["sidecar_version"] = json!(beholder_mcp::VERSION);
+                if result["bridge_version"] != beholder_mcp::VERSION {
+                    result["compatibility_warning"] = json!("Bridge and MCP versions differ. Use the MCP command in this Beholder installation and reconnect.");
+                }
+            }
+            return Ok(result.to_string());
         }
     }
     let id = args.get("id").and_then(Value::as_i64).unwrap_or(0);
@@ -223,7 +230,10 @@ fn discovery_path() -> std::path::PathBuf {
 
 fn read_discovery() -> Result<(u16, String), String> {
     let path = discovery_path();
-    let raw = std::fs::read_to_string(&path).map_err(|_| "Beholder is not running. Start Beholder and retry.".to_string())?;
+    let raw = std::fs::read_to_string(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "Beholder bridge not found. Open Beholder and check Agent Bridge in the same user profile.",
+        _ => "Cannot read Beholder bridge discovery. Check local file access.",
+    })?;
     let v: Value = serde_json::from_str(&raw).map_err(|_| "invalid Beholder discovery file".to_string())?;
     Ok((
         v.get("port").and_then(Value::as_u64).ok_or("invalid Beholder discovery file")? as u16,
@@ -433,7 +443,7 @@ mod tests {
             let tool = beholder_mcp::tool("beholder_lab_propose_repair").unwrap();
             assert!(tool.validate(&json!({"caseId":"case","target":"custom"})).is_err());
             assert!(tool.validate(&json!({"caseId":"case","values":{}})).is_err());
-            for name in ["beholder_lab", "beholder_requests", "beholder_lab_run", "beholder_db_query", "beholder_locate"] {
+            for name in ["beholder_lab", "beholder_requests", "beholder_lab_run", "beholder_db_query", "beholder_locate", "beholder_assets", "beholder_save_snapshot", "beholder_compare"] {
                 assert!(!listed(name));
                 let call = respond(profile, "tools/call", Some(json!({"name":name}))).await.unwrap();
                 assert_eq!(call["isError"], true);
@@ -523,6 +533,13 @@ mod tests {
             "beholder_to_curl",
             "beholder_locate",
             "beholder_metrics",
+            "beholder_insights",
+            "beholder_assets",
+            "beholder_session_map",
+            "beholder_compare",
+            "beholder_save_snapshot",
+            "beholder_set_baseline",
+            "beholder_delete_snapshot",
             "beholder_snapshots",
             "beholder_snapshot",
             "beholder_db_query",

@@ -28,8 +28,12 @@ export interface CatalogScenario {
   mode: "inspect" | "navigate";
   expect?: {
     within_ms?: number | null;
-    sqlite?: { database: string; table: string; before: number | "missing"; after: number } | null;
-    requests?: { method: string; path: string; status: number; count: number }[];
+    label_checks?: string[];
+    max_cpu_percent?: number;
+    max_rss_bytes?: number;
+    max_late_percent?: number;
+    sqlite?: { database: string; table: string; before: number | "missing"; after: number; column?: string; equals?: string; matches?: number } | null;
+    requests?: { method: string; path: string; status: number; count: number; timeout_ms?: number; retry_status?: number; request_json?: Record<string, unknown>; response_json?: Record<string, unknown> }[];
     screens?: string[];
   };
   last?: LabRun | null;
@@ -61,6 +65,7 @@ export interface CatalogModule {
   version_name?: string;
   fresh_install?: {
     avd: string;
+    exercise?: "resume" | "rotate" | "restart" | "denied" | "granted";
     apk: string;
     version_code: number;
     grant?: string[];

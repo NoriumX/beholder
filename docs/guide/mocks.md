@@ -70,7 +70,8 @@ Agents manage the same mocks through the [agent bridge](./agent-bridge.md) once 
 | `status` | Optional, 200 to 599. Default 200 |
 | `body` | The JSON object to answer with, at most 1 MiB |
 | `lost` | Optional. `true` drops the connection instead of answering |
-| `then` | Optional. Up to 20 answers for the requests after the first one, each with its own `status`, `body` and `lost`. The last one repeats |
+| `delay_ms` | Optional delay before a reply or connection loss from 0 to 60000 ms. Each response has its own delay. |
+| `then` | Optional. Up to 20 answers for the requests after the first one, each with its own `status`, `body`, `delay_ms` and `lost`. The last one repeats |
 | `devices` | Optional. Up to 50 emulator names or serials. Without it the mock answers every device |
 | `group` | Optional. The group that holds the mock in the app, at most 128 characters |
 | `enabled` | Optional. `false` saves the mock turned off. Default `true` |

@@ -70,9 +70,12 @@ fn expand(dir: &Path, tests: &[String]) -> Result<Vec<String>, String> {
     (!scenarios.is_empty()).then_some(scenarios).ok_or("These tests are empty. Add a test first.".into())
 }
 
-fn plan_column(dir: &Path, scenarios: &[String], column: &Column, serial: Option<String>) -> Result<Plan, String> {
+fn plan_column(dir: &Path, tests: &[String], column: &Column, serial: Option<String>) -> Result<Plan, String> {
+    for suite in tests.iter().filter(|file| file.starts_with("suites/")) {
+        protect_suite(dir, suite, Some(&column.environment), None, false)?;
+    }
     plan_run(dir, RunRequest {
-        matrices: Some(scenarios.to_vec()),
+        matrices: Some(expand(dir, tests)?),
         serial,
         environment: Some(column.environment.clone()),
         profile: Some(column.profile.clone()),
@@ -118,7 +121,7 @@ fn finish_each(store: &AgentStore, threads: Vec<std::thread::JoinHandle<()>>, ra
     });
 }
 
-fn work(app: &tauri::AppHandle, store: &Arc<AgentStore>, dir: &Path, scenarios: &[String], mut waiting: Vec<Waiting>) -> Result<(), String> {
+fn work(app: &tauri::AppHandle, store: &Arc<AgentStore>, dir: &Path, tests: &[String], mut waiting: Vec<Waiting>) -> Result<(), String> {
     let state = app.try_state::<AppState>().ok_or("app state is not ready")?;
     let runner = tauri::async_runtime::block_on(state.get_runner()).map_err(|e| e.to_string())?;
     while !waiting.is_empty() && !store.lab_queue_stopped() {
@@ -140,7 +143,7 @@ fn work(app: &tauri::AppHandle, store: &Arc<AgentStore>, dir: &Path, scenarios: 
             if store.lab_queue_stopped() {
                 return Ok(());
             }
-            match serial.and_then(|serial| Ok((plan_column(dir, scenarios, &item.column, Some(serial.clone()))?, serial))) {
+            match serial.and_then(|serial| Ok((plan_column(dir, tests, &item.column, Some(serial.clone()))?, serial))) {
                 Ok((mut plan, serial)) => {
                     plan.base.avd = None;
                     mark(store, index, json!({ "state": "running", "serial": serial, "total": plan.jobs.len() }));
@@ -179,11 +182,10 @@ pub async fn lab_run_columns(
     if columns.is_empty() {
         return Err("Choose at least one environment and one profile.".into());
     }
-    let scenarios = expand(&dir, &tests)?;
     let mut waiting = Vec::new();
     let mut listed = Vec::new();
     for (index, column) in columns.into_iter().enumerate() {
-        let plan = plan_column(&dir, &scenarios, &column, None)?;
+        let plan = plan_column(&dir, &tests, &column, None)?;
         if plan.running["exclusive"] == true {
             return Err("These tests need the whole app to themselves. Run them from the Library.".into());
         }
@@ -196,7 +198,7 @@ pub async fn lab_run_columns(
     }
     store.start_lab_queue(json!({ "startedAt": now_ms(), "tests": tests, "columns": listed }))?;
     std::thread::spawn(move || {
-        let outcome = guarded(|| work(&app, &store, &dir, &scenarios, waiting));
+        let outcome = guarded(|| work(&app, &store, &dir, &tests, waiting));
         store.update_lab_queue(|queue| {
             queue["done"] = json!(true);
             queue["endedAt"] = json!(now_ms());
@@ -284,6 +286,21 @@ mod tests {
             assert_eq!(early, ["running", "done"]);
         });
         assert_eq!(states(), ["done", "done"]);
+    }
+
+    #[test]
+    fn queued_suites_keep_local_only_before_expansion() {
+        let dir = super::super::tests::suite_dir("queue-local", "tests: [a]\n");
+        for folder in ["suites", "environments"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        std::fs::write(dir.join("suites/sample.toml"), "scenarios=['.argent/e2e/app/flow']\nenvironment='local'").unwrap();
+        std::fs::write(dir.join("environments/local.toml"), "app='dev.sample'\n[guard]\nlocal_only=true").unwrap();
+        let files = ["suites/sample.toml".into()];
+        let plan = |name: &str| plan_column(&dir, &files, &Column { environment: name.into(), ..Default::default() }, None);
+        assert!(plan("local").unwrap().base.guard.local_only);
+        assert!(plan("").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

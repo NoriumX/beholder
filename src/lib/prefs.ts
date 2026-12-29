@@ -150,7 +150,8 @@ export function saveSqlHistory(history: string[]) {
   localStorage.setItem("beholder.dbSqlHistory", JSON.stringify(history));
 }
 
-export function loadMetricSnapshots(): MetricSnapshot[] {
+export function loadMetricSnapshots(strict = false): MetricSnapshot[] {
+  if (strict) return parseSnapshots(localStorage.getItem("beholder.metricSnapshots"), true);
   try {
     return parseSnapshots(localStorage.getItem("beholder.metricSnapshots"));
   } catch {

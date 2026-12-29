@@ -7,8 +7,9 @@ pub fn metrics_report(
     device: Option<String>,
     screen: Option<String>,
     range: Option<(f64, f64)>,
+    last_ms: Option<f64>,
 ) -> Result<bh_agent::metrics::Report, String> {
-    agent.store.metrics(&bh_agent::metrics::Query { device, screen, range, last_ms: None, series: true })
+    agent.store.metrics(&bh_agent::metrics::Query { device, screen, range, last_ms, series: true })
 }
 
 #[tauri::command]

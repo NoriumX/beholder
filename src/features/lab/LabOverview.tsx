@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
   ArrowLeft, ArrowUpRight, Bot, Boxes, ChevronRight, CircleCheck, CopyPlus,
@@ -18,6 +18,9 @@ import { useLabSession } from "./setupStore";
 import { ReplayTrace } from "./ReplayTrace";
 import { ServiceStatus } from "./CatalogPanel";
 import { LabResults, Verdict, type ResultFilters } from "./LabResults";
+import { approvedVariants, displayCases } from "./androidPlan";
+import { useLabInventory } from "./useLabInventory";
+import { probeResults } from "./ReleaseReport";
 import { useLabHistory } from "./CoveragePanel";
 import { catalogPath, type CatalogModule } from "./catalog";
 import { coverage, type Destination } from "./coverage";
@@ -111,17 +114,22 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
   const patch = (next: OverviewState) => update({ ...state, ...next });
   const show = (panel: LabPanel) => !hidden.includes(panel);
   const history = useLabHistory(lab);
-  const modules = lab.catalog ?? [];
+  const inventory = useLabInventory(lab.dir, !!lab.catalog?.length);
+  const variants = approvedVariants(lab.catalog ?? [], inventory.data);
+  const modules = [...(lab.catalog ?? [])].sort((a, b) => Number(variants.has(a.file)) - Number(variants.has(b.file)));
   const module = modules.find((m) => m.file === state.file) ?? modules[0];
   const scenario = module?.scenarios.find((s) => s.id === state.scenario) ?? module?.scenarios[0];
-  const cases = useMemo(() => coverage(lab, history.data ?? [])
-    .sort((a, b) => (b.last?.startedAt ?? 0) - (a.last?.startedAt ?? 0)), [lab, history.data]);
-  const saved = cases.filter((item) => item.target.kind === "catalog" && item.target.id === module?.file);
+  const cases = displayCases(lab, coverage(lab, history.data ?? []), inventory.data);
+  const probes = probeResults(lab, cases, inventory.data);
+  const results = cases.map((item) => ({ ...item, probe: item.target.kind === "catalog" ? probes.get(item.scenario + "#" + item.row) : undefined }))
+    .sort((a, b) => (b.last?.startedAt ?? 0) - (a.last?.startedAt ?? 0));
+  const saved = results.filter((item) => item.target.kind === "catalog" && item.target.id === module?.file);
+  const untested = saved.filter((item) => item.state === "untested").length;
   const actions = scenario && catalogPath(module, scenario.actions);
   const busy = proposalBusy(lab);
   const picker = module && <div className="lab-picker"><span>Module</span>
     <Select aria-label="Module" value={module.file} onChange={(e) => patch({ file: e.target.value, scenario: "" })}>
-      {modules.map((m) => <option key={m.file} value={m.file}>{m.name}</option>)}
+      {modules.map((m) => <option key={m.file} value={m.file}>{variants.get(m.file)?.title ?? m.name}</option>)}
     </Select>
   </div>;
   const setupPanel = <RunSetup key={module?.file + "/" + module?.revision} module={module} serial={serial} setup={setup} busy={busy} />;
@@ -132,7 +140,7 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
         {proposals.map(({ id, draft }) => <option key={id} value={id}>{draft.name}</option>)}
       </Select>
       <p className="mt-2 truncate text-muted">{modules.find((m) => m.file === pending.draft.file)?.name ?? "Catalog missing"}</p>
-    </> : <p className="text-muted">Ask your agent to propose tests through Beholder MCP. Review each proposal here before saving.</p>}
+    </> : <p className="text-muted">No pending Beholder MCP proposals.</p>}
     {pending && <Button className="mt-3" variant="primary" icon={ArrowUpRight} onClick={() => open({ kind: "proposal", id: pending.id })}>Review proposal</Button>}
   </section>;
   const empty = <section className="lab-compose">
@@ -161,12 +169,14 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
     <div className="lab-content">
       {lab.problems?.map(({ file, error }, i) => <p role="alert" key={i} className="mb-2 break-all text-warn">{file} · {error}</p>)}
       {history.isError && <p role="status" className="mb-2 text-warn">Timing history unavailable. Showing latest case results.</p>}
-      {page === "results" ? <LabResults cases={cases} open={open} selection={state.results}
+      {page !== "canvas" && inventory.isLoading ? <p role="status">Reading catalog…</p>
+        : page !== "canvas" && inventory.error ? <p role="alert">Could not classify fault probes. {String(inventory.error)}</p>
+        : page === "results" ? <LabResults cases={results} open={open} selection={state.results}
         change={(results) => patch({ results })} /> : page === "canvas" ? <>
         <div className="lab-heading">
-          <div><h2>Scenario canvas</h2><p>Select a step to see what Lab will check.</p></div>
+          <h2>Scenario canvas</h2>
           <div className="lab-pickers flex flex-wrap items-center gap-3">{picker}
-            {scenario && <div className="lab-picker"><span>Scenario</span>
+            {scenario && module.scenarios.length > 1 && <div className="lab-picker"><span>Scenario</span>
               <Select aria-label="Scenario" value={scenario.id} onChange={(e) => patch({ file: module.file, scenario: e.target.value })}>
                 {module.scenarios.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </Select>
@@ -216,7 +226,7 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
             {module?.actions.length && saved.length ? <div className="lab-heading">
               <div>
                 <h2>{show("scenarios") ? "Saved scenarios" : "Scenarios"}</h2>
-                <p>{saved.length} {saved.length === 1 ? "scenario" : "scenarios"} · {saved.filter((s) => s.state === "untested").length} not run</p>
+                {untested > 0 && <p>{untested} not run</p>}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button icon={Waypoints} onClick={() => setDiscover(true)}>Discover scenarios</Button>
@@ -228,10 +238,10 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
                 {saved.map((item) => <button type="button" key={item.id} className="lab-saved focus-ring py-3 text-left hover:bg-surface-2"
                   aria-label={"View " + item.name + " on canvas"} onClick={() => patch({ page: "canvas", file: module.file, scenario: item.row })}>
                   <span className="min-w-0 flex-1">
-                    <strong className="block truncate font-medium">{item.name}</strong>
+                    <strong className="block break-words font-medium">{item.name}</strong>
                     <span className="block truncate text-[12px] text-muted">{module.scenarios.find((s) => s.id === item.row)?.requires}</span>
                   </span>
-                  <Verdict state={item.state} />
+                  <Verdict state={item.state} probe={item.probe} />
                   <span className="flex items-center gap-1 text-[12px] font-medium text-accent">View steps <ChevronRight size={14} /></span>
                 </button>)}
               </div>
@@ -253,10 +263,10 @@ export function LabOverview({ lab, serial, proposals, proposalError, state, upda
             {show("agent") && !pending && agent}
             {show("tools") && <section>
               <h3><Wrench size={16} />Practice</h3>
-              {isTauri && <p className="mb-2 text-muted">Try a recording without a device.</p>}
-              <ReplayTrace />
-              <p className="mb-2 mt-4 text-muted">Test sign-in and a payment preview on two private emulators.</p>
-              <PreviewButton sidebar />
+              <div className="grid gap-1 [&>button]:shadow-none">
+                <ReplayTrace />
+                <PreviewButton sidebar />
+              </div>
             </section>}
           </aside>
         </div>

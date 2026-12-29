@@ -1,4 +1,6 @@
 mod audit;
+mod evidence;
+pub use evidence::{Asset, Failure};
 pub mod device;
 mod report;
 #[cfg(test)]
@@ -89,7 +91,9 @@ struct Row {
     host: String,
     path: String,
     url: u64,
-    body: u64,
+    body: Option<u64>,
+    mime: String,
+    policy: &'static str,
     wire: u64,
     decoded: u64,
     up: u64,
@@ -100,6 +104,13 @@ struct Row {
 }
 
 impl Row {
+    fn repeats(&self, previous: &Self) -> bool {
+        self.status == 200 && previous.status == 200 && self.wire > 0
+            && previous.end.is_some_and(|end| end <= self.t)
+            && previous.policy != "no-store" && self.policy != "no-store"
+            && self.body.is_some() && self.body == previous.body
+    }
+
     fn endpoint(&self) -> (&str, &str, &str) {
         (&self.method, &self.host, &self.path)
     }
@@ -108,6 +119,7 @@ impl Row {
 #[derive(Debug, Clone)]
 struct Mark {
     device: usize,
+    batch_lead: f64,
     clock: usize,
     at: f64,
     name: String,
@@ -149,6 +161,7 @@ impl Clock {
 
 #[derive(Debug, Default)]
 struct Device {
+    build: Option<Build>,
     name: String,
     serial: String,
     totals: SessionTotals,
@@ -161,6 +174,7 @@ struct Device {
 pub struct Recorder {
     devices: Vec<Device>,
     names: HashMap<String, String>,
+    builds: HashMap<String, Build>,
     rows: VecDeque<Row>,
     marks: Vec<Mark>,
     samples: VecDeque<Sample>,
@@ -230,10 +244,15 @@ impl Recorder {
 
     pub fn name_device(&mut self, serial: &str, name: &str) {
         self.names.insert(serial.to_string(), name.to_string());
+        self.builds.remove(serial);
+    }
+
+    pub fn lab_build(&mut self, serial: &str, package: &str, version: &str, code: u32) {
+        self.builds.insert(serial.into(), Build { package: package.into(), version: version.into(), code });
     }
 
     pub fn clear(&mut self) {
-        *self = Recorder { names: std::mem::take(&mut self.names), ..Default::default() };
+        *self = Recorder { names: std::mem::take(&mut self.names), builds: std::mem::take(&mut self.builds), ..Default::default() };
     }
 
     pub fn totals(&self) -> SessionTotals {
@@ -244,6 +263,13 @@ impl Recorder {
 
     pub fn started(&mut self, id: u64, request: &HttpRequest, serial: Option<&str>, signals: Option<Vec<(f64, String)>>) {
         let device = self.device(serial.unwrap_or_default());
+        let build = self.builds.get(serial.unwrap_or_default());
+        let d = &mut self.devices[device];
+        if d.totals.count == 0 {
+            d.build = build.cloned();
+        } else if d.build.as_ref() != build {
+            d.build = None;
+        }
         let up = request.body.as_ref().map_or(0, |b| b.size as u64);
         self.devices[device].totals.count += 1;
         self.devices[device].totals.bytes_out += up;
@@ -261,7 +287,9 @@ impl Recorder {
             host: request.host.clone(),
             path: fold_path(&request.path),
             url: hash((&request.method, &request.url)),
-            body: 0,
+            body: None,
+            mime: String::new(),
+            policy: "missing",
             wire: 0,
             decoded: 0,
             up,
@@ -274,9 +302,11 @@ impl Recorder {
             self.rows.pop_front();
         }
         let clock = self.devices[device].clock.current();
-        for (at, name) in signals.unwrap_or_default() {
+        let signals = signals.unwrap_or_default();
+        let batch_lead = signals.iter().map(|(at, _)| at - request.started_at).fold(f64::NEG_INFINITY, f64::max);
+        for (at, name) in signals {
             if !self.marks.iter().rev().any(|m| m.device == device && m.at == at && m.name == name) {
-                self.marks.push(Mark { device, clock, at, name });
+                self.marks.push(Mark { device, clock, at, name, batch_lead });
             }
         }
         if self.marks.len() > MAX_MARKS {
@@ -304,11 +334,13 @@ impl Recorder {
         row.failed = failed;
         row.wire = wire;
         row.decoded = body.map_or(0, |b| b.size as u64);
-        row.body = body.map_or(0, body_hash);
+        row.body = body.filter(|b| !b.truncated && (!b.is_binary || b.data_b64.is_some())).map(body_hash);
+        row.mime = mime.split(';').next().unwrap_or_default().trim().chars().take(96).collect::<String>().to_ascii_lowercase();
         row.kind = Kind::of(mime);
         row.compressed = header(&response.headers, "content-encoding")
             .is_some_and(|v| !v.trim().is_empty() && !v.trim().eq_ignore_ascii_case("identity"));
         row.max_age = max_age(&response.headers);
+        row.policy = evidence::cache_policy(&response.headers, row.max_age);
     }
 
     pub fn failed(&mut self, id: u64, at: f64) {
