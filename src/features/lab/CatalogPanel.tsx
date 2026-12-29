@@ -17,12 +17,15 @@ import { useTraffic } from "../../store/traffic";
 import { useConnect } from "../routes/connectStore";
 import { NewAction, NewScenario } from "./CatalogEditors";
 import { RecordedAction } from "./RecordedAction";
+import { RunStatus as ProbeStatus } from "./LabPieces";
 import { BusinessChecks } from "./BusinessCanvas";
 import { isRunActive, seconds } from "./summary";
 import { checkedIds, compareMap, inspectionGroups, isNamedVisit, type CatalogAction, type CatalogModule, type CatalogScenario } from "./catalog";
 import type { LabRun, LabRunning } from "./types";
 
 interface Props {
+  title?: string;
+  probes?: Map<string, string>;
   initialScenario?: string;
   module: CatalogModule;
   serial: string | null;
@@ -116,9 +119,10 @@ function MapComparison({ ids, app }: { ids: string[]; app: string }) {
   );
 }
 
-function Scenario({ module, serial, selected, runs, renderResult }: Pick<Props, "module" | "serial" | "runs" | "renderResult"> & { selected: CatalogScenario }) {
+function Scenario({ module, serial, selected, runs, renderResult, probes: outcomes }: Pick<Props, "probes" | "module" | "serial" | "runs" | "renderResult"> & { selected: CatalogScenario }) {
   const run = useLabCommand<{ file: string; revision: string; scenarios: string[]; serial: string; address: string; approveDraft?: boolean }>("lab_catalog_run");
   const [scope, setScope] = useState("single");
+  const probe = outcomes?.get(module.file + "#" + selected.id);
   const groups = inspectionGroups(module, selected);
   const others = scope === "feature" ? groups.feature : scope === "module" ? groups.available : [];
   const scenarios = [selected.id, ...others.map((s) => s.id)];
@@ -200,18 +204,22 @@ function Scenario({ module, serial, selected, runs, renderResult }: Pick<Props, 
               {!!fresh.required_packages?.length && <div className="mt-1 break-words text-muted">Required packages · {fresh.required_packages.join(", ")}</div>}
               {fresh.location && <div className="mt-1 text-muted">Test location · {fresh.location.latitude}, {fresh.location.longitude}</div>}
               {!!fresh.grant?.length && <div className="mt-1 break-words text-muted">Permissions · {fresh.grant.map((p) => p.replace("android.permission.", "")).join(", ")}</div>}
-              <div className="mt-1 text-muted">This run uses its own capture and closes the emulator when finished. Other captures stay unchanged.</div>
+              <details className="mt-1 text-muted">
+                <summary className="focus-ring cursor-pointer">Capture isolation</summary>
+                This run uses its own capture and closes the emulator when finished. Other captures stay unchanged.
+              </details>
             </div>
           ) : <span className="text-muted">Current session · No reset or sign-in</span>}
           {module.regressions?.includes(selected.id) && !selected.draft_only && !others.length &&
             <DraftRegression module={module} scenario={selected.id} busy={!!runs.length || run.isPending} />}
           {active && <span className="text-muted">{last ? "Previous attempt" : "In progress"}</span>}
-          {!active && last && <BusinessChecks key={`checks-${last.startedAt}`} name={selected.name} run={last} />}
-          {(!active || last) && <RunStatus last={last} />}
+          {!active && last && <BusinessChecks key={`checks-${last.startedAt}`} name={selected.name} run={last}
+            probe={probe === "Fault detected" || probe === "Fault missed" || probe === "Wrong layer" || probe === "Inconclusive" ? probe : undefined} />}
+          {(!active || last) && (probe && !active ? <span className="ml-auto inline-flex items-center gap-2"><ProbeStatus status={probe} />{last && seconds(last.durationMs)}</span> : <RunStatus last={last} />)}
           {last?.attempt && last.folder && (
             <div className="flex w-full flex-wrap items-center gap-2 text-muted">
               <Button icon={FolderOpen} onClick={() => open.mutate({ path: last.folder! })}>Run folder</Button>
-              {last.attempt.profile} · {last.attempt.serial || "Before boot"} · {last.attempt.id.slice(0, 8)}
+              <span title={last.attempt.id}>{last.attempt.profile} · {last.attempt.serial || "Before boot"}</span>
               {open.error != null && <ErrorBox message={qError(open.error) ?? "Cannot open folder"} compact />}
             </div>
           )}
@@ -392,9 +400,10 @@ export function ServiceStatus({ module, busy }: { module: CatalogModule; busy: b
       <Server size={16} className="text-muted" />
       <div className="min-w-[150px] flex-1">
         <h3 className="text-[13px] font-medium">{module.local ? "Local routes" : "Cockpit · External"} · {spec.environment}</h3>
-        <p className="mt-0.5 break-words text-[11px] text-muted">
+        <details className="mt-1 text-[12px] text-muted"><summary className="focus-ring cursor-pointer">Service versions</summary>
+        <p className="mt-0.5 break-words">
           {spec.services.map((id) => spec.fixture?.service_revisions ? `${id} @ ${spec.fixture.service_revisions[id]}` : id).join(" · ")}
-        </p>
+        </p></details>
         {spec.fixture && <p className="mt-1 text-[12px] font-medium text-accent">Required fixture · {spec.fixture.id}</p>}
         {spec.fixture?.draft_revision && (
           <p className="mt-1 text-[12px] text-muted">Draft revision · {spec.fixture.draft_revision} · Requires zero orders and no queue activity{spec.fixture.scoped_draft && " · Separate counters per run"}</p>
@@ -453,7 +462,7 @@ function CheckServices({ module, busy }: { module: CatalogModule; busy: boolean 
   );
 }
 
-export function CatalogPanel({ initialScenario, module, serial, runs, runBar, renderResult }: Props) {
+export function CatalogPanel({ title, probes, initialScenario, module, serial, runs, runBar, renderResult }: Props) {
   const [tab, setTab] = useState<"scenarios" | "actions">(module.scenarios.length ? "scenarios" : "actions");
   const [current, setCurrent] = useState(initialScenario ?? module.scenarios[0]?.id);
   const [editor, setEditor] = useState<"scenario" | "action" | null>(null);
@@ -468,7 +477,7 @@ export function CatalogPanel({ initialScenario, module, serial, runs, runBar, re
       {runBar}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
-          <h2 className="break-words text-[18px] font-semibold">{module.name}</h2>
+          <h2 className="break-words text-[18px] font-semibold">{title ?? module.name}</h2>
           <p className="mt-1 truncate font-mono text-[11px] text-muted">{module.app}{module.version_name && " · " + module.version_name}</p>
         </div>
         <Button icon={RefreshCw} size="icon" aria-label="Refresh catalog" title="Refresh catalog" onClick={() => void query.invalidateQueries({ queryKey: labQueryKey })} />
@@ -491,7 +500,7 @@ export function CatalogPanel({ initialScenario, module, serial, runs, runBar, re
         </section>
       ) : selected ? (
         <>
-          <div className="mb-3">
+          {module.scenarios.length > 1 && <div className="mb-3">
             <Select aria-label="Choose a scenario" value={selected.id} onChange={(e) => setCurrent(e.target.value)}>
               {features.map((feature) => (
                 <optgroup key={feature} label={feature}>
@@ -499,14 +508,14 @@ export function CatalogPanel({ initialScenario, module, serial, runs, runBar, re
                     <option value={s.id} key={s.id}>
                       {s.name} · {s.mode === "inspect" ? "Read only" : "Navigation"} · {running?.row === s.id && !running.done
                         ? running.stopped ? "Stopping" : "Running"
-                        : verdict(s.last)}
+                        : probes?.get(module.file + "#" + s.id) ?? verdict(s.last)}
                     </option>
                   ))}
                 </optgroup>
               ))}
             </Select>
-          </div>
-          <Scenario key={selected.id + module.revision} module={module} selected={selected} serial={serial} runs={active} renderResult={renderResult} />
+          </div>}
+          <Scenario probes={probes} key={selected.id + module.revision} module={module} selected={selected} serial={serial} runs={active} renderResult={renderResult} />
         </>
       ) : <p className="text-[13px] text-muted">{module.actions.length ? "Compose your first scenario from the actions in this module." : "Add an action before composing a scenario."}</p>}
       {editor === "scenario" && <NewScenario module={module} onClose={() => setEditor(null)} onSaved={(id) => { setCurrent(id); setEditor(null); }} />}

@@ -28,7 +28,7 @@ function DialogShell({
           if (!disabled) onSubmit();
         }}
       >
-        <header className="border-b border-line px-4 py-3 text-[13px] font-semibold">{title}</header>
+        <h2 className="border-b border-line px-4 py-3 text-[15px] font-semibold">{title}</h2>
         <div className="flex flex-col gap-3 px-4 py-4">{children}</div>
         <footer className="flex justify-end gap-2 border-t border-line px-4 py-3">
           <Button onClick={onClose}>Cancel</Button>
@@ -57,12 +57,9 @@ export function NewTestDialog({
   const valid = name.split("/").every((part) => NAME.test(part)) && (app === "" || /^[A-Za-z0-9._]+$/.test(app));
   return (
     <DialogShell title="New test" submitLabel="Create" onClose={onClose} onSubmit={() => onCreate(name, app)} disabled={!valid}>
-      <p className="rounded-[8px] bg-surface-2 px-3 py-2 text-[12px] text-txt/90">
-        Start with a blank file and record steps with Argent, or edit the YAML by hand. To reuse a captured path, choose Create from screen map in Lab.
-      </p>
-      <Input label="Name, folders allowed" mono autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="orders/create-order" />
-      <Input label="App package it opens (optional)" mono value={app} onChange={(e) => setApp(e.target.value)} placeholder="com.example.app" />
-      <p className="text-[11px] text-muted">Saved as .argent/e2e/{name || "name"}.yaml in the lab folder.</p>
+      <Input label="Test path" mono autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="orders/create-order" />
+      <Input label="App package (optional)" mono value={app} onChange={(e) => setApp(e.target.value)} placeholder="com.example.app" />
+      <p className="break-all font-mono text-[12px] text-muted">.argent/e2e/{name || "name"}.yaml</p>
     </DialogShell>
   );
 }
@@ -83,7 +80,7 @@ export function NewEnvironmentDialog({
     <DialogShell title="New environment" submitLabel="Create" onClose={onClose} onSubmit={() => onCreate(name, app)} disabled={!valid}>
       <Input label="Name" mono autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="shop-qa-mx" />
       <Input label="App package" mono value={app} onChange={(e) => setApp(e.target.value)} placeholder="com.example.app" />
-      <p className="text-[11px] text-muted">Saved as environments/{name || "name"}.toml. Set the version, account and protection on the next screen.</p>
+      <p className="break-all font-mono text-[12px] text-muted">environments/{name || "name"}.toml</p>
     </DialogShell>
   );
 }
@@ -94,7 +91,7 @@ export function NewSuiteDialog({ onClose, onCreate }: { onClose: () => void; onC
   return (
     <DialogShell title="New suite" submitLabel="Create" onClose={onClose} onSubmit={() => onCreate(name)} disabled={!valid}>
       <Input label="Name" mono autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="orders-regression" />
-      <p className="text-[11px] text-muted">Saved as suites/{name || "name"}.toml. Add its tests on the next screen.</p>
+      <p className="break-all font-mono text-[12px] text-muted">suites/{name || "name"}.toml</p>
     </DialogShell>
   );
 }

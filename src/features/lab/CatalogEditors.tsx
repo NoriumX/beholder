@@ -14,7 +14,7 @@ function Editor({ title, onClose, children, onSave, disabled, pending, error }: 
   title: string; onClose: () => void; children: React.ReactNode; onSave: () => void; disabled: boolean; pending: boolean; error: unknown;
 }) {
   return (
-    <Modal open ariaLabel={title} onClose={onClose} width={570}>
+    <Modal open ariaLabel={title} onClose={onClose} width={570} className="!max-w-[calc(100vw-3rem)]">
       <form onSubmit={(e) => { e.preventDefault(); if (!disabled && !pending) onSave(); }}>
         <header className="flex items-center justify-between border-b border-line px-5 py-3">
           <h2 className="text-[15px] font-semibold">{title}</h2>

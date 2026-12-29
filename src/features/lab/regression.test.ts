@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "../../lib/tauri";
-import { regress } from "./regression";
+import { regress, runPair } from "./regression";
 import type { BusinessCheck, LabRun } from "./types";
 
 vi.mock("../../lib/tauri", () => ({ invoke: vi.fn() }));
@@ -208,4 +208,76 @@ it("does not accept serial attempts as parallel evidence or a foreign active pee
     await expect(regress(paired, new AbortController().signal, progress, vi.fn())).rejects.toThrow(/overlap|another run/);
     expect(starts()).toHaveLength(2);
   }
+});
+
+function verifiedPair(a: string, b: string) {
+  const lab = overlappingPair(a, b);
+  const services = ["identity", "sync", "inventory", "pricing", "draft", "preview"];
+  const pins = Object.fromEntries(services.map((s) => [s, "v1"]));
+  for (const module of lab.catalog) {
+    Object.assign(module, { app: "dev.sample", local: { environment: "demo", services, fixture: {
+      id: "v1", scoped_draft: true, draft_revision: "v1", service_revisions: pins,
+    } } });
+    const run = module.scenarios[0].last;
+    Object.assign(module.scenarios[0], { expect: { within_ms: 2000 } });
+    run.guard = [];
+    run.baseline!.serviceRevisions = pins;
+    run.runContext!.activeBundle = run.runContext!.bundleAfterLaunch = "a".repeat(64);
+    run.runContext!.apk = "b".repeat(64);
+  }
+  return lab;
+}
+
+it("verifies both complete rounds without exporting private evidence", async () => {
+  for (const [a, b] of [["1", "2"], ["3","4"]]) {
+    calls.mockResolvedValueOnce(verifiedPair(a, b)).mockResolvedValueOnce(a).mockResolvedValueOnce(b)
+      .mockResolvedValueOnce(idle).mockResolvedValueOnce(verifiedPair(a, b));
+  }
+  const result = await regress({ ...paired, verified: true }, new AbortController().signal, progress, vi.fn());
+  expect(result?.attempts).toHaveLength(4);
+  expect(result?.overlaps).toEqual([40,40]);
+  expect(JSON.stringify(result)).not.toMatch(/emulator|demo|dev.sample/);
+});
+
+it("does not start a second verified round on missing or conflicting proof", async () => {
+  for (const change of [
+    (r: LabRun) => { r.runContext!.activeBundle = null; },
+    (r: LabRun) => { r.runContext!.apk = "c".repeat(64); },
+    (r: LabRun) => { r.baseline!.serviceRevisions = {}; },
+    (r: LabRun) => { r.baseline!.draft!.after!.enqueued = 1; },
+    (r: LabRun) => { r.guard = undefined; },
+    (r: LabRun) => { r.trafficTruncated = true; },
+    (r: LabRun) => { r.runContext!.testRevision = "another path"; },
+  ]) {
+    calls.mockReset();
+    const result = verifiedPair("1", "2");
+    change(result.catalog[1].scenarios[0].last);
+    calls.mockResolvedValueOnce(verifiedPair("1","2")).mockResolvedValueOnce("1").mockResolvedValueOnce("2")
+      .mockResolvedValueOnce(idle).mockResolvedValueOnce(result);
+    await expect(regress({ ...paired, verified: true }, new AbortController().signal, progress, vi.fn())).rejects.toThrow(/verified/i);
+    expect(starts()).toHaveLength(2);
+  }
+});
+
+it("loads the approved pair in CI and discloses only timings", async () => {
+  const refs = ["shop#cart", "other#delivery"];
+  calls.mockResolvedValueOnce(verifiedPair("1","2")).mockResolvedValueOnce([]);
+  for (const [a,b] of [["1","2"],["3","4"]]) {
+    calls.mockResolvedValueOnce(verifiedPair(a,b)).mockResolvedValueOnce(a).mockResolvedValueOnce(b)
+      .mockResolvedValueOnce(idle).mockResolvedValueOnce(verifiedPair(a,b));
+  }
+  expect(await runPair(refs)).toEqual({ attempts: [60,60,60,60], overlaps: [40,40] });
+  expect(starts()).toHaveLength(4);
+  calls.mockReset();
+  calls.mockResolvedValueOnce(verifiedPair("1","2"));
+  await expect(runPair(["shop#missing",refs[1]])).rejects.toThrow();
+  expect(starts()).toHaveLength(0);
+});
+
+it("rejects mismatched business expectations before starting either device", async () => {
+  const lab = verifiedPair("1","2");
+  Object.assign(lab.catalog[1].scenarios[0], { expect: { within_ms: 4000 } });
+  calls.mockResolvedValueOnce(lab);
+  await expect(regress({ ...paired, verified: true }, new AbortController().signal, progress, vi.fn())).rejects.toThrow(/expectations/);
+  expect(starts()).toHaveLength(0);
 });

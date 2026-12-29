@@ -38,3 +38,13 @@ it("finds flow-only taps and refuses a missing or unchanged target", () => {
     action: { tap: "submit" }, note: "Confirm", expect: { accepted: true },
   });
 });
+
+it("creates independent boundary scenarios from a recording without changing the original", async () => {
+  const { boundaries } = await import("./caseDraft");
+  const original = draft(recording, "quantity", "1", "5");
+  original.steps.unshift({ action: { type: { into: "quantity", text: "5" } } });
+  const cases = boundaries(original, "quantity", 5);
+  expect(cases.map((p) => p.steps[0].action)).toEqual(["4","5","6"].map((text) => ({ type: { into: "quantity", text } })));
+  expect(original.steps[0].action).toEqual({ type: { into: "quantity", text: "5" } });
+  expect(() => boundaries(original, "unknown", 5)).toThrow();
+});

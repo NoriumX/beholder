@@ -75,14 +75,14 @@ export function LabPicker({ label, empty, summary, choices, picked, disabled, ne
                 <label className="flex min-w-0 flex-1 cursor-default items-center gap-2.5 px-2.5 py-2">
                   <Checkbox checked={picked.includes(id)} onChange={() => onChange(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id])} />
                   <span className="min-w-0">
-                    <span className="block truncate text-[13px] font-medium text-txt">{title}</span>
-                    <span className="block truncate text-muted">{hint}</span>
+                    <span className="block break-words text-[13px] font-medium text-txt">{title}</span>
+                    <span className="block break-words text-muted">{hint}</span>
                   </span>
                 </label>
                 {onEdit && <Button size="icon" icon={Pencil} aria-label={`Edit ${title}`} title="Edit" onClick={() => leave(() => onEdit(id))} />}
               </div>
             ))}
-            {!visible.length && <p className="px-2.5 py-2 text-muted">{choices.length ? "Nothing matches" : "None yet"}</p>}
+            {!visible.length && choices.length > 0 && <p role="status" className="px-2.5 py-2 text-muted">No matches</p>}
           </div>
           <div className="mt-1.5 border-t border-line pt-1.5">
             <button type="button" onClick={() => leave(onNew)} className="focus-ring flex h-8 w-full items-center gap-2.5 rounded-[8px] px-2.5 text-left text-txt hover:bg-txt/[0.07]">

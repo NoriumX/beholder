@@ -9,6 +9,23 @@ export const STATE_LABEL: Record<CellState, string> = {
   passed: "Passed", failed: "Failed", blocked: "Blocked", stale: "Not run", untested: "Not run", running: "Running", waiting: "Waiting",
 };
 
+export function ExceptionBadge({ children, danger = false }: { children: ReactNode; danger?: boolean }) {
+  return (
+    <mark className={clsx("inline-flex shrink-0 items-center gap-1 rounded-[5px] px-1.5 text-[12px] font-medium leading-5",
+      danger ? "bg-danger/10 text-danger" : "bg-warn/10 text-warn")}>
+      {children}
+    </mark>
+  );
+}
+
+export function RunStatus({ status }: { status: string }) {
+  if (status === "passed" || status === "Fault detected")
+    return <span className="text-[12px] text-muted">{status === "passed" ? "Passed" : status}</span>;
+  if (status === "running") return <span className="text-accent">Running</span>;
+  const label = status === "stale" ? "Needs rerun" : status[0].toUpperCase() + status.slice(1);
+  return <ExceptionBadge danger={["failed", "Fault missed", "Wrong layer"].includes(status)}>{label}</ExceptionBadge>;
+}
+
 export function StatePill({ state }: { state: CellState }) {
   return (
     <span className={clsx("inline-flex shrink-0 rounded-[5px] px-1.5 leading-[18px]",

@@ -163,17 +163,17 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
       <div>
         <p className="mb-2 font-medium text-txt">App</p>
         <div className="flex items-center gap-3 rounded-[10px] bg-surface-2 p-3">
-          <span className="min-w-0 flex-1 truncate text-txt" title={env.apk}>{remote ? buildLabel(remote) : env.apk?.split("/").pop() ?? "The one already installed"}</span>
+          <span className="min-w-0 flex-1 truncate text-txt" title={env.apk}>{remote ? buildLabel(remote) : env.apk?.split("/").pop() ?? "Installed app"}</span>
           <Button aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Done" : "Change"}</Button>
         </div>
         {picking && <div className="mt-3"><VersionPicker value={env.apk} onPick={(apk) => change({ apk })} /></div>}
       </div>
       <div>
-        <Cards legend="Who answers your app?">
-          <Card label="Your mocks" hint="The answers you wrote" icon={Replace} checked={mocked} onChange={(on) => setEnv(withMocks(env, on, groups))} />
-          <Card label="Local service" hint="One running on this Mac" icon={Laptop} checked={local} onChange={(on) => setEnv(withServices(env, on, services))} />
+        <Cards legend="Request handling">
+          <Card label="Mocks" hint="Saved responses" icon={Replace} checked={mocked} onChange={(on) => setEnv(withMocks(env, on, groups))} />
+          <Card label="Local service" hint="On this Mac" icon={Laptop} checked={local} onChange={(on) => setEnv(withServices(env, on, services))} />
         </Cards>
-        <p aria-live="polite" className="mt-2 text-muted">{whoAnswers(env)}</p>
+        <p aria-live="polite" className={clsx("mt-2", env.guard?.local_only ? "text-muted" : "text-warn")}>{whoAnswers(env)}</p>
         {mocked && (groups.length || env.mocks ? (
           <div className="mt-3">
             <Select label="Group of mocks" value={env.mocks ?? ""} onChange={(e) => change({ mocks: e.target.value })}>
@@ -191,17 +191,22 @@ export function EnvironmentEditor({ lab, before, base, onClose, onSaved }: Edito
           </div>
         ) : <Missing text="Add the service in Routes first." action="Open Routes" view="routes" onClose={onClose} />)}
       </div>
-      <Cards legend="How does each test start?">
-        <Card name={start} label="Signed in" hint="Keeps the saved session" icon={KeyRound} checked={!env.clear_data} onChange={() => change({ clear_data: false })} />
-        <Card name={start} label="Clean app" hint="Like a new install" icon={Sparkles} checked={Boolean(env.clear_data)} onChange={() => change({ clear_data: true })} />
+      <label className="flex items-center justify-between gap-3">
+        Local only
+        <Toggle label="Local only" checked={!!env.guard?.local_only}
+          onChange={(local_only) => change({ guard: { ...env.guard, local_only } })} />
+      </label>
+      <Cards legend="Starting state">
+        <Card name={start} label="Keep app data" hint="Reuse the session" icon={KeyRound} checked={!env.clear_data} onChange={() => change({ clear_data: false })} />
+        <Card name={start} label="Clean app" hint="Clear app data" icon={Sparkles} checked={Boolean(env.clear_data)} onChange={() => change({ clear_data: true })} />
       </Cards>
-      <SignIn lab={lab} value={env.sign_in} none="Nobody, the tests do it if they need to" onChange={(sign_in) => change({ sign_in })} />
+      <SignIn lab={lab} value={env.sign_in} none="No sign-in step" onChange={(sign_in) => change({ sign_in })} />
       <div className="flex items-center gap-3 rounded-[10px] bg-surface-2 p-3">
         <span className="min-w-0 flex-1">
           <span className="block font-semibold text-txt">Block real orders</span>
           <span className="mt-0.5 block break-words text-muted">{ordersRule(env)}</span>
         </span>
-        <Toggle checked={protects(env)} label="Block real orders" onChange={(on) => setEnv(withProtection(env, on))} />
+        {!env.guard?.local_only && <Toggle checked={protects(env)} label="Block real orders" onChange={(on) => setEnv(withProtection(env, on))} />}
       </div>
     </Shell>
   );

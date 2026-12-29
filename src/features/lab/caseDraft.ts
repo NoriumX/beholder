@@ -35,6 +35,19 @@ export interface CaseDocument {
   file: string;
 }
 
+export function boundaries(plan: CasePlan, field: string, limit: number) {
+  const targets = plan.steps.filter((step) => "type" in step.action && step.action.type.into === field);
+  if (targets.length !== 1 || ![limit - 1, limit, limit + 1].every(Number.isSafeInteger)) {
+    throw new Error("Choose one numeric input with a single typing step.");
+  }
+  return [limit - 1, limit, limit + 1].map((value) => {
+    const copy = structuredClone(plan);
+    copy.steps[plan.steps.indexOf(targets[0])].action = { type: { into: field, text: String(value) } };
+    copy.name = plan.name + " · " + value;
+    return copy;
+  });
+}
+
 export function draft(recording: Recording, field: string, before: string, expect: string): CasePlan {
   if (!recording.taps.length) throw new Error("Record at least one tap.");
   if (!field.trim() || !before || !expect || before === expect) {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ChartNoAxesCombined, Copy, ExternalLink, FileText, FlaskConical, FolderOpen, Layers, LayoutDashboard, LogIn, Play, Plus, Search, ShieldX, Square, Trash2, Wand2, Waypoints } from "lucide-react";
+import { ChartNoAxesCombined, ChevronDown, ChevronRight, Copy, ExternalLink, FileText, FlaskConical, FolderOpen, Layers, LayoutDashboard, LogIn, Play, Plus, Search, Settings2, ShieldX, Square, Trash2, Wand2, Waypoints, Wrench } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 import { Input } from "../../components/ui/Input";
@@ -34,10 +34,16 @@ import { StartingState, TestPlan } from "./TestPlan";
 import { ProposalList } from "./ProposalList";
 import { ScenarioAssistant } from "./ScenarioAssistant";
 import { proposalBusy, proposalView, type Proposal } from "./proposals";
+import { probeResults } from "./ReleaseReport";
+import { coverage } from "./coverage";
+import { approvedVariants } from "./androidPlan";
+import type { CatalogModule } from "./catalog";
+import { useLabInventory } from "./useLabInventory";
 import { CatalogPanel } from "./CatalogPanel";
 import { NewModule } from "./CatalogEditors";
 import { resolveApk, useRemoteBuilds } from "./RunSettings";
 import {
+  counted,
   directTests,
   failedStep,
   failingRows,
@@ -89,9 +95,65 @@ function stepText(step: LabStep): string {
   return step.kind === "echo" ? (step.message ?? "") : `${step.kind} ${step.target ?? ""}`.trim();
 }
 
+const navRow = "focus-ring flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-txt hover:bg-surface-2 aria-[current=page]:bg-surface-2 aria-[current=page]:font-medium [&>svg]:shrink-0 [&>svg]:text-muted aria-[current=page]:[&>svg]:text-accent";
+
+function CatalogLinks({ modules, variants, selected, onOpen }: {
+  modules: CatalogModule[];
+  variants: ReturnType<typeof approvedVariants>;
+  selected?: string;
+  onOpen: (file: string) => void;
+}) {
+  const [filter, setFilter] = useState("");
+  const activeLink = useRef<HTMLButtonElement>(null);
+  const selectedGroup = selected && variants.get(selected)?.probe;
+  useEffect(() => {
+    activeLink.current?.scrollIntoView({ block: "nearest" });
+  }, [selected, selectedGroup]);
+  const needle = filter.trim().toLowerCase();
+  const entries = modules.map((module) => {
+    const variant = variants.get(module.file);
+    return { module, name: variant?.title ?? module.name, variant };
+  }).filter(({ module, name }) => !needle || [name, module.name, ...module.scenarios.map((s) => s.name)]
+    .some((value) => value.toLowerCase().includes(needle)));
+  const link = ({ module, name, variant }: (typeof entries)[number]) => (
+    <button key={module.file} ref={selected === module.file ? activeLink : undefined} type="button" aria-current={selected === module.file ? "page" : undefined}
+      className={clsx(navRow, variant && "pl-8")} onClick={() => onOpen(module.file)}
+      title={[name, counted(module.actions.length, "action"), counted(module.scenarios.length, "scenario")].join(" · ")}>
+      {!variant && <Waypoints size={15} />}
+      <span className="min-w-0 flex-1 break-words leading-[18px]">{name}</span>
+    </button>
+  );
+  return (
+    <>
+      {(variants.size > 0 || modules.length > 6 || filter) && (
+        <div className="mb-1 px-1">
+          <Input type="search" aria-label="Search catalog" placeholder="Search catalog" value={filter} trailingIcon={Search}
+            onChange={(e) => setFilter(e.target.value)} />
+        </div>
+      )}
+      {entries.filter((e) => !e.variant).map(link)}
+      {(["Generated cases", "Fault probes"] as const).map((label, i) => {
+        const group = entries.filter((e) => e.variant?.probe === (i === 1)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        if (!group.length) return null;
+        return (
+          <details key={label} className="group" open={!!needle || group.some((e) => e.module.file === selected)}>
+            <summary className={clsx(navRow, "cursor-pointer list-none [&::-webkit-details-marker]:hidden")}>
+              <ChevronRight size={15} className="group-open:rotate-90" />
+              {label}
+              <span className="ml-auto text-[12px] tabular-nums text-muted">{group.length}</span>
+            </summary>
+            {group.map(link)}
+          </details>
+        );
+      })}
+      {needle && !entries.length && <p role="status" className="px-2.5 py-2 text-[12px] text-muted">No matches</p>}
+    </>
+  );
+}
+
 function SectionTitle({ children, onAdd, addLabel }: { children: string; onAdd?: () => void; addLabel?: string }) {
   return (
-    <div className="mb-1 mt-5 flex items-center px-1.5 first:mt-0">
+    <div className="mt-3 mb-1 flex items-center border-t border-line pt-2 pr-1 pl-2.5 first:mt-0">
       <h3 className="flex-1 text-[12px] font-semibold text-muted">{children}</h3>
       {onAdd && <Button size="icon" icon={Plus} aria-label={addLabel} title={addLabel} onClick={onAdd} />}
     </div>
@@ -323,7 +385,7 @@ function RunLine({ running, many }: { running: LabRunning; many: boolean }) {
   );
 }
 
-function RunBar({ runs }: { runs: LabRunning[] }) {
+export function RunBar({ runs }: { runs: LabRunning[] }) {
   const stop = useStopLab();
   if (runs.length === 0) return null;
   const active = runs.filter(isRunActive).filter((r) => !r.stopped);
@@ -652,7 +714,7 @@ function TestPanel({
   );
 }
 
-function FolderCard({ dir }: { dir?: string }) {
+export function FolderCard({ dir, compact }: { dir?: string; compact?: boolean }) {
   const setDir = useLabCommand<{ dir: string }>("lab_set_dir");
   const open = useLabCommand<{ path: string }>("lab_open");
   async function choose() {
@@ -665,23 +727,27 @@ function FolderCard({ dir }: { dir?: string }) {
         type="button"
         onClick={choose}
         title={dir ? `${dir}\nClick to choose another folder` : "Choose the lab folder"}
-        className="focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-[8px] px-2.5 py-2 text-left text-[12px] text-txt ring-1 ring-dashed ring-line hover:bg-surface-2"
+        className={clsx("focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 text-left text-txt hover:bg-surface-2",
+          compact ? "h-8 text-[13px] font-medium" : "py-2 text-[12px] ring-1 ring-dashed ring-line")}
       >
-        <FolderOpen size={14} className="shrink-0 text-muted" />
+        <FolderOpen size={15} className="shrink-0 text-muted" />
         <span className="truncate">{dir ? dir.split("/").pop() : "Choose a folder"}</span>
+        {compact && <ChevronDown size={13} className="shrink-0 text-muted" />}
       </button>
       {dir && <Button size="icon" icon={ExternalLink} aria-label="Show the lab folder in Finder" title="Show in Finder" onClick={() => open.mutate({ path: "" }, { onError: fail("Could not open the folder") })} />}
     </div>
   );
 }
 
-export function LabView() {
+export type LibraryAction = "newSuite" | "newTest" | "newModule" | "newEnvironment";
+
+export function LabView({initial=null,action}:{initial?:Selection;action?:LibraryAction}={}) {
   const lab = useLab(true);
   const serial = useTraffic((s) => s.targetSerial);
   const impact = useTraffic((s) => s.uiConfig?.lab?.impact);
-  const [selection, setSelection] = useState<Selection>(null);
+  const [selection, setSelection] = useState<Selection>(initial);
   const [search, setSearch] = useState("");
-  const [newModule, setNewModule] = useState(false);
+  const [newModule, setNewModule] = useState(action==="newModule");
   const [overview, setOverview] = useState<OverviewState>({});
   const [filter, setFilter] = useState<"all" | "fail" | "never">("all");
   const setView = useTraffic((s) => s.setActiveView);
@@ -692,7 +758,7 @@ export function LabView() {
       selectTest(null);
     }
   }, []);
-  const [dialog, setDialog] = useState<Dialog>(null);
+  const [dialog, setDialog] = useState<Dialog>(action==="newTest"?{kind:action,folder:""}:action && action!=="newModule"?{kind:action}:null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const createTest = useLabCommand<{ name: string; app: string | null }, string>("lab_create_test");
   const createEnv = useLabCommand<{ name: string; app: string }, string>("lab_create_environment");
@@ -702,6 +768,7 @@ export function LabView() {
   const removeEnv = useLabCommand<{ file: string }>("lab_delete_environment");
   const showSetup = useLabSetup((s) => s.show);
   const data = lab.data;
+  const inventory = useLabInventory(data?.dir ?? "", !!data?.catalog?.length);
   const proposals = useQuery({
     queryKey: [...labQueryKey, "proposals", data?.dir],
     queryFn: () => invoke<Proposal[]>("lab_proposals", { dir: data?.dir }),
@@ -715,11 +782,11 @@ export function LabView() {
   if (lab.error) return <ErrorBox className="m-6" message={qError(lab.error) ?? "Could not read the lab"} />;
   if (!data) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3">
+      <div className="flex h-full flex-col items-center justify-center gap-3 overflow-y-auto p-5">
         <EmptyState
           icon={<FlaskConical size={18} />}
           title="Set up your test lab"
-          hint="A short guide checks your device and Argent, creates the lab folder, and records how to sign in."
+          hint="Connect an Android emulator, choose a Lab folder and prepare your first test account."
         />
         <Button variant="primary" icon={Wand2} onClick={showSetup}>
           Set up Lab
@@ -743,7 +810,9 @@ export function LabView() {
 
   const running = data.running;
   const modules = data.catalog ?? [];
-  const { pending, showCoverage } = proposalView(selection, proposals.data);
+  const variants = approvedVariants(modules, inventory.data);
+  const { pending, showCoverage: coverageSelected } = proposalView(selection, proposals.data);
+  const showCoverage = coverageSelected || (!selection && !!modules.length && !data.tests.length && !data.suites?.length);
   const owner = modules.find((m) => m.file === pending?.draft.file);
   const compose = selection?.kind === "compose" ? modules.find((m) => m.file === selection.id) : undefined;
   const catalog = selection?.kind === "catalog" ? modules.find((m) => m.file === selection.id) : undefined;
@@ -794,170 +863,165 @@ export function LabView() {
 
   return (
     <div className="flex h-full min-h-0">
-      {!compose && <aside className="w-[260px] shrink-0 overflow-auto border-r border-line px-3 py-4">
-        <SectionTitle>Lab folder</SectionTitle>
-        <FolderCard dir={data.dir} />
-        <button type="button" onClick={showSetup} className="focus-ring mt-1 flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[12px] text-muted hover:bg-surface-2">
-          <Wand2 size={13} /> Set up Lab
-        </button>
-
-        <ReplayTrace />
-        <ParallelCheckout />
-        <PreviewButton sidebar />
-        <RestoreButton />
-        <CaseEditor />
-        <RepositoryAudit />
-
-        <button type="button" aria-current={showCoverage ? "page" : undefined}
-          onClick={() => setSelection({ kind: "coverage" })}
-          className={clsx("focus-ring mt-2 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium hover:bg-surface-2",
-            showCoverage && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]")}>
-          <ChartNoAxesCombined size={14} className="text-accent" /> Coverage &amp; performance
-        </button>
-        {proposals.error != null && <p role="alert" className="text-danger">{qError(proposals.error)}</p>}
-        <ProposalList items={proposals.data ?? []} modules={modules} selected={pending?.id}
-          open={(id) => setSelection({ kind: "proposal", id })} />
-        <SectionTitle onAdd={() => setDialog({ kind: "newSuite" })} addLabel="New suite">
-          Suites
-        </SectionTitle>
-        {suites.length === 0 && <p className="px-2.5 py-1 text-[12px] text-muted">A suite runs several tests in order.</p>}
-        {suites.map((x) => {
-          const sum = suiteSummary(inSuite(x), x);
-          return (
-            <button
-              key={x.file}
-              type="button"
-              aria-current={x === suite ? "page" : undefined}
-              onClick={() => setSelection({ kind: "suite", id: x.file })}
-              className={clsx(
-                "focus-ring flex w-full items-center gap-2 rounded-[8px] px-2.5 py-2 text-left text-[13px] hover:bg-surface-2",
-                x.file === suite?.file && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]",
-              )}
-            >
-              <Layers size={13} className="shrink-0 text-muted" />
-              <span className="min-w-0 flex-1 truncate">{suiteName(x.file)}</span>
-              <span className={clsx("text-[11px]", sum.failing ? "text-danger" : "text-muted")}>{sum.text}</span>
-            </button>
-          );
-        })}
-
-        <SectionTitle onAdd={() => setNewModule(true)} addLabel="New module">Action catalog</SectionTitle>
-        <Button icon={LayoutDashboard} variant="subtle" className="mb-2 w-full text-accent" onClick={home}>Catalog overview</Button>
-        {!modules.length && <button type="button" className="focus-ring w-full rounded-lg border border-dashed border-line p-2 text-left text-[12px] text-muted hover:bg-surface-2" onClick={() => setNewModule(true)}>Create a module to reuse actions across scenarios</button>}
-        {modules.map((m) => (
-          <button key={m.file} title={m.name} aria-current={catalog === m ? "page" : undefined}
-            className={clsx("focus-ring flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-surface-2", catalog === m && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]")}
-            onClick={() => setSelection({ kind: "catalog", id: m.file })}>
-            <Waypoints size={15} className="shrink-0 text-accent" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px]">{m.name}</span>
-              <span className="block text-[11px] text-muted">{m.actions.length} {m.actions.length === 1 ? "action" : "actions"} · {m.scenarios.length} {m.scenarios.length === 1 ? "scenario" : "scenarios"}</span>
-            </span>
+      {!compose && <aside aria-label="Lab library" className="flex w-[260px] shrink-0 flex-col border-r border-line text-[13px]">
+        <div className="mx-2 flex items-center gap-1 border-b border-line py-2">
+          <div className="min-w-0 flex-1"><FolderCard dir={data.dir} compact /></div>
+          <Button size="icon" icon={Settings2} aria-label="Set up Lab" title="Set up Lab" onClick={showSetup} />
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+          <button type="button" className={navRow} onClick={home}>
+            <LayoutDashboard size={15} /> Catalog overview
           </button>
-        ))}
-        <SectionTitle onAdd={() => setDialog({ kind: "newEnvironment" })} addLabel="New environment">
-          Environments
-        </SectionTitle>
-        {environments.length === 0 && <p className="px-2.5 py-1 text-[12px] text-muted">An environment installs, cleans and signs in the app before the tests.</p>}
-        {environments.map((e) => {
-          const active = e.file === runEnv?.file;
-          const missing = missingSecrets(e, data.secretsSet).length > 0;
-          return (
-            <button
-              key={e.file}
-              type="button"
-              onClick={() => setSelection({ kind: "environment", id: e.file })}
-              className={clsx(
-                "focus-ring flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[13px] hover:bg-surface-2",
-                e.file === environment?.file && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]",
-              )}
-            >
-              <span className={clsx("h-[7px] w-[7px] shrink-0 rounded-full", missing ? "bg-warn" : "bg-ok")} aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate">{environmentTitle(e)}</span>
-              <span className={clsx("text-[11px]", missing ? "text-warn" : "text-muted")}>{missing ? "secret missing" : active ? "running in" : ""}</span>
-            </button>
-          );
-        })}
-
-        <SectionTitle onAdd={() => setDialog({ kind: "newTest", folder: "" })} addLabel="New test">
-          Tests
-        </SectionTitle>
-        <Button icon={Waypoints} variant="subtle" className="mb-2 w-full text-accent" onClick={() => setView("screenmap")}>
-          Create from screen map
-        </Button>
-        {data.tests.length > 0 && (
-          <div className="mb-2 flex flex-col gap-2">
-            <Input type="search" aria-label="Search tests" placeholder="Find test, variant or ID" value={search} trailingIcon={Search} onChange={(e) => setSearch(e.target.value)} />
-            <SegmentedControl ariaLabel="Filter tests" className="justify-evenly" value={filter} onChange={setFilter}
-              options={[{ value: "all", label: "All" }, { value: "fail", label: "Failed" }, { value: "never", label: "Not run" }]} />
-          </div>
-        )}
-        {!filtered.length && <p className="px-2.5 py-1 text-[12px] text-muted">{search || filter !== "all" ? "No matching tests" : "Choose a mapped screen or use + to start a blank test."}</p>}
-        {groupTests(filtered).map((group) => (
-          <div key={group.folder || "."}>
-            {group.folder && (
+          <button type="button" className={navRow} aria-current={showCoverage ? "page" : undefined}
+            onClick={() => setSelection({ kind: "coverage" })}>
+            <ChartNoAxesCombined size={15} /> Coverage
+          </button>
+          <details className="group">
+            <summary className={clsx(navRow, "cursor-pointer list-none [&::-webkit-details-marker]:hidden")}>
+              <Wrench size={15} /> Testing tools
+              <ChevronRight size={14} className="ml-auto group-open:rotate-90" />
+            </summary>
+            <div className="ml-4 space-y-0.5 border-l border-line pl-1 [&>button]:h-8 [&>button]:gap-2 [&>button]:shadow-none">
+              <ReplayTrace />
+              <ParallelCheckout />
+              <PreviewButton sidebar />
+              <RestoreButton />
+              <CaseEditor />
+              <RepositoryAudit />
+            </div>
+          </details>
+          {proposals.error != null && <p role="alert" className="text-danger">{qError(proposals.error)}</p>}
+          <ProposalList items={proposals.data ?? []} modules={modules} selected={pending?.id}
+            open={(id) => setSelection({ kind: "proposal", id })} />
+          {!!suites.length && <SectionTitle onAdd={() => setDialog({ kind: "newSuite" })} addLabel="New suite">Suites</SectionTitle>}
+          {suites.map((x) => {
+            const sum = suiteSummary(inSuite(x), x);
+            return (
               <button
+                key={x.file}
                 type="button"
-                aria-expanded={!collapsed[group.folder]}
-                onClick={() => setCollapsed((c) => ({ ...c, [group.folder]: !c[group.folder] }))}
-                className="focus-ring flex w-full min-w-0 items-center gap-1.5 rounded-[8px] px-2.5 py-1.5 text-left text-[12px] text-muted hover:bg-surface-2"
+                aria-current={x === suite ? "page" : undefined}
+                onClick={() => setSelection({ kind: "suite", id: x.file })}
+                className={clsx(
+                  "focus-ring flex w-full items-center gap-2 rounded-[8px] px-2.5 py-2 text-left text-[13px] hover:bg-surface-2",
+                  x.file === suite?.file && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]",
+                )}
               >
-                <FolderOpen size={13} className="shrink-0" />
-                <span className="truncate">{group.folder}</span>
+                <Layers size={13} className="shrink-0 text-muted" />
+                <span className="min-w-0 flex-1 truncate">{suiteName(x.file)}</span>
+                <span className={clsx("text-[11px]", sum.failing ? "text-danger" : "text-muted")}>{sum.text}</span>
               </button>
-            )}
-            {!collapsed[group.folder] &&
-              group.tests.map((t) => {
-                const matrix = matrices.get(t.path);
-                const label = testLabel(t, pickRun(data, matrix?.file, t.path), undefined, matrix);
-                return (
+            );
+          })}
+
+          {!!modules.length && <>
+            <SectionTitle onAdd={() => setNewModule(true)} addLabel="New module">Action catalog</SectionTitle>
+            <CatalogLinks key={data.dir} modules={modules} variants={variants} selected={catalog?.file}
+              onOpen={(id) => setSelection({ kind: "catalog", id })} />
+          </>}
+          {!!environments.length && <SectionTitle onAdd={() => setDialog({ kind: "newEnvironment" })} addLabel="New environment">Environments</SectionTitle>}
+          {environments.map((e) => {
+            const active = e.file === runEnv?.file;
+            const missing = missingSecrets(e, data.secretsSet).length > 0;
+            return (
+              <button
+                key={e.file}
+                type="button"
+                onClick={() => setSelection({ kind: "environment", id: e.file })}
+                className={clsx(
+                  "focus-ring flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[13px] hover:bg-surface-2",
+                  e.file === environment?.file && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]",
+                )}
+              >
+                <span className={clsx("h-[7px] w-[7px] shrink-0 rounded-full", missing ? "bg-warn" : "bg-ok")} aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{environmentTitle(e)}</span>
+                <span className={clsx("text-[11px]", missing ? "text-warn" : "text-muted")}>{missing ? "secret missing" : active ? "running in" : ""}</span>
+              </button>
+            );
+          })}
+
+          {!!data.tests.length && <SectionTitle onAdd={() => setDialog({ kind: "newTest", folder: "" })} addLabel="New test">Tests</SectionTitle>}
+          {data.tests.length > 0 && (
+            <div className="mb-2 flex flex-col gap-2">
+              <Input type="search" aria-label="Search tests" placeholder="Find test, variant or ID" value={search} trailingIcon={Search} onChange={(e) => setSearch(e.target.value)} />
+              <SegmentedControl ariaLabel="Filter tests" className="justify-evenly" value={filter} onChange={setFilter}
+                options={[{ value: "all", label: "All" }, { value: "fail", label: "Failed" }, { value: "never", label: "Not run" }]} />
+            </div>
+          )}
+          {!filtered.length && (search || filter !== "all") && <p className="px-2.5 py-1 text-[12px] text-muted">No matching tests</p>}
+          {groupTests(filtered).map((group) => (
+            <div key={group.folder || "."}>
+              {group.folder && (
+                <button
+                  type="button"
+                  aria-expanded={!collapsed[group.folder]}
+                  onClick={() => setCollapsed((c) => ({ ...c, [group.folder]: !c[group.folder] }))}
+                  className="focus-ring flex w-full min-w-0 items-center gap-1.5 rounded-[8px] px-2.5 py-1.5 text-left text-[12px] text-muted hover:bg-surface-2"
+                >
+                  <FolderOpen size={13} className="shrink-0" />
+                  <span className="truncate">{group.folder}</span>
+                </button>
+              )}
+              {!collapsed[group.folder] &&
+                group.tests.map((t) => {
+                  const matrix = matrices.get(t.path);
+                  const label = testLabel(t, pickRun(data, matrix?.file, t.path), undefined, matrix);
+                  return (
+                    <button
+                      key={t.path}
+                      type="button"
+                      title={t.path}
+                      onClick={() => setSelection({ kind: "test", id: t.path })}
+                      className={clsx(
+                        "focus-ring flex w-full items-center gap-2 rounded-[8px] py-1.5 pr-2.5 text-left text-[13px] hover:bg-surface-2",
+                        group.folder ? "pl-7" : "pl-2.5",
+                        t.path === test?.path && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]",
+                      )}
+                    >
+                      <span className={clsx("h-[7px] w-[7px] shrink-0 rounded-full", t.steps === 0 ? "ring-1 ring-muted" : STATE_DOT[overallState(t, pickRun(data, matrix?.file, t.path), matrix)])} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate">{testName(t.path).split("/").pop()}</span>
+                      <span className={clsx("text-[11px]", label.tone)}>{label.text}</span>
+                    </button>
+                  );
+                })}
+            </div>
+          ))}
+          {signIns.size > 0 && (
+            <>
+              <p className="mt-2 px-2.5 text-[11px] text-muted">Used by environments to sign in</p>
+              {data.tests
+                .filter((t) => signIns.has(t.path))
+                .map((t) => (
                   <button
                     key={t.path}
                     type="button"
                     title={t.path}
                     onClick={() => setSelection({ kind: "test", id: t.path })}
                     className={clsx(
-                      "focus-ring flex w-full items-center gap-2 rounded-[8px] py-1.5 pr-2.5 text-left text-[13px] hover:bg-surface-2",
-                      group.folder ? "pl-7" : "pl-2.5",
-                      t.path === test?.path && "bg-surface-2 shadow-[inset_2px_0_0_var(--accent)]",
+                      "focus-ring flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1 text-left text-[12px] text-muted hover:bg-surface-2",
+                      t.path === test?.path && "bg-surface-2 text-txt shadow-[inset_2px_0_0_var(--accent)]",
                     )}
                   >
-                    <span className={clsx("h-[7px] w-[7px] shrink-0 rounded-full", t.steps === 0 ? "ring-1 ring-muted" : STATE_DOT[overallState(t, pickRun(data, matrix?.file, t.path), matrix)])} aria-hidden="true" />
+                    <LogIn size={12} className="shrink-0" />
                     <span className="min-w-0 flex-1 truncate">{testName(t.path).split("/").pop()}</span>
-                    <span className={clsx("text-[11px]", label.tone)}>{label.text}</span>
                   </button>
-                );
-              })}
-          </div>
-        ))}
-        {signIns.size > 0 && (
-          <>
-            <p className="mt-2 px-2.5 text-[11px] text-muted">Used by environments to sign in</p>
-            {data.tests
-              .filter((t) => signIns.has(t.path))
-              .map((t) => (
-                <button
-                  key={t.path}
-                  type="button"
-                  title={t.path}
-                  onClick={() => setSelection({ kind: "test", id: t.path })}
-                  className={clsx(
-                    "focus-ring flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1 text-left text-[12px] text-muted hover:bg-surface-2",
-                    t.path === test?.path && "bg-surface-2 text-txt shadow-[inset_2px_0_0_var(--accent)]",
-                  )}
-                >
-                  <LogIn size={12} className="shrink-0" />
-                  <span className="min-w-0 flex-1 truncate">{testName(t.path).split("/").pop()}</span>
-                </button>
-              ))}
-          </>
-        )}
+                ))}
+            </>
+          )}
 
-        {data.problems.map((p) => (
-          <p key={p.file} className="px-2.5 py-1 text-[11px] text-danger" title={p.error}>
-            {p.file}: {p.error.includes("[run]") ? "has old run settings" : "has a syntax error"}
-          </p>
-        ))}
+          <div className="mt-3 border-t border-line pt-2">
+            {!modules.length && <button type="button" className={navRow} onClick={() => setNewModule(true)}><Plus size={15} />New module</button>}
+            {!suites.length && <button type="button" className={navRow} onClick={() => setDialog({ kind: "newSuite" })}><Plus size={15} />New suite</button>}
+            {!environments.length && <button type="button" className={navRow} onClick={() => setDialog({ kind: "newEnvironment" })}><Plus size={15} />New environment</button>}
+            {!data.tests.length && <button type="button" className={navRow} onClick={() => setDialog({ kind: "newTest", folder: "" })}><Plus size={15} />New test</button>}
+            <button type="button" className={navRow} onClick={() => setView("screenmap")}><Waypoints size={15} />Create from screen map</button>
+          </div>
+          {data.problems.map((p) => (
+            <p key={p.file} className="px-2.5 py-1 text-[11px] text-danger" title={p.error}>
+              {p.file}: {p.error.includes("[run]") ? "has old run settings" : "has a syntax error"}
+            </p>
+          ))}
+        </div>
       </aside>}
 
       {newModule && <NewModule modules={modules} onClose={() => setNewModule(false)} onCreated={(id) => { setNewModule(false); setSelection({ kind: "catalog", id }); }} />}
@@ -979,7 +1043,8 @@ export function LabView() {
       ) : showCoverage ? (
         <div className="flex min-w-0 flex-1 flex-col"><RunBar runs={data.runs ?? []} /><CoveragePanel key={data.dir} lab={data} impact={impact} onOpen={setSelection} /></div>
       ) : catalog ? (
-        <CatalogPanel key={catalog.file} initialScenario={selection?.kind === "catalog" ? selection.scenario : undefined} module={catalog} serial={serial} runs={data.runs ?? (running ? [running] : [])} runBar={<RunBar runs={data.runs ?? []} />}
+        <CatalogPanel key={catalog.file} title={variants.get(catalog.file)?.title}
+          probes={probeResults(data, coverage(data, []), inventory.data)} initialScenario={selection?.kind === "catalog" ? selection.scenario : undefined} module={catalog} serial={serial} runs={data.runs ?? (running ? [running] : [])} runBar={<RunBar runs={data.runs ?? []} />}
           renderResult={(last) => <StepsCard title="Run evidence" last={last} empty="Run a scenario to see the results." marked={[]} />} />
       ) : suite ? (
         <SuitePanel
@@ -1023,7 +1088,7 @@ export function LabView() {
       ) : (
         <div className="min-w-0 flex-1 px-6 py-5">
           <RunBar runs={data.runs ?? []} />
-          <EmptyState icon={<FlaskConical size={18} />} title="Pick a test, an environment or a suite" hint="Or create one with the + buttons on the left." />
+          <EmptyState icon={<FlaskConical size={18} />} title="Choose or create a test" />
         </div>
       )}
 

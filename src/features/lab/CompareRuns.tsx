@@ -5,7 +5,7 @@ import { Checkbox } from "../../components/ui/Checkbox";
 import { Select } from "../../components/ui/Select";
 import { invoke } from "../../lib/tauri";
 import { qError } from "../../lib/query";
-import { compareRuns, maxReviewBytes, renderReview } from "./runComparison";
+import { compareRuns, maxReviewBytes, renderReview, visualVerdict } from "./runComparison";
 import type { Decision } from "./ReplayTrace";
 
 export function CompareRuns() {
@@ -78,6 +78,7 @@ export function CompareRuns() {
       }}>
         {[0, 0.1, 1, 5].map((value) => <option key={value} value={value}>{value}% of the frame</option>)}
       </Select>
+      {report && <p role="status">Visual verdict · {visualVerdict(report, threshold)} · Pixel tolerance never overrides expected fields or replay failures.</p>}
       <iframe title="Offline run comparison" sandbox="" className="h-[52vh] w-full rounded-lg border border-line" srcDoc={page} />
       <div className="flex items-center justify-between gap-3">
         <Checkbox label="I reviewed all steps, images and field values for local export." checked={reviewed}

@@ -109,17 +109,15 @@ export function RestoreCanvas() {
     <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-3">
       <Button icon={ArrowLeft} size="sm" disabled={busy} onClick={() => useLabCanvas.setState({ open: false })}>Lab</Button>
       <h1 className="flex items-center gap-2 text-sm font-semibold"><RotateCcw size={16} />Restore state</h1>
-      <span className="h-4 w-px bg-line" />
-      <span className="text-muted">Draft checkout</span>
-      <div className="ml-auto flex items-center gap-3">
+      {draft && <div className="ml-auto flex flex-wrap items-center gap-3">
         {folder && <span title={folder.dir} className="max-w-40 truncate text-muted">{folder.dir.split("/").pop()}</span>}
         <Button icon={FolderOpen} disabled={busy} onClick={() => void open()}>{reading ? "Checking…" : "Open run folder"}</Button>
-      </div>
+      </div>}
     </header>
     {!draft || !folder ? <div className="m-auto max-w-md space-y-3 p-6 text-center">
       <Layers className="mx-auto text-accent" size={28} />
       <h2 className="text-base font-semibold">{reading ? "Replaying saved traces…" : "Start from a saved draft"}</h2>
-      <p className="text-[13px] leading-relaxed text-muted">Choose a synthetic checkout run folder. Review the saved screen, SQLite draft and service history before sending any input.</p>
+      <p className="text-[13px] leading-relaxed text-muted">Open a synthetic checkout run to review its screen, draft and service history.</p>
       {folder?.issues.map((issue) => <p role="alert" key={issue} className="text-warn">{issue}</p>)}
       {error && <ErrorBox message={error} />}
       <Button variant="primary" icon={FolderOpen} disabled={reading} onClick={() => void open()}>Choose folder</Button>
@@ -157,7 +155,7 @@ export function RestoreCanvas() {
                 {report ? "Run again" : fork ? "Restore as new branch" : "Restore and continue"}
               </Button>}
           </div>
-        </section> : <p className="p-4 leading-relaxed text-muted">Review only. Start Lab with a matching private fleet to restore on a device. See the Lab guide for session setup.</p>}
+        </section> : <p className="p-4 leading-relaxed text-muted">Review only. Restoring requires a matching private fleet.</p>}
         <div className="mt-auto flex items-center gap-2 border-t border-line p-4 text-muted"><Database size={14} />Original run preserved</div>
       </aside>
     </div>}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Check, ChevronDown, CircleStop, Ellipsis, FlaskConical, FolderOpen, Layers, Play, Save, Trash2, Wand2, X } from "lucide-react";
+import { Check, ChevronDown, CircleStop, Ellipsis, FlaskConical, FolderOpen, Layers, Play, Save, Trash2, Wand2, X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Menu } from "../../components/ui/Menu";
@@ -23,6 +23,7 @@ import { LabList } from "./LabList";
 import { LabPicker } from "./LabPicker";
 import { LabSetup } from "./LabSetup";
 import { LabView } from "./LabView";
+import { LabWorkspace } from "./LabWorkspace";
 import { PreviewCanvas } from "./PreviewCanvas";
 import type { Proposal } from "./proposals";
 import { useLabCanvas } from "./restoreState";
@@ -57,21 +58,12 @@ const few = (titles: string[], noun: string) => (titles.length > 2 ? `${titles.l
 
 export function LabHome() {
   const lab = useLab(true);
-  const library = useLabSession((s) => s.library);
-  const showLibrary = useLabSession((s) => s.showLibrary);
   const { open, tool } = useLabCanvas();
   if (open) return tool === "preview" ? <PreviewCanvas /> : <RestoreCanvas />;
   if (!lab.data) return <LabView />;
-  if (!library) return <LabScreen key={lab.data.dir} lab={lab.data} />;
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 pb-2">
-        <Button icon={ArrowLeft} onClick={() => showLibrary(false)}>Back to Lab</Button>
-        {lab.data.queue && !lab.data.queue.done && <StopButton lab={lab.data} label="Stop all" />}
-      </div>
-      <div className="min-h-0 flex-1"><LabView /></div>
-    </div>
-  );
+  return <LabWorkspace key={lab.data.dir} lab={lab.data} stop={<StopButton lab={lab.data} label="Stop all" />}>
+    <LabScreen lab={lab.data} />
+  </LabWorkspace>;
 }
 
 function StopButton({ lab, label = "Stop" }: { lab: Lab; label?: string }) {
@@ -257,10 +249,10 @@ function LabScreen({ lab }: { lab: Lab }) {
 
   return (
     <div className="flex h-full min-h-0 gap-2">
-      <section aria-label="Lab" className="panel @container/lab flex min-w-0 flex-1 flex-col text-[12px]">
+      <section aria-label="Lab" className="@container/lab flex min-w-0 flex-1 flex-col overflow-hidden text-[12px]">
         <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
           <h2 className="sr-only">Lab</h2>
-          {word("Test")}
+          {!!pick.tests.length && word("Test")}
           <LabPicker label="What do you want to test?" empty="Choose tests" summary={few(pick.tests.map(suiteTitle), "suites")} disabled={busy} picked={pick.tests}
             choices={suiteChoices(lab).map((file) => {
               const made = lab.suites?.find((s) => s.file === file)?.environment;
@@ -269,32 +261,32 @@ function LabScreen({ lab }: { lab: Lab }) {
             })}
             onChange={(tests) => setStored(withTests(lab, pick, tests))}
             newLabel="New test from the screen map" onNew={() => useTraffic.getState().setActiveView("screenmap")} />
-          {word("on")}
+          {!!pick.tests.length && !!pick.environments.length && word("on")}
           <LabPicker label="Which app and server?" empty="Choose an environment" summary={few(pick.environments.map((file) => titleOf(lab, file)), "environments")} disabled={busy} picked={pick.environments}
             choices={(lab.environments ?? []).map((e) => ({ id: e.file, title: environmentTitle(e), hint: environmentHint(e) }))}
             onChange={(environments) => setStored({ ...pick, environments })}
             onEdit={(file) => setEditing({ kind: "environment", file })} newLabel="New environment" onNew={() => setEditing({ kind: "environment" })} />
-          {word("as")}
+          {!!pick.environments.length && word("as")}
           <LabPicker label="Who is using the app?" empty="Default profile" summary={few(pick.profiles.map((file) => titleOf(lab, file)), "profiles") || "Default profile"} disabled={busy} picked={pick.profiles}
             choices={(lab.profiles ?? []).map((p) => ({ id: p.file, title: environmentTitle(p), hint: profileHint(p) }))}
             onChange={(profiles) => setStored({ ...pick, profiles })}
             onEdit={(file) => setEditing({ kind: "profile", file })} newLabel="New profile" onNew={() => setEditing({ kind: "profile" })} />
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <MoreMenu lab={lab} />
-            {!busy && <SavedMenu lab={lab} pick={pick} onPick={setStored} onSave={() => setNaming(true)} />}
+            {!busy && (!!lab.plans?.length || (!!pick.tests.length && !!pick.environments.length)) && <SavedMenu lab={lab} pick={pick} onPick={setStored} onSave={() => setNaming(true)} />}
             {busy ? (
               <StopButton lab={lab} />
             ) : (
               <Button variant="primary" icon={Play} className="whitespace-nowrap" disabled={Boolean(empty) || pending} title={columns.length > 1 ? "Each test runs once in every column" : undefined}
                 onClick={() => run(runTests(lab, pick.tests))}>
-                {downloading ? "Downloading the app" : `Run ${rows.length} ${rows.length === 1 ? "test" : "tests"}`}
+                {downloading ? "Downloading the app" : !rows.length ? "Run" : `Run ${rows.length} ${rows.length === 1 ? "test" : "tests"}`}
               </Button>
             )}
           </div>
         </header>
         <QueueProblems lab={lab} />
         {empty && mode === "list" ? (
-          <EmptyState icon={<FlaskConical size={18} />} title={empty} hint="Complete the line above, then press Run" />
+          <EmptyState icon={<FlaskConical size={18} />} title={empty} />
         ) : mode === "canvas" ? (
           <LabCanvas lab={lab} rows={rows} columns={columns} open={open} bar={bar} onOpen={(id, column) => setOpen(id ? { id, column } : null)} />
         ) : (

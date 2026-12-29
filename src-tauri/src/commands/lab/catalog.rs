@@ -509,6 +509,28 @@ pub async fn lab_catalog_check(
 }
 
 #[tauri::command]
+pub fn lab_requirements(agent: State<'_, AgentState>, dir: String, revision: Option<String>, requirements: Option<Value>,
+    approve: Option<String>, proposal_revision: Option<String>, quarantine: Option<Value>) -> Result<Value, String> {
+    use lab_catalog::requirements;
+    let root = lab_dir(&agent.store)?;
+    if root.to_str() != Some(&dir) { return Err("Lab changed. Reload the plan.".into()); }
+    if requirements.is_some() || approve.is_some() || quarantine.is_some() {
+        if agent.store.active_lab_runs() != 0 { return Err("Wait for active Lab runs to finish.".into()); }
+        let rev = revision.as_deref().ok_or("Review the current plan first.")?;
+        if let Some(holds) = quarantine {
+            return requirements::quarantine(&root,rev,holds);
+        }
+        if let Some(data) = requirements {
+            return requirements::save(&root, rev, data);
+        }
+        if let Some(id) = approve {
+            requirements::approve(&root, rev, &id, proposal_revision.as_deref().ok_or("Review this proposal first.")?)?;
+        }
+    }
+    requirements::read(&root)
+}
+
+#[tauri::command]
 pub fn lab_catalog_create(agent: State<'_, AgentState>, id: String, name: String, package: String) -> Result<String, String> {
     lab_catalog::create(&lab_dir(&agent.store)?, &id, &name, &package)
 }
@@ -524,7 +546,7 @@ pub fn lab_catalog_save(agent: State<'_, AgentState>, proposals: State<'_, Propo
     lab_catalog::append(&root, &file, &revision, addition)
 }
 
-fn foreground(dump: &str, package: &str) -> bool {
+pub(super) fn foreground(dump: &str, package: &str) -> bool {
     dump.lines()
         .filter(|line| line.contains("topResumedActivity") || line.contains("mResumedActivity"))
         .find_map(|line| line.split_whitespace().find_map(|word| word.split_once('/')))
@@ -533,6 +555,111 @@ fn foreground(dump: &str, package: &str) -> bool {
 
 fn installed_version(dump: &str) -> Option<&str> {
     dump.lines().find_map(|line| line.trim().strip_prefix("versionName="))
+}
+
+fn changed_builds(root: &std::path::Path, catalog: &Value) -> Vec<String> {
+    let root = root.canonicalize().ok();
+    let mut cache = BTreeMap::new();
+    let mut changed = Vec::new();
+    for module in catalog.as_array().into_iter().flatten() {
+        let (Some(file), Some(name)) = (module["file"].as_str(), module["fresh_install"]["apk"].as_str()) else { continue };
+        for case in module["scenarios"].as_array().into_iter().flatten() {
+            let (Some(id), Some(previous)) = (case["id"].as_str(), case["last"]["runContext"]["apk"].as_str()) else { continue };
+            let current = cache.entry(name).or_insert_with(|| {
+                let dir = root.as_ref()?;
+                let path = dir.join(name).canonicalize().ok()?;
+                if path.parent() != Some(dir.as_path()) || !path.is_file() { return None; }
+                bh_agent::lab::baseline::file_revision(&path).ok()
+            });
+            if current.as_deref() != Some(previous) {
+                changed.push(format!("{file}#{id}"));
+            }
+        }
+    }
+    changed
+}
+
+#[tauri::command]
+pub async fn lab_changed_builds(app: tauri::AppHandle, agent: State<'_, AgentState>, dir: String) -> Result<Vec<String>, String> {
+    let lab = lab_dir(&agent.store)?;
+    if lab.to_str() != Some(&dir) { return Err("Lab changed. Reload the plan.".into()); }
+    let root = crate::apks::resolve_apks_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || changed_builds(&root, &json!(lab_catalog::list(&lab).0)))
+        .await.map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn lab_explore_apk(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    agent: State<'_, AgentState>,
+    dir: String,
+    file: String,
+    revision: String,
+    scenario: String,
+    plan_revision: String,
+    seconds: Option<u64>,
+    width: Option<u32>,
+    reference: Option<bool>,
+) -> Result<Value, String> {
+    let store = agent.store.clone();
+    let root = lab_dir(&store)?;
+    if root.to_str() != Some(&dir) || lab_catalog::requirements::scheduled(&root, &plan_revision, &file, &scenario, &revision)? {
+        return Err("Select a linked clean case in the current Lab.".into());
+    }
+    let module = lab_catalog::load(&root, &file, &revision)?;
+    module.exploration_controls(&scenario)?;
+    let inputs=module.exploration_inputs(&scenario)?;
+    let seconds=seconds.unwrap_or_default();
+    let width=width.unwrap_or_default();
+    let reference=reference.unwrap_or_default();
+    super::fresh::explore::limits(seconds,width)?;
+    if reference && seconds>0 {return Err("Capture a reference separately from stress.".into());}
+    if lab_catalog::requirements::is_quarantined(&root,&plan_revision,&file,&scenario,&revision)? {
+        return Err("Release the case before exploring it.".into());
+    }
+    let spec = module.services().ok_or("Missing draft services")?;
+    let plans = module.plans(&root, &file, std::slice::from_ref(&scenario))?;
+    let sqlite = configured_target(&module.app, &plans, super::configured_lab(&app)?.sqlite)?
+        .filter(|s| s.app == module.app);
+    let mut install = super::fresh::Install::prepare(
+        &crate::apks::resolve_apks_dir(&app)?, module.fresh_install.as_ref().ok_or("Select a clean APK")?,
+        &module.app, module.version_name.as_deref().ok_or("Missing version")?,
+    )?;
+    let run = json!({"phase":"Exploring APK","row":scenario,"step":0,"startedAt":now_ms(),"queue":[],"results":[],"total":1});
+    let (reservation, selection) = reserve_catalog(&store, "", run, async {
+        resolve(&app,&module,spec,"").await.map(Some)
+    }).await?;
+    let selected = selection.ok_or("Missing local services")?;
+    crate::commands::routes::list_routes(state.clone(),app.clone()).await?;
+    install.instance = selected.draft_run().ok_or("Missing isolated draft")?.to_owned();
+    let runner = state.get_runner().await.map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let slot = reservation.0.as_ref().ok_or("Lab reservation expired")?;
+        let controls = module.exploration_controls(&scenario)?;
+        let rules = module.block.iter().map(|p| bh_proxy::GuardRule { path:p.clone(), method:"*".into(), host:None }).collect();
+        let mut graph = Value::Null;
+        install.with_device(&app, runner.as_ref(), slot, |serial| {
+            if slot.stopped() { return Err("Stopped".into()); }
+            let (proxy, stats) = install.capture(&app, runner.clone(), serial, &selected, rules)?;
+            let outcome = super::guarded(|| {
+                install.install(runner.as_ref(),serial)?;
+                let baseline = selected.baseline.as_ref().ok_or("Missing baseline")?;
+                if let Some(url) = baseline.connectivity.as_deref() {
+                    install.simulate_connectivity(runner.as_ref(),serial,proxy.port,url,|| slot.stopped())?;
+                }
+                install.wait_for_android(runner.as_ref(),serial,|| slot.stopped())?;
+                tauri::async_runtime::block_on(baseline.recheck_before_steps(Some(&selected)))?;
+                let condition=module.contract(&scenario);
+                graph = install.explore(&runner,serial,slot,controls,&stats.guard,baseline,&selected.routes,sqlite.as_ref(),
+                    &inputs,&root,&condition,width,seconds,reference)?;
+                Ok(())
+            });
+            tauri::async_runtime::block_on(proxy.stop());
+            outcome
+        })?;
+        Ok::<_, String>(graph)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -544,6 +671,8 @@ pub async fn lab_catalog_run(
     revision: String,
     scenarios: Vec<String>,
     regression_dir: Option<String>,
+    plan_revision: Option<String>,
+    campaign: Option<crate::commands::lab_history::Campaign>,
     regression_partner: Option<String>,
     regression_peer: Option<String>,
     approve_draft: Option<bool>,
@@ -565,6 +694,22 @@ pub async fn lab_catalog_run(
     } else if regression_partner.is_some() || regression_peer.is_some() {
         return Err("Select the original Lab for a scheduled pair.".into());
     }
+    if campaign.as_ref().is_some_and(|c| !c.valid() || plan_revision.is_none()) {
+        return Err("Invalid campaign metadata.".into());
+    }
+    if let Some(plan) = plan_revision {
+        if regression_dir.is_none() || regression_partner.is_some() || regression_peer.is_some() {
+            return Err("Choose a single scheduled plan case.".into());
+        }
+        let probe = lab_catalog::requirements::scheduled(&dir, &plan, &file, &scenarios[0], &revision)?;
+        let held=lab_catalog::requirements::is_quarantined(&dir,&plan,&file,&scenarios[0],&revision)?;
+        if held != campaign.as_ref().is_some_and(|c|c.mode=="quarantine") {
+            return Err("Run quarantined cases separately.".into());
+        }
+        if campaign.as_ref().is_some_and(|c| (c.mode == "probes") != probe) {
+            return Err("Keep fault probes separate from regression campaigns.".into());
+        }
+    }
     let proposal = if let Some(id) = proposal_id.as_deref() {
         if approve_draft != Some(true) || scenarios.len() != 1 || store.active_lab_runs() != 0 {
             return Err("Approve one repair while Lab is idle.".into());
@@ -579,6 +724,8 @@ pub async fn lab_catalog_run(
     }
     let offline = module.services().is_some_and(|c| c.fixture.is_some());
     let mut options = RunOptions {
+        contract: campaign.as_ref().map(|_| module.contract(&scenarios[0])),
+        campaign,
         app: Some(module.app.clone()),
         ..RunOptions::default()
     };
@@ -743,6 +890,23 @@ fn configured_target(app: &str, plans: &[lab_catalog::Plan], sqlite: Option<bh_c
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_replaced_or_missing_apks_with_unchanged_filenames() {
+        let dir=std::env::temp_dir().join(bh_routes::share::new_uuid());
+        std::fs::create_dir(&dir).unwrap();
+        let path=dir.join("local.apk");
+        std::fs::write(&path,b"first").unwrap();
+        let digest=bh_agent::lab::baseline::file_revision(&path).unwrap();
+        let catalog=json!([{"file":"catalog/a.toml","fresh_install":{"apk":"local.apk"},"scenarios":[
+            {"id":"first","last":{"runContext":{"apk":digest}}}]}]);
+        assert!(changed_builds(&dir,&catalog).is_empty());
+        std::fs::write(&path,b"second").unwrap();
+        assert_eq!(changed_builds(&dir,&catalog),["catalog/a.toml#first"]);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(changed_builds(&dir,&catalog),["catalog/a.toml#first"]);
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     fn attached(file: &LoadedFile) -> bh_proxy::SharedRoutes {
         Arc::new(std::sync::RwLock::new(bh_proxy::ActiveRoutes {

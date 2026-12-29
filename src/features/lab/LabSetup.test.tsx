@@ -38,6 +38,7 @@ describe("LabSetup", () => {
     for (const title of ["Device", "Argent", "Lab folder", "Environment", "Services", "Test account", "Sign-in test"]) {
       expect(html).toContain(title);
     }
+    expect(html).toContain('aria-label="Close setup"');
     expect(html).toContain("Start one in Emulators or connect a phone");
     expect(html).not.toContain("top bar");
   });

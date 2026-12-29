@@ -124,7 +124,7 @@ export function ParallelCheckout() {
           <h2 className="flex-1 text-base font-semibold">Parallel checkout</h2>
           <Button icon={X} size="icon" disabled={busy} aria-label="Close checkout" onClick={() => setOpen(false)} />
         </header>
-        <p className="leading-relaxed text-muted">Lab restarts the synthetic app on four private emulators. Each device gets its own capture and draft. The scenarios share one service and stop before order submission.</p>
+        <p className="leading-relaxed text-muted">Four private emulators share one service. Each restarts the app with a separate draft and capture, stopping before submission.</p>
         {fleet && <ul className="divide-y divide-line rounded-xl bg-surface ring-1 ring-line">
           {fleet.serials.map((serial, i) => <CheckoutRow key={serial} serial={serial} label={labels[i]} row={progress[serial]}
             busy={busy} stopping={stopping.includes(serial)} stop={() => void stop(serial)} />)}
@@ -138,8 +138,8 @@ export function ParallelCheckout() {
           </details>
         </div>}
         {error && <ErrorBox message={error} />}
-        <footer className="flex items-center justify-between gap-3">
-          <span className="text-[12px] text-muted">{busy ? "Stopping one device leaves the others running." : "Only the dedicated Lab fleet can run these checks."}</span>
+        <footer className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-[12px] text-muted">{busy ? "Stopping one device leaves the others running." : "Dedicated Lab devices only"}</span>
           <Button icon={Play} variant="primary" disabled={!fleet || busy} onClick={() => void start()}>{busy ? "Running…" : "Run on 4 devices"}</Button>
         </footer>
       </div>

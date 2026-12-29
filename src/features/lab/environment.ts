@@ -122,6 +122,7 @@ export function withServices(env: LabEnvironment, on: boolean, services: string[
 
 export function whoAnswers(env: LabEnvironment): string {
   const [mocks, local] = [env.mocks !== undefined, env.routes !== undefined];
+  if (env.guard?.local_only) return "Only selected mocks and local services can answer. Other proxy requests are blocked.";
   if (!mocks && !local) return "Every request goes to the real server.";
   const first = mocks && local ? "Your mocks answer first, then the local service." : mocks ? "Your mocks answer first." : "The local service answers first.";
   return `${first} Everything else goes to the real server.`;
@@ -158,6 +159,7 @@ export function refuses(env: LabEnvironment): string {
 }
 
 export function ordersRule(env: LabEnvironment): string {
+  if (env.guard?.local_only) return "Local only already blocks external proxy requests.";
   if (!protects(env)) return "A test can send real orders";
   const [mocks, local] = [env.mocks !== undefined, env.routes !== undefined];
   const first = mocks && local ? ", unless your mocks or the local service answer first" : mocks ? ", unless your mocks answer first" : local ? ", unless the local service answers first" : "";

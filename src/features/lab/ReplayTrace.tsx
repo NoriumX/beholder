@@ -161,7 +161,7 @@ export function ReplayTrace({ catalog }: { catalog?: Selection }) {
       </Button>
       <Modal open={open} onClose={close} ariaLabel="Offline replay" width={mode === "compare" ? 980 : 780} className="!max-w-[calc(100vw-3rem)]">
         <div className="space-y-4 p-5 text-[13px] text-txt">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-[16px] font-semibold">Offline replay</h2>
             {!catalog && <SegmentedControl ariaLabel="Review mode" value={mode} onChange={setMode}
               options={[{ value: "trace", label: "Single trace" }, { value: "compare", label: "Compare runs" }]} />}
@@ -170,8 +170,8 @@ export function ReplayTrace({ catalog }: { catalog?: Selection }) {
           {mode === "compare" ? <CompareRuns /> : <>
           {!result && <p className="leading-relaxed text-muted">
             {catalog ? `Check a recording against the UI steps in ${catalog.scenario}. Use a recording without an embedded plan.` :
-              "Check a recorded sequence against its embedded plan. Try a sample or open a local trace."}
-            {" "}Replay leaves devices, services and Lab history untouched.
+              "Choose a sample or open a trace with an embedded plan."}
+            {" "}Replay is read-only.
           </p>}
           {!catalog && <div className="flex flex-wrap gap-2">
             {examples.map(({ label: name, trace }) => (

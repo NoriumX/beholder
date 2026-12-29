@@ -91,3 +91,31 @@ describe("offline comparison", () => {
     expect(pair).toEqual(snapshot);
   });
 });
+
+it("requires aligned images for a visual verdict and preserves the functional verdict", async () => {
+  const { visualVerdict } = await import("./runComparison");
+  const comparison = await compareRuns(reference, reference, replay);
+  expect(visualVerdict(comparison, 1)).toBe("inconclusive");
+  comparison.steps[0].difference = 1;
+  expect(visualVerdict(comparison, 1)).toBe("pass");
+  expect(visualVerdict(comparison, 0.9)).toBe("fail");
+  expect(comparison.decisions[1].verdict).toBe("pass");
+});
+
+it("never lets pixel tolerance override exact expected fields or a failed replay", async () => {
+  const { visualVerdict } = await import("./runComparison");
+  const report = await compareRuns(reference, reference, replay);
+  report.steps[0].difference = 0.0983;
+  const amount = report.steps[0].fields.find(f => f.key === "total")!;
+  expect(visualVerdict(report, 0.1)).toBe("pass");
+  amount.next = "100";
+  expect(visualVerdict(report, 100)).toBe("fail");
+  expect(renderReview(report, 0.1)).toContain("Expected field mismatch");
+  amount.next = undefined;
+  expect(visualVerdict(report, 100)).toBe("inconclusive");
+  amount.next = amount.expected;
+  report.decisions[1] = { ...pass, verdict: "fail" };
+  expect(visualVerdict(report, 0.1)).toBe("fail");
+  report.decisions[1] = { ...pass, verdict: "inconclusive" };
+  expect(visualVerdict(report, 0.1)).toBe("inconclusive");
+});
