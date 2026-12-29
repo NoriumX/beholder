@@ -24,7 +24,6 @@ describe("traffic store ingest", () => {
     const st = useTraffic.getState();
     expect(st.order).toEqual([1]);
     expect(st.exchanges.get(1)?.response?.status).toBe(200);
-    expect(st.requestCount).toBe(1);
   });
 
   it("keeps order stable across batches", () => {
@@ -57,23 +56,17 @@ describe("traffic store ingest", () => {
     expect(st.wsConnections.get(9)?.device).toBe("R5CT91");
   });
 
-  it("keeps the totals of each device apart and starts over after a clear", () => {
+  it("lists each device once, also when it only opened a socket, and starts over after a clear", () => {
     useTraffic.getState().clear();
     useTraffic.getState().ingest([
       { ...started(1), device: "Pixel_9_QA" },
       { ...started(2), device: "R5CT91" },
-      { ...completed(2, 500), device: "R5CT91" },
-      { ...completed(2, 500), device: "R5CT91" },
-      { type: "ExchangeFailed", id: 1, error: "boom" },
+      { ...started(3), device: "R5CT91" },
       { type: "Ws", kind: "Opened", id: 9, url: "wss://x.dev", opened_at: 1, device: "Pixel_10" },
     ]);
-    const { deviceTotals, sessionBytesIn, sessionFailed } = useTraffic.getState();
-    expect(deviceTotals.R5CT91).toMatchObject({ requests: 1, failed: 1, bytesIn: sessionBytesIn });
-    expect(deviceTotals.Pixel_9_QA).toMatchObject({ requests: 1, failed: 1, bytesIn: 0 });
-    expect(deviceTotals.Pixel_10).toMatchObject({ requests: 0 });
-    expect(sessionFailed).toBe(2);
+    expect(useTraffic.getState().seenDevices).toEqual(["Pixel_9_QA", "R5CT91", "Pixel_10"]);
     useTraffic.getState().clear();
-    expect(useTraffic.getState().deviceTotals).toEqual({});
+    expect(useTraffic.getState().seenDevices).toEqual([]);
   });
 
   it("opens a request of another device under All and one of the chosen device under its own", () => {
@@ -113,14 +106,12 @@ describe("traffic store bounds", () => {
     expect(st.exchanges.get(1)).toBeUndefined();
     expect(st.exchanges.get(2010)).toBeDefined();
     expect(st.order[0]).toBe(11);
-    expect(st.requestCount).toBe(2010);
   });
 
-  it("retains the latest window and full count after a burst of 100000 requests", () => {
+  it("retains the latest window after a burst of 100000 requests", () => {
     useTraffic.getState().clear();
     useTraffic.getState().ingest(Array.from({ length: 100_000 }, (_, i) => started(i + 1)));
     const state = useTraffic.getState();
-    expect(state.requestCount).toBe(100_000);
     expect(state.order[0]).toBe(100_001 - MAX_EXCHANGES);
     expect(state.exchanges.size).toBe(MAX_EXCHANGES);
     expect(state.seen.size).toBe(MAX_EXCHANGES);
@@ -133,7 +124,6 @@ describe("traffic store bounds", () => {
     const st = useTraffic.getState();
     expect(st.order).toEqual([1]);
     expect(st.exchanges.size).toBe(1);
-    expect(st.requestCount).toBe(2);
   });
 
   it("caps ws connections dropping closed ones first", () => {
@@ -195,79 +185,6 @@ describe("traffic store metro status", () => {
     expect(useTraffic.getState().metro).toEqual(metroStatus);
     useTraffic.getState().setMetro(null);
     expect(useTraffic.getState().metro).toBeNull();
-  });
-});
-
-const completedWithBody = (id: number, size = 10, wire: number | null = 4, status = 200): TrafficEvent => ({
-  type: "ExchangeCompleted",
-  id,
-  response: {
-    status,
-    headers: [],
-    body: { mime: null, size, wire_size: wire, truncated: false, text: "", is_binary: false },
-    ended_at: 2,
-  },
-  timing: { ttfb_ms: 5, download_ms: 3, total_ms: 8 },
-  protocol: "HTTP/1.1",
-});
-
-const startedWithBody = (id: number, size: number): TrafficEvent => ({
-  type: "ExchangeStarted",
-  id,
-  request: {
-    method: "POST",
-    url: `https://a.dev/${id}`,
-    host: "a.dev",
-    path: `/${id}`,
-    headers: [],
-    body: { mime: null, size, truncated: false, text: "", is_binary: false },
-    started_at: 1,
-  },
-});
-
-describe("traffic store session totals", () => {
-  it("accumulates wire bytes and failures beyond eviction", () => {
-    useTraffic.getState().clear();
-    const events: TrafficEvent[] = [];
-    const total = MAX_EXCHANGES + 5;
-    for (let id = 1; id <= total; id++) {
-      events.push(started(id));
-      events.push(completedWithBody(id, 10, 4, id % 2 === 0 ? 500 : 200));
-    }
-    useTraffic.getState().ingest(events);
-    const st = useTraffic.getState();
-    expect(st.exchanges.size).toBe(MAX_EXCHANGES);
-    expect(st.requestCount).toBe(total);
-    expect(st.sessionBytesIn).toBe(total * 4);
-    expect(st.sessionFailed).toBe(Math.floor(total / 2));
-  });
-
-  it("counts request body bytes once per unique start", () => {
-    useTraffic.getState().clear();
-    useTraffic.getState().ingest([startedWithBody(1, 25), startedWithBody(1, 25)]);
-    expect(useTraffic.getState().sessionBytesOut).toBe(25);
-  });
-
-  it("does not double count repeated completions", () => {
-    useTraffic.getState().clear();
-    useTraffic.getState().ingest([started(1), completedWithBody(1), completedWithBody(1)]);
-    expect(useTraffic.getState().sessionBytesIn).toBe(4);
-  });
-
-  it("counts failed events into sessionFailed", () => {
-    useTraffic.getState().clear();
-    useTraffic.getState().ingest([started(7), { type: "ExchangeFailed", id: 7, error: "x" }]);
-    expect(useTraffic.getState().sessionFailed).toBe(1);
-  });
-
-  it("resets session totals on clear", () => {
-    useTraffic.getState().clear();
-    useTraffic.getState().ingest([started(1), completedWithBody(1)]);
-    useTraffic.getState().clear();
-    const st = useTraffic.getState();
-    expect(st.sessionBytesIn).toBe(0);
-    expect(st.sessionBytesOut).toBe(0);
-    expect(st.sessionFailed).toBe(0);
   });
 });
 

@@ -7,12 +7,12 @@ vi.stubGlobal("window", {});
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 
 const { WebSocketsView } = await import("./WebSocketsView");
-const { NO_TOTALS, useTraffic } = await import("../../store/traffic");
+const { useTraffic } = await import("../../store/traffic");
 
 function render(...devices: string[]) {
   const connections = devices.map((device, id): [number, WsConnection] => [id, { id, device, url: "wss://live.dev/feed", openedAt: 1, closed: true, frames: [] }]);
   useTraffic.getInitialState().wsConnections = new Map(connections);
-  useTraffic.getInitialState().deviceTotals = Object.fromEntries(devices.map((device) => [device, NO_TOTALS]));
+  useTraffic.getInitialState().seenDevices = devices;
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
       <WebSocketsView />
@@ -21,7 +21,7 @@ function render(...devices: string[]) {
 }
 
 afterEach(() => {
-  Object.assign(useTraffic.getInitialState(), { wsConnections: new Map(), deviceTotals: {}, targetSerial: null, targetAvd: null });
+  Object.assign(useTraffic.getInitialState(), { wsConnections: new Map(), seenDevices: [], targetSerial: null, targetAvd: null });
 });
 
 it("names the device of each connection only when there are several", () => {

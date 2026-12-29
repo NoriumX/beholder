@@ -29,7 +29,7 @@ export function useDeviceTabs() {
   const sessions = useDeviceSessions();
   const { data: devices = NO_DEVICES, dataUpdatedAt: readAt } = useAdbDevicesQuery();
   const { data: avds = NO_AVDS } = useAvdsQuery();
-  const seen = useTraffic((s) => Object.keys(s.deviceTotals).join("\n"));
+  const seen = useTraffic((s) => s.seenDevices.join("\n"));
   const all = useTraffic((s) => s.allDevices);
   const booting = useTraffic((s) => (s.onboarding?.booted ? null : s.onboarding?.avdName ?? null));
   const tabs = useMemo(
@@ -43,7 +43,7 @@ export function useDeviceTabs() {
 
 export function useDeviceFilter() {
   const { chosen, several, all } = useDeviceTabs();
-  const seen = useTraffic((s) => Object.keys(s.deviceTotals).join("\n"));
+  const seen = useTraffic((s) => s.seenDevices.join("\n"));
   const deviceName = useDeviceNames(seen.split("\n"));
   const device = all || !several || !chosen ? null : chosen.session?.device ?? chosen.id;
   return { device, several, deviceName };
