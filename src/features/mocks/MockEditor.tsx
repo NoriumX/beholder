@@ -181,6 +181,11 @@ function MockForm({ target, mocks, onClose }: { target: MockTarget; mocks: MockE
             </div>
           )}
 
+          <label className="flex items-center gap-2">Delay before reply (ms)
+            <Input type="number" min={0} max={60000} placeholder="0" value={form.delay ?? ""}
+              onChange={(e) => change({ delay: e.target.value })} aria-invalid={problem?.field === "delay"} />
+          </label>
+          {problem?.field === "delay" && <Problem text={problem.text} />}
           {choices.length > 0 && (
             <div>
               <p id="mock-when" className="mb-2 font-medium text-txt">When?</p>

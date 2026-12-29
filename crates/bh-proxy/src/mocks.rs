@@ -28,6 +28,8 @@ pub struct Mock {
     pub body: Value,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lost: bool,
+    #[serde(default, skip_serializing_if = "no_delay")]
+    pub delay_ms: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub then: Vec<Reply>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -47,6 +49,12 @@ pub struct Reply {
     pub body: Value,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lost: bool,
+    #[serde(default, skip_serializing_if = "no_delay")]
+    pub delay_ms: u32,
+}
+
+fn no_delay(ms: &u32) -> bool {
+    *ms == 0
 }
 
 fn ok() -> u16 {
@@ -92,6 +100,7 @@ pub struct MockReply {
     pub status: u16,
     pub body: String,
     pub lost: bool,
+    pub delay_ms: u32,
 }
 
 pub struct Ask<'a> {
@@ -142,6 +151,9 @@ impl Mock {
         }
         if self.then.len() > MAX_REPLIES {
             return Err(format!("then holds at most {MAX_REPLIES} answers"));
+        }
+        if self.delay_ms > 60_000 || self.then.iter().any(|r| r.delay_ms > 60_000) {
+            return Err("Use a delay from 0 to 60000 milliseconds".into());
         }
         check_reply(self.status, &self.body)?;
         self.then.iter().try_for_each(|r| check_reply(r.status, &r.body).map_err(|e| format!("then: {e}")))
@@ -287,7 +299,8 @@ pub fn reply(mocks: &[ActiveMock], ask: &Ask, today: NaiveDate) -> Option<MockRe
     let turn = entry.turn(ask.device.first().map_or("", String::as_str));
     let later = turn.checked_sub(1).and_then(|n| mock.then.get(n).or(mock.then.last()));
     let (status, body, lost) = later.map_or((mock.status, &mock.body, mock.lost), |r| (r.status, &r.body, r.lost));
-    Some(MockReply { id: mock.id.clone(), status, body: render(body, today), lost })
+    let delay_ms = later.map_or(mock.delay_ms, |r| r.delay_ms);
+    Some(MockReply { id: mock.id.clone(), status, body: render(body, today), lost, delay_ms })
 }
 
 #[cfg(test)]
@@ -306,6 +319,7 @@ mod tests {
             status: 200,
             body: json!({"from": id}),
             lost: false,
+            delay_ms: 0,
             then: Vec::new(),
             devices: Vec::new(),
             group: None,
@@ -319,6 +333,19 @@ mod tests {
 
     fn day() -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 12, 31).unwrap()
+    }
+
+    #[test]
+    fn delays_are_bounded_and_can_end_on_retry() {
+        let delayed = |ms| serde_json::from_value::<Mock>(json!({"id":"slow","method":"GET","path":"/items",
+            "delay_ms":ms, "lost":true, "then":[{"status":200,"delay_ms":1}]})).unwrap();
+        assert!(delayed(60001).validate().is_err());
+        let mocks = [ActiveMock::new(delayed(500))];
+        let next = || reply(&mocks, "GET", "example.test", "/items", b"", day()).unwrap();
+        let first = next();
+        assert!(first.lost);
+        assert_eq!(first.delay_ms,500);
+        assert_eq!(next().delay_ms,1);
     }
 
     #[test]
@@ -417,8 +444,8 @@ mod tests {
             Mock { group: Some(String::new()), ..base.clone() },
             Mock { body: json!("x".repeat(MAX_BODY)), ..base.clone() },
             Mock { query: [(String::new(), "1".to_string())].into(), ..base.clone() },
-            Mock { then: vec![Reply { status: 99, body: Value::Null, lost: false }], ..base.clone() },
-            Mock { then: vec![Reply { status: 200, body: Value::Null, lost: false }; MAX_REPLIES + 1], ..base.clone() },
+            Mock { then: vec![Reply { status: 99, body: Value::Null, lost: false, delay_ms: 0 }], ..base.clone() },
+            Mock { then: vec![Reply { status: 200, body: Value::Null, lost: false, delay_ms: 0 }; MAX_REPLIES + 1], ..base.clone() },
         ];
         for mock in bad {
             assert!(put(&mut Vec::new(), mock.clone()).is_err(), "{mock:?}");
@@ -470,7 +497,7 @@ mod tests {
 
     #[test]
     fn turning_a_mock_on_starts_its_answers_again() {
-        let failing = Mock { status: 500, then: vec![Reply { status: 200, body: Value::Null, lost: false }], ..mock("a", "/a", None) };
+        let failing = Mock { status: 500, then: vec![Reply { status: 200, body: Value::Null, lost: false, delay_ms: 0 }], ..mock("a", "/a", None) };
         let mut mocks = Vec::new();
         put(&mut mocks, failing).unwrap();
         let ask = |mocks: &[ActiveMock]| reply(mocks, "POST", "x", "/a", b"", NaiveDate::default()).unwrap().status;
@@ -500,7 +527,7 @@ mod tests {
     #[test]
     fn each_device_goes_through_the_answers_on_its_own() {
         let mut mocks = Vec::new();
-        put(&mut mocks, Mock { status: 500, then: vec![Reply { status: 200, body: Value::Null, lost: false }], ..mock("a", "/a", None) }).unwrap();
+        put(&mut mocks, Mock { status: 500, then: vec![Reply { status: 200, body: Value::Null, lost: false, delay_ms: 0 }], ..mock("a", "/a", None) }).unwrap();
         let status = |device: &str| ask_on(&mocks, &[device]).unwrap().1;
         assert_eq!((status("one"), status("two"), status("one"), status("two")), (500, 500, 200, 200));
         assert_eq!(mocks[0].hits(), 4);

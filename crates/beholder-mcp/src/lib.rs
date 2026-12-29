@@ -114,7 +114,9 @@ fn valid(field: &Value, value: &Value) -> bool {
         Some("string") => value
             .as_str()
             .is_some_and(|s| !s.trim().is_empty() && !s.contains('\0')),
-        Some("integer") => value.as_i64().is_some_and(|n| n >= 0),
+        Some("integer") => value.as_i64().is_some_and(|n| {
+            n >= field["minimum"].as_i64().unwrap_or(0) && n <= field["maximum"].as_i64().unwrap_or(i64::MAX)
+        }),
         Some("number") => value.as_f64().is_some_and(|n| n >= 0.0),
         Some("boolean") => value.is_boolean(),
         Some("object") if field["properties"].is_object() => validate_object(field, value).is_ok(),
@@ -382,7 +384,7 @@ pub fn catalog() -> &'static [Tool] {
         Tool {
             name: "beholder_mock_set",
             description: "Add a mock, or replace the one with the same id, outside active Lab runs. Beholder answers a matching request itself with status and the JSON body; requests that match no mock go on as before. path is the request path without query and * matches any text. body_contains narrows the match to requests whose body holds that text, such as a client id, and query to requests that carry those names with those exact values. then lists the answers for the requests after the first one, and the last one repeats, so a mock can fail once and then recover; each device goes through them on its own. devices limits the mock to those emulator names or serials, and without it every device gets it. group is a label to turn related mocks on together in the app. Turning a mock on turns off another one for the same request and device. lost drops the connection instead of answering. In body, {{today}}, {{today+1}} and {{today-7}} become dates as YYYY-MM-DD. Mocks win over routes, start enabled unless enabled is false, and are saved, so they are still there after Beholder restarts. Requires \"mocks\" in [agent].controls.",
-            input: json!({"type":"object","properties":{"id":text,"method":text,"path":text,"host":text,"body_contains":text,"query":{"type":"object","additionalProperties":text},"status":{"type":"integer"},"body":{"type":"object"},"lost":flag,"then":{"type":"array","maxItems":20,"items":{"type":"object","properties":{"status":{"type":"integer"},"body":{"type":"object"},"lost":flag},"additionalProperties":false}},"devices":{"type":"array","maxItems":50,"items":text},"group":text,"enabled":flag},"additionalProperties":false,"required":["id","method","path","body"]}),
+            input: json!({"type":"object","properties":{"id":text,"method":text,"path":text,"host":text,"body_contains":text,"query":{"type":"object","additionalProperties":text},"status":{"type":"integer"},"body":{"type":"object"},"delay_ms":{"type":"integer","minimum":0,"maximum":60000},"lost":flag,"then":{"type":"array","maxItems":20,"items":{"type":"object","properties":{"status":{"type":"integer"},"body":{"type":"object"},"delay_ms":{"type":"integer","minimum":0,"maximum":60000},"lost":flag},"additionalProperties":false}},"devices":{"type":"array","maxItems":50,"items":text},"group":text,"enabled":flag},"additionalProperties":false,"required":["id","method","path","body"]}),
             action: Some(Action::MockSet),
             permission: Some("mocks"),
         },
