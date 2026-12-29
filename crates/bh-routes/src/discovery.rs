@@ -181,7 +181,7 @@ async fn inventory(
     revisions: Option<&BTreeMap<String, String>>,
 ) -> Result<serde_json::Value, String> {
     let base = bh_core::discovery_base(target).ok_or("Expected a loopback fixture provider")?;
-    let body = fetch_run(&format!("{base}/.well-known/beholder-lab"), run).await
+    let body = scoped_request(reqwest::Method::GET, &format!("{base}/.well-known/beholder-lab"), run, run.map(|_| fixture)).await
         .map_err(|_| "Local data is unavailable or has changed. Check the Lab environment before running.")?;
     let data: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "Invalid Lab inventory")?;
     check_scope(&data, run)?;
@@ -337,6 +337,10 @@ async fn fetch_run(url: &str, run: Option<&str>) -> Result<Vec<u8>, DiscoverFail
 }
 
 async fn request_run(method: reqwest::Method, url: &str, run: Option<&str>) -> Result<Vec<u8>, DiscoverFailure> {
+    scoped_request(method, url, run, None).await
+}
+
+async fn scoped_request(method: reqwest::Method, url: &str, run: Option<&str>, fixture: Option<&str>) -> Result<Vec<u8>, DiscoverFailure> {
     let client = reqwest::Client::builder()
         .timeout(DISCOVERY_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
@@ -346,6 +350,9 @@ async fn request_run(method: reqwest::Method, url: &str, run: Option<&str>) -> R
     let mut request = client.request(method, url);
     if let Some(id) = run {
         request = request.header(bh_proxy::guard::LAB_RUN, id);
+        if let Some(name) = fixture {
+            request = request.header("x-beholder-lab-fixture", name);
+        }
     }
     let mut response = request.send().await.map_err(unreachable)?;
     if response.status() != reqwest::StatusCode::OK {
@@ -572,6 +579,15 @@ mod tests {
         endpoint.path.push_str("/extra");
         assert!(simulation_count(&server.address, "demo", "v1", &endpoint).await.is_err());
         assert!(simulation_count("http://example.invalid", "demo", "v1", &endpoint).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn scoped_fixture_selection_is_checked_against_the_provider() {
+        let run = crate::share::new_uuid();
+        let data = serde_json::json!({"version":2,"runId":run,"pending":0,"environment":"demo","fixture":"wrong","ready":true});
+        let server = serve(ok(&data.to_string())).await;
+        assert!(check_run_fixture(&server.address, "demo", "sample-queue", &[], Some(&run), None).await.is_err());
+        assert!(server.requests.lock().unwrap()[0].to_lowercase().contains("x-beholder-lab-fixture: sample-queue"));
     }
 
     #[tokio::test]

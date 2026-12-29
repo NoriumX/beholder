@@ -1507,6 +1507,13 @@ impl AgentStore {
         out.into_iter().cloned().collect()
     }
 
+    pub fn lab_network_failure(&self, serial: &str, since_ms: u64, checks: &crate::lab_catalog::Business) -> Option<String> {
+        let serials = self.exchange_serials.lock().unwrap_or_else(|e| e.into_inner());
+        let queue = self.exchanges.lock().unwrap();
+        let scoped = queue.iter().filter(|e| serials.get(&e.id).is_some_and(|s| s == serial));
+        checks.network_failure(scoped, since_ms as f64, now_ms() as f64)
+    }
+
     pub fn observed_requests(&self, serial: &str, since_ms: u64, limit: usize) -> Vec<Value> {
         let serials = self.exchange_serials.lock().unwrap_or_else(|e| e.into_inner());
         let queue = self.exchanges.lock().unwrap();

@@ -255,6 +255,9 @@ pub fn run_options(env: Option<&Value>, layers: &[&Value], allow_writes: Option<
             other => options[key] = other.clone(),
         }
     }
+    if let Some(env) = env.filter(|e| e["guard"]["local_only"] == true) {
+        options["guard"] = env["guard"].clone();
+    }
     if let Some(allow) = allow_writes {
         options["guard"]["allow_writes"] = json!(allow);
     }
@@ -378,6 +381,13 @@ mod tests {
         let env = json!({ "vars": { "country": "MX", "lang": "es" } });
         assert_eq!(merge_vars(&env, &json!({ "lang": "en" })), json!({ "country": "MX", "lang": "en" }));
         assert_eq!(merge_vars(&json!({}), &Value::Null), Value::Null);
+    }
+
+    #[test]
+    fn run_options_cannot_disable_local_isolation() {
+        let env = json!({"guard":{"local_only":true}});
+        let options = run_options(Some(&env), &[&json!({"guard":{"allow_writes":false}})], None);
+        assert_eq!(options["guard"]["local_only"], true);
     }
 
     #[test]

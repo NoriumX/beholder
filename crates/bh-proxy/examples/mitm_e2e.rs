@@ -17,13 +17,16 @@ fn main() {
             rules.block = hosts("BH_BLOCK");
         }
         let stats = std::sync::Arc::new(bh_proxy::HostStats::default());
-        stats.guard.set(
-            hosts("BH_GUARD")
-                .iter()
-                .filter_map(|rule| rule.split_once(' '))
-                .map(|(method, path)| bh_proxy::GuardRule { method: method.into(), path: path.into(), host: None })
-                .collect(),
-        );
+        let rules_for_lab = hosts("BH_GUARD")
+            .iter()
+            .filter_map(|rule| rule.split_once(' '))
+            .map(|(method, path)| bh_proxy::GuardRule { method: method.into(), path: path.into(), host: None })
+            .collect();
+        if std::env::var_os("BH_LOCAL_ONLY").is_some() {
+            stats.guard.isolate(Vec::new(), rules_for_lab);
+        } else {
+            stats.guard.set(rules_for_lab);
+        }
         if let Ok(path) = std::env::var("BH_DATA") {
             let answers = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
             stats.data.load("e2e", hosts("BH_DATA_HOSTS"), answers).unwrap();

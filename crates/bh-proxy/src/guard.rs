@@ -30,6 +30,7 @@ struct State {
     hits: Vec<String>,
     seen: Option<Vec<String>>,
     catalog: bool,
+    isolated: Option<Vec<String>>,
     local: Option<Vec<bh_core::Route>>,
     reads: Vec<bh_core::routes::PostRead>,
     simulation: Option<bh_core::routes::PostEndpoint>,
@@ -112,8 +113,13 @@ impl RequestGuard {
         *self.lock() = State { rules, local, reads: reads.to_vec(), simulation: simulation.cloned(), run: run.map(String::from), catalog: true, ..Default::default() };
     }
 
+    pub fn isolate(&self, routes: Vec<String>, rules: Vec<GuardRule>) {
+        *self.lock() = State { rules, isolated: Some(routes), ..Default::default() };
+    }
+
     pub fn local_only(&self) -> bool {
-        self.lock().local.is_some()
+        let state = self.lock();
+        state.local.is_some() || state.isolated.is_some()
     }
 
     pub(crate) fn only_refuses(&self) -> bool {
@@ -264,7 +270,7 @@ impl RequestGuard {
         if state.run.as_deref() != run {
             return Err("catalog run changed".into());
         }
-        if route.is_some() && !state.catalog {
+        if route.is_some() && !state.catalog && state.isolated.is_none() {
             return Ok(Destination::Normal);
         }
         if let Some(seen) = state.seen.as_mut() {
@@ -275,7 +281,10 @@ impl RequestGuard {
                 && path_matches(&rule.path.to_ascii_lowercase(), &path.to_ascii_lowercase())
                 && rule.host.as_deref().is_none_or(|h| host_matches(h, host))
         });
-        if !hit {
+        let outside = state.isolated.as_ref().is_some_and(|ids| {
+            !route.is_some_and(|r| ids.contains(&r.route_id) && bh_core::parse_target(&r.target).is_some())
+        });
+        if !hit && !outside {
             if let Some(local) = &state.local {
                 let allowed = route.is_some_and(|r| local.iter().any(|item| item.id == r.route_id && item.target == r.target));
                 if let Some(sim) = state.simulation.as_ref().filter(|s| state.restart && path.strip_suffix("/status") == Some(s.path.as_str())) {
@@ -294,6 +303,9 @@ impl RequestGuard {
                     state.reads.iter().any(|read| read.service == r.route_id && read.path == path)
                 });
                 if !allowed || !(method == "GET" || query) {
+                    if state.run.is_some() && state.simulation.is_none() && !matches!(method, "GET" | "HEAD" | "OPTIONS") {
+                        state.hits.push(format!("{method} {path}"));
+                    }
                     return Err("outside the local read set".into());
                 }
                 if state.run.is_some() && state.simulation.is_none() {
@@ -402,6 +414,34 @@ mod tests {
         assert!(guard.take_hits().is_empty());
         guard.clear();
         assert!(!guard.simulation_started());
+    }
+
+    #[test]
+    fn isolated_suites_allow_only_selected_loopback_targets_and_own_mocks() {
+        let guard = RequestGuard::default();
+        let rules = vec![GuardRule { method: "DELETE".into(), path: "/*".into(), host: None }];
+        guard.isolate(vec!["items".into()], rules);
+        let routed = bh_core::types::RoutedTo { route_id: "items".into(), target: "http://localhost:1234".into() };
+        assert!(guard.check_route("DELETE", "example.test", "/write", Some(&routed)).is_some());
+        assert_eq!(guard.take_hits(), ["DELETE /write"]);
+        assert!(guard.local_only() && guard.only_refuses());
+        let call = |id: &str, target: &str| guard.check_route("POST", "example.test", "/write",
+            Some(&bh_core::types::RoutedTo { route_id: id.into(), target: target.into() }));
+        assert_eq!(call("items", "http://127.0.0.1:3456"), None);
+        assert!(call("other", "http://127.0.0.1:3456").is_some());
+        assert!(call("items", "https://example.test").is_some());
+        assert!(guard.check("GET", "example.test", "/").is_some());
+        assert_eq!(guard.take_hits().len(), 3);
+        guard.clear();
+        assert!(!guard.local_only());
+    }
+
+    #[test]
+    fn unexpected_writes_fail_a_scoped_draft_even_outside_the_named_paths() {
+        let guard = RequestGuard::default();
+        guard.catalog_run(vec![], Some(&[]), &[], None, Some("isolated"));
+        assert!(guard.check("POST", "example.test", "/unexpected").is_some());
+        assert_eq!(guard.take_hits(), ["POST /unexpected"]);
     }
 
     #[test]

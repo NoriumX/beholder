@@ -60,7 +60,7 @@ pub fn resolve(store: &AgentStore, serial: &str, app: &str, vars: &Value) -> Res
     Ok(Value::Object(out))
 }
 
-pub fn attach_traffic(store: &AgentStore, run: &mut Value, serial: Option<&str>, app: Option<&str>, from_ms: f64, to_ms: f64) {
+pub fn attach_traffic(store: &AgentStore, run: &mut Value, serial: Option<&str>, app: Option<&str>, from_ms: f64, to_ms: f64, business: Option<&crate::lab_catalog::Business>) {
     let Some(serial) = serial.filter(|s| !s.is_empty()) else { return };
     if run["device"].as_str().is_some_and(|device| device != serial) {
         return;
@@ -78,15 +78,20 @@ pub fn attach_traffic(store: &AgentStore, run: &mut Value, serial: Option<&str>,
     if exchanges.len() == query.limit && exchanges.iter().all(|e| e.request.started_at >= from_ms) {
         run["trafficTruncated"] = json!(true);
     }
+    exchanges.retain(|e| (from_ms..=to_ms).contains(&e.request.started_at));
+    if let Some(checks) = business.filter(|_| scoped) {
+        let first = run["steps"][0]["startedAt"].as_f64().unwrap_or(f64::MAX);
+        let end = run["startedAt"].as_f64().unwrap_or_default() + run["durationMs"].as_f64().unwrap_or_default();
+        exchanges.retain(|e| (first..=end).contains(&e.request.started_at));
+        checks.check_json(run, &exchanges);
+    }
     exchanges.reverse();
     exchanges.sort_by(|a, b| a.request.started_at.total_cmp(&b.request.started_at));
     for exchange in exchanges {
+        let status = business.filter(|_| scoped).and_then(|checks| checks.request_outcome(&exchange, to_ms));
         let request = exchange.request;
         let at = request.started_at;
-        if !(from_ms..=to_ms).contains(&at) {
-            continue;
-        }
-        let status = exchange.response.map_or_else(|| exchange.error.unwrap_or_else(|| "pending".into()), |r| r.status.to_string());
+        let status = status.unwrap_or_else(|| exchange.response.map_or_else(|| exchange.error.unwrap_or_else(|| "pending".into()), |r| r.status.to_string()));
         let line = format!("{} {} {status}", request.method, request.path);
         if let Some(id) = request.routed.as_ref().and_then(|r| r.route_id.strip_prefix("mock:")) {
             mocked.push((at, (line.clone(), id.to_string())));
@@ -198,7 +203,7 @@ mod tests {
         let report = json!({"device":"one","startedAt":8,"durationMs":12,"steps":[{"startedAt":8},{"startedAt":15}]});
         let audit = |serial, app| {
             let mut run = report.clone();
-            attach_traffic(&store, &mut run, serial, Some(app), 10., 18.);
+            attach_traffic(&store, &mut run, serial, Some(app), 10., 18., None);
             run
         };
         let run = audit(Some("one"), "dev.sample");
@@ -223,7 +228,7 @@ mod tests {
             store.ingest_traffic(&TrafficEvent::ExchangeStarted { id, request });
         }
         let mut run = json!({"device":"one","startedAt":10,"durationMs":10,"steps":[{"startedAt":10}]});
-        attach_traffic(&store, &mut run, Some("one"), None, 10., 20.);
+        attach_traffic(&store, &mut run, Some("one"), None, 10., 20., None);
         assert_eq!(run["steps"][0]["mocks"], json!({ "GET /v1/payments pending": "payment-fails" }));
         assert_eq!(run["steps"][0]["requests"].as_array().unwrap().len(), 3);
     }
@@ -252,7 +257,7 @@ mod tests {
             store.ingest_traffic(&TrafficEvent::ExchangeStarted { id: i as u64 + 1, request });
         }
         let mut run = json!({"device":"one","startedAt":0,"durationMs":12,"steps":steps});
-        attach_traffic(&store, &mut run, Some("one"), Some("dev.sample"), 0., 12.);
+        attach_traffic(&store, &mut run, Some("one"), Some("dev.sample"), 0., 12., None);
         let segments: Vec<_> = run["steps"].as_array().unwrap().iter().map(|s| &s["screenSegment"]).collect();
         assert_eq!(json!(segments), json!([1,1,2,3,null,4,null,5,null,6,7]));
         assert_eq!(run["steps"][6]["screens"], json!(["B","C"]));
