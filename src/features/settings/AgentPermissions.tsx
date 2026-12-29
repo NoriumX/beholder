@@ -15,6 +15,8 @@ import { groupTools, matchingGroups, type AccessFilter, type ToolGroup } from ".
 const icons: Record<string, LucideIcon> = {
   emulators: Smartphone,
   capture: Activity,
+  metrics_write: Activity,
+  metrics_delete: ShieldAlert,
   console: SquareTerminal,
   lab_runs: FlaskConical,
   lab_act: Hand,

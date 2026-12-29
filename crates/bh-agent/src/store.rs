@@ -1261,6 +1261,8 @@ impl AgentStore {
                     "count": s.get("totals").and_then(|t| t.get("count")).cloned().unwrap_or(Value::Null),
                     "wire_bytes_in": s.get("totals").and_then(|t| t.get("wireBytesIn")).cloned().unwrap_or(Value::Null),
                     "coverage": s.get("coverage").cloned().unwrap_or(Value::Null),
+                    "baseline": s.get("baseline").and_then(Value::as_bool).unwrap_or(false),
+                    "build": s.get("build"),
                 })
             })
             .collect();

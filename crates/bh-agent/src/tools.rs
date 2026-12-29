@@ -108,7 +108,7 @@ impl Bridge {
                     .collect();
                 Ok(
                     json!({"permissions":allowed,"blocked":blocked.into_iter().collect::<std::collections::BTreeMap<_,_>>(),
-                    "desktop_connected":self.0.get().is_some(), "lab_configured":store.lab_path().is_some(),
+                    "bridge_version":beholder_mcp::VERSION, "desktop_connected":self.0.get().is_some(), "lab_configured":store.lab_path().is_some(),
                     "mapping":store.mapping_session().is_some(), "capture":store.capture_on()}),
                 )
             }
@@ -201,6 +201,9 @@ mod tests {
             ("emulators", Action::LaunchAvd, json!({"name":"a"})),
             ("capture", Action::StartCapture, json!({"serial":"a"})),
             ("capture", Action::StopCapture, json!({"serial":"a"})),
+            ("metrics_write", Action::MetricReport("save_snapshot"), json!({})),
+            ("metrics_write", Action::MetricReport("set_baseline"), json!({"id":"s1","enabled":true})),
+            ("metrics_delete", Action::MetricReport("delete_snapshot"), json!({"id":"s1","confirm":true})),
             ("console", Action::StartConsole, json!({"serial":"a"})),
             ("console", Action::StopConsole, json!({"serial":"a"})),
             (

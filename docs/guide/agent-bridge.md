@@ -6,7 +6,7 @@ Beholder ships a local MCP server named `beholder-mcp`. Use a client that can st
 
 1. Open Beholder and go to **Settings → Agent Bridge**. Check that the bridge is active.
 2. In **Client setup**, choose **Full bridge**, **Lab proposals** or **Lab read only**. Copy the generated client snippet. The tool scope applies when the client starts that command. The executable reads the current port and token from `~/.beholder/agent.json` on each request. Keep that file private.
-3. Reload the client and call `beholder_capabilities`. Check `desktop_connected`, `permissions`, `blocked`, `lab_configured`, `capture` and `mapping`. Listing tools alone only proves the executable is working.
+3. Reload the client and call `beholder_capabilities`. Check `desktop_connected`, `permissions`, `blocked`, `lab_configured`, `capture` and `mapping`. Compare `sidecar_version` with `bridge_version`. If they differ or a new tool is missing, use the executable shown in Client setup and restart the MCP connection. Listing tools alone only proves the executable is working.
 4. For device work with **Full bridge**, call `beholder_devices` to get an online serial and see which devices Lab is using. Pass the exact serial to `beholder_apps` to find a package. Use `beholder_focus` to check the capture target.
 
 The bridge gives local clients access to potentially sensitive captured traffic, logs, app and device information, screenshots, Lab data and database snapshots. Only connect trusted clients. Turn the bridge off to disable this access. The permissions below apply to all clients connected to this bridge.
@@ -32,6 +32,8 @@ Beholder checks permissions on every control call. Remove a module to block subs
 | --- | --- |
 | `emulators` | `beholder_emulator_create`, `beholder_emulator_duplicate`, `beholder_emulator_launch`. Duplication copies the stopped emulator's data. |
 | `capture` | `beholder_capture_start` may install the capture CA and configure a proxy. Each serial is captured on its own. `beholder_capture_stop` ends the capture of the serial you pass and leaves the others running. |
+| `metrics_write` | Save a whole capture with `beholder_save_snapshot` and select or clear a baseline with `beholder_set_baseline`. |
+| `metrics_delete` | Permanently remove one saved capture with `beholder_delete_snapshot`. Requires its ID and `confirm=true`. Ask the user before removing it. |
 | `console` | `beholder_console_start` and `beholder_console_stop` control logcat on one device. |
 | `routes` | `beholder_route_set` toggles an existing key. Disable a conflicting route before enabling another for the same host and prefix. `beholder_routes_reload` reads the configured route files again. |
 | `mocks` | `beholder_mock_set` adds or replaces a mock, `beholder_mock_enable` turns one on or off and `beholder_mock_remove` removes one or all. Mocks are saved and survive a restart. A mock makes Beholder answer matching requests itself, so the app sees data that the real service did not send. See [Mocks](./mocks.md). |
@@ -222,7 +224,21 @@ Poll `beholder_lab_progress` while tests run. Read `beholder_lab` for full evide
 
 ## Measure the app
 
-`beholder_metrics` returns the report behind the [Metrics](./metrics.md) view. It needs no permission.
+Use **Full bridge** for Metrics. These reads work without a Lab folder or additional controls. The scoped Lab profiles exclude traffic and Metrics.
+
+| Tool | Result |
+|---|---|
+| `beholder_insights` | Read the desktop's `overview`, `issues`, `performance` or `network` view. In Issues, open the original `failure.id` and any `failure.retry_id` with `beholder_request`. Recovery is inferred from a matching successful GET within five seconds. |
+| `beholder_assets` | Filter by `images`, `large`, `repeated`, `missing` or `revalidated`. Search by host, displayed path or MIME type. Results include dimensions when available and exclude image bodies. The resource totals cover the chosen time scope before filtering. Local cache hits are invisible. |
+| `beholder_session_map` | View visits, transitions and per-screen measurements from the current session. Choose one serial if several devices are present. The separate `beholder_screenmap` tool reads the persistent map. |
+| `beholder_snapshots` and `beholder_snapshot` | List saved IDs, builds, baseline and coverage, then read one saved summary by ID. |
+| `beholder_compare` | Choose a saved `before` ID and an optional saved `after` ID. Omit `after` for the current capture. Omit `before` to select the compatible baseline or latest compatible session. `serial` applies only to a live capture. |
+
+The first three tools return up to 40 rows per list by default. Pass `next` as `offset` to continue, with `limit` between 1 and 100. Compare paginates changed domains with `domains.next`. Deltas subtract the earlier reading from the later one. CPU and late-frame deltas are percentage points. Check `comparable` and `partial` before interpreting an empty list of regressions.
+
+With `metrics_write`, save a capture with an optional `label` and `serial`. Set its ID as the baseline with `enabled=true` or clear that baseline with `enabled=false`. Compare stores up to 20 summaries. Saving never evicts an earlier summary. Deletion requires a separate grant.
+
+`beholder_metrics` returns the full report behind the [Metrics](./metrics.md) view. The time filters below also apply to Insights and Assets.
 
 | Argument | Effect |
 |---|---|
@@ -230,7 +246,7 @@ Poll `beholder_lab_progress` while tests run. Read `beholder_lab` for full evide
 | `screen` | Only the visits to that screen |
 | `last_ms` | Only the most recent part of the session |
 | `from_ms`, `to_ms` | Only that part of the session, counted from its start |
-| `series` | Adds 120 points over time for each chart |
+| `series` | Adds 120 points over time for each chart in `beholder_metrics` |
 
 Use one way to narrow at a time. `findings`, `screens` and `visits` always cover the whole session. Each finding lists `request_ids` that `beholder_request` can open.
 

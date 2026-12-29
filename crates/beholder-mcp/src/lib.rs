@@ -1,8 +1,11 @@
 mod lab;
+mod metrics;
 
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -55,6 +58,7 @@ pub enum Action {
     Preview,
     Apply,
     ScreenRequests,
+    MetricReport(&'static str),
 }
 
 #[derive(Debug, Serialize)]
@@ -133,6 +137,15 @@ fn valid(field: &Value, value: &Value) -> bool {
 impl Tool {
     pub fn validate(&self, args: &Value) -> Result<(), String> {
         validate_object(&self.input, args)?;
+        if matches!(self.name, "beholder_metrics" | "beholder_insights" | "beholder_assets") {
+            let range = args.get("from_ms").is_some() || args.get("to_ms").is_some();
+            if usize::from(range) + usize::from(args.get("screen").is_some()) + usize::from(args.get("last_ms").is_some()) > 1 {
+                return Err("Choose one of screen, last_ms or a time range".into());
+            }
+            if args["to_ms"].as_f64().is_some_and(|end| end <= args["from_ms"].as_f64().unwrap_or(0.0)) {
+                return Err("to_ms must be greater than from_ms".into());
+            }
+        }
         if self.name == "beholder_lab_stop" && args.as_object().map(|o| o.len()) != Some(1) {
             return Err("pass either serial or all=true".into());
         }
@@ -194,21 +207,21 @@ pub fn catalog() -> &'static [Tool] {
         },
         Tool {
             name: "beholder_metrics",
-            description: "Measurements of the capture session, the same numbers the Metrics view shows. network: response time percentiles, answers, bytes, hosts, slowest endpoints with slowest_id. app: memory, CPU by thread, late frames, launch times, crashes, freezes and JS errors, read from one device (pass serial when several are captured). screens: time to load, requests, bytes, late frames and memory change per visit. findings: duplicate, polling, refetch, burst, uncompressed and failing calls, each with a fix, the avoidable bytes and request_ids to open with beholder_request. Times are milliseconds from started_at, bytes are bytes. Narrow with one of screen, last_ms or from_ms and to_ms; findings, screens and visits always cover the whole session. Call it before and after a change to compare.",
+            description: "Measurements of the capture session, the same numbers the Metrics view shows. network: response time percentiles, answers, bytes, hosts, slowest endpoints with slowest_id. app: memory, CPU by thread, late frames, launch times, crashes, freezes and JS errors, read from one device (pass serial when several are captured). screens: time to load, requests, bytes, late frames and memory change per visit. findings: duplicate, polling, refetch, burst, uncompressed and failing calls, each with a fix, the avoidable bytes and request_ids to open with beholder_request. Times are milliseconds from started_at, bytes are bytes. Narrow with one of screen, last_ms or from_ms and to_ms; findings, screens and visits always cover the whole session. Failures include retry_id and retry_status for a matching successful GET. Use beholder_insights for compact views, beholder_assets for cache evidence, beholder_session_map for transitions and beholder_compare for saved sessions.",
             input: json!({"type": "object", "properties": {"serial": {"type": "string", "description": "Device serial or emulator name."}, "screen": {"type": "string", "description": "Only the visits to this screen, named as in screens."}, "last_ms": {"type": "number", "minimum": 0, "description": "Only the most recent part of the session."}, "from_ms": {"type": "number", "minimum": 0}, "to_ms": {"type": "number", "minimum": 0}, "series": {"type": "boolean", "default": false, "description": "Add 120 points over time for response time, bytes, requests in flight, memory, CPU and late frames."}}, "additionalProperties": false}),
             action: None,
             permission: None,
         },
         Tool {
             name: "beholder_snapshots",
-            description: "List saved metric snapshots (id, label, request count, downloaded bytes). Compare two via beholder_snapshot detail.",
+            description: "List saved metric sessions, their IDs, builds, coverage, baseline and totals. Pass IDs to beholder_compare or beholder_snapshot.",
             input: json!({"type": "object", "properties": {}, "additionalProperties": false}),
             action: None,
             permission: None,
         },
         Tool {
             name: "beholder_snapshot",
-            description: "Full detail of one saved metric snapshot by id: totals and per-domain breakdown.",
+            description: "Read one saved session by ID, including available app measurements, traffic, image and cache totals, coverage and baseline status.",
             input: json!({"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": false}),
             action: None,
             permission: None,
@@ -531,6 +544,7 @@ pub fn catalog() -> &'static [Tool] {
             permission: None,
         },
         ];
+        tools.extend(metrics::tools());
         tools.extend(lab::tools());
         tools
     });
@@ -548,6 +562,29 @@ mod tests {
         assert!(metrics.validate(&json!({ "from_ms": 1500.5, "to_ms": 9000.0 })).is_ok());
         assert_eq!(metrics.validate(&json!({ "last_ms": -1 })).unwrap_err(), "invalid field: last_ms");
         assert!(metrics.validate(&json!({ "last_ms": "60000" })).is_err());
+    }
+
+    #[test]
+    fn metrics_tools_validate_scopes_and_keep_changes_separate() {
+        for name in ["beholder_metrics", "beholder_assets", "beholder_insights"] {
+            let t = tool(name).unwrap();
+            assert!(t.validate(&json!({"screen":"Home","last_ms":10})).is_err());
+            assert!(t.validate(&json!({"from_ms":10,"to_ms":10})).is_err());
+            assert!(t.validate(&json!({"serial":"device","screen":"Home"})).is_ok());
+            assert_eq!(t.permission, None);
+        }
+        let assets = tool("beholder_assets").unwrap();
+        assert!(assets.validate(&json!({"filter":"large","limit":20})).is_ok());
+        assert!(assets.validate(&json!({"filter":"unknown"})).is_err());
+        assert!(assets.validate(&json!({"limit":0})).is_err());
+        assert!(assets.validate(&json!({"limit":101})).is_err());
+        assert!(tool("beholder_compare").unwrap().validate(&json!({"before":"s1","after":"s2"})).is_ok());
+        assert_eq!(tool("beholder_save_snapshot").unwrap().permission, Some("metrics_write"));
+        assert_eq!(tool("beholder_set_baseline").unwrap().permission, Some("metrics_write"));
+        let delete = tool("beholder_delete_snapshot").unwrap();
+        assert_eq!(delete.permission, Some("metrics_delete"));
+        assert!(delete.validate(&json!({"id":"s1"})).is_err());
+        assert!(delete.validate(&json!({"id":"s1","confirm":false})).is_err());
     }
 
     #[test]

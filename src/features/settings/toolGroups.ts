@@ -15,6 +15,15 @@ const modules: Record<string, Module> = {
     label: "Network capture",
     summary: "Start or stop capture, set the proxy and install the certificate.",
   },
+  metrics_write: {
+    label: "Metrics sessions",
+    summary: "Save captures and change the comparison baseline.",
+  },
+  metrics_delete: {
+    label: "Delete Metrics sessions",
+    summary: "Remove individual saved captures by ID.",
+    warning: "Agents can permanently remove saved Metrics sessions. Allow deletion for all connected agents?",
+  },
   console: {
     label: "Console",
     summary: "Start and stop Android log streams.",
