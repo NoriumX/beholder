@@ -1,59 +1,41 @@
 import { describe, expect, it } from "vitest";
-import type { HttpExchange } from "../../store/types";
-import { buildSnapshot, compareSnapshots, parseSnapshots, serializeSnapshots } from "./snapshots";
+import { demoReport } from "./demoReport";
+import type { HostStat, Report } from "./report";
+import { buildSnapshot, chooseSides, compareSnapshots, parseSnapshots, serializeSnapshots } from "./snapshots";
 
-let nextId = 1;
+const host = (name: string, wire: number): HostStat => ({
+  host: name, count: 1, failed: 0, wire_bytes: wire, decoded_bytes: wire * 2, sent_bytes: 0, p95_ms: 10,
+});
 
-function ex(host: string, outBytes: number, wire: number): HttpExchange {
+function reportOf(hosts: HostStat[], session: Partial<Report["session"]> = {}): Report {
+  const wire = hosts.reduce((n, h) => n + h.wire_bytes, 0);
   return {
-    id: nextId++,
-    request: {
-      method: "GET",
-      url: `https://${host}/p`,
-      host,
-      path: "/p",
-      headers: [],
-      body: undefined,
-      started_at: 1_000,
-    },
-    response: {
-      status: 200,
-      headers: [],
-      body: { mime: null, size: outBytes, wire_size: wire, truncated: false, text: "", is_binary: false },
-      ended_at: 1_010,
-    },
-    error: null,
-    timing: { ttfb_ms: 5, download_ms: 5, total_ms: 10 },
-    protocol: "h2",
+    ...demoReport,
+    app: null,
+    session: { count: hosts.length, failed: 0, wire_bytes_in: wire, bytes_out: 0, ...session },
+    network: { ...demoReport.network, hosts },
   };
 }
 
 function makeSnapshot(label: string, wire: number) {
-  return buildSnapshot([ex("a.com", wire * 2, wire)], {
-    id: `snap-${label}`,
-    label,
-    createdAt: 1_000,
-    captured: 1,
-    total: 1,
-  });
+  return buildSnapshot(reportOf([host("a.com", wire)]), { id: `snap-${label}`, label, createdAt: 1_000 });
 }
 
 describe("buildSnapshot", () => {
-  it("carries meta and full domain stats without the top-10 cap", () => {
-    const exchanges = Array.from({ length: 12 }, (_, i) => ex(`h${i}.com`, 100, 10 + i));
-    const snap = buildSnapshot(exchanges, {
-      id: "s1",
-      label: "before",
-      createdAt: 5_000,
-      captured: 12,
-      total: 20,
-    });
-    expect(snap.id).toBe("s1");
-    expect(snap.label).toBe("before");
-    expect(snap.createdAt).toBe(5_000);
-    expect(snap.coverage).toEqual({ captured: 12, total: 20 });
+  it("keeps the session totals and every host", () => {
+    const hosts = Array.from({ length: 12 }, (_, i) => host(`h${i}.com`, 10 + i));
+    const report = { ...reportOf(hosts, { count: 20, wire_bytes_in: 9_000, bytes_out: 70, failed: 3 }), kept: 12 };
+    const snap = buildSnapshot(report, { id: "s1", label: "before", createdAt: 5_000 });
+    expect(snap).toMatchObject({ id: "s1", label: "before", createdAt: 5_000, coverage: { captured: 12, total: 20 } });
     expect(snap.domains).toHaveLength(12);
-    expect(snap.totals.count).toBe(12);
+    expect(snap.totals).toMatchObject({ count: 20, wireBytesIn: 9_000, bytesOut: 70, failed: 3 });
+    expect(snap.app).toBeUndefined();
+  });
+
+  it("keeps the app readings and the last cold start", () => {
+    const { app } = buildSnapshot(demoReport, { id: "s", label: "s", createdAt: 1 });
+    expect(app).toMatchObject({ package: "com.shop.app", memoryPeak: demoReport.app?.memory?.peak, coldStartMs: 1_840 });
+    expect(app?.lateFrames).toBeCloseTo(2.2, 1);
   });
 });
 
@@ -75,18 +57,19 @@ describe("snapshot persistence", () => {
     expect(parsed[0].label).toBe("s5");
     expect(parsed[19].label).toBe("s24");
   });
+
+  it("still reads snapshots saved before the app readings existed", () => {
+    const old = { ...buildSnapshot(demoReport, { id: "old", label: "old", createdAt: 1 }), app: undefined };
+    const [parsed] = parseSnapshots(JSON.stringify([old]));
+    expect(parsed.app).toBeUndefined();
+    expect(compareSnapshots(parsed, makeSnapshot("new", 10)).totals.count).toBe(1 - demoReport.session.count);
+  });
 });
 
 describe("compareSnapshots", () => {
   it("returns totals deltas and per-domain rows sorted by abs wire delta", () => {
-    const a = buildSnapshot(
-      [ex("x.com", 100, 100), ex("gone.com", 40, 40)],
-      { id: "a", label: "a", createdAt: 1, captured: 2, total: 2 },
-    );
-    const b = buildSnapshot(
-      [ex("x.com", 120, 150), ex("new.com", 60, 50)],
-      { id: "b", label: "b", createdAt: 2, captured: 2, total: 2 },
-    );
+    const a = buildSnapshot(reportOf([host("x.com", 100), host("gone.com", 40)]), { id: "a", label: "a", createdAt: 1 });
+    const b = buildSnapshot(reportOf([host("x.com", 150), host("new.com", 50)]), { id: "b", label: "b", createdAt: 2 });
     const cmp = compareSnapshots(a, b);
     expect(cmp.totals.wireBytesIn).toBe(60);
     expect(cmp.totals.count).toBe(0);
@@ -102,5 +85,26 @@ describe("compareSnapshots", () => {
     const b = makeSnapshot("b", 20);
     const cmp = compareSnapshots(a, b);
     expect(cmp.totals.p95DeltaMs).toBe(0);
+  });
+});
+
+describe("chooseSides", () => {
+  const [old, recent, current] = [makeSnapshot("old", 1), makeSnapshot("recent", 2), makeSnapshot("current", 3)];
+  const labels = (sides: ReturnType<typeof chooseSides>) => [sides.before?.label ?? null, sides.after?.label ?? null];
+
+  it("reads from the last snapshot to the current session, so growth is positive", () => {
+    const sides = chooseSides([old, recent], current);
+    expect(labels(sides)).toEqual(["recent", "current"]);
+    expect(compareSnapshots(sides.before!, sides.after!).totals.wireBytesIn).toBe(1);
+  });
+
+  it("compares the last two snapshots when there is no traffic", () => {
+    expect(labels(chooseSides([old, recent], null))).toEqual(["old", "recent"]);
+    expect(labels(chooseSides([old], null))).toEqual([null, "old"]);
+  });
+
+  it("keeps what the person chose and recovers when it was deleted", () => {
+    expect(labels(chooseSides([old, recent], current, old.id, recent.id))).toEqual(["old", "recent"]);
+    expect(labels(chooseSides([recent], current, old.id, old.id))).toEqual(["recent", "current"]);
   });
 });

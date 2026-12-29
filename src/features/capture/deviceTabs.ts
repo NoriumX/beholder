@@ -49,8 +49,8 @@ export function isFrom(tab: DeviceTab, serial: string, device: string | null): b
 }
 
 export function deviceTabs(
-  { devices, avds, sessions, target, readAt }:
-  { devices: Device[]; avds: AvdInfo[]; sessions: DeviceSession[]; target: Target; readAt: number },
+  { devices, avds, sessions, target, booting, readAt }:
+  { devices: Device[]; avds: AvdInfo[]; sessions: DeviceSession[]; target: Target; booting: string | null; readAt: number },
 ): DeviceTab[] {
   const tabs = devices.filter((d) => d.state === "Online").map((device): DeviceTab => {
     const { serial } = device;
@@ -73,7 +73,15 @@ export function deviceTabs(
     const id = target.avd ?? target.serial;
     if (id) tabs.push({ id, serial: free(target.serial), avd: target.avd, name: spaced(target.avd) ?? target.name ?? id, kind: target.kind ?? "emulator", session: null });
   }
+  if (booting && !tabs.some((tab) => tab.avd === booting)) {
+    tabs.push({ id: booting, serial: null, avd: booting, name: spaced(booting) ?? booting, kind: "emulator", session: null });
+  }
   return tabs;
+}
+
+export function keepOrder(tabs: DeviceTab[], seen: string[]): DeviceTab[] {
+  for (const { id } of tabs) if (!seen.includes(id)) seen.push(id);
+  return [...tabs].sort((a, b) => seen.indexOf(a.id) - seen.indexOf(b.id));
 }
 
 export function nextTarget(tabs: DeviceTab[], target: Target): DeviceTab | null {

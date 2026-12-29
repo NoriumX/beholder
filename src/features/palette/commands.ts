@@ -26,6 +26,7 @@ import {
   ListTree,
   Smartphone,
 } from "lucide-react";
+import { clearTraffic } from "../capture/clearTraffic";
 import { useTraffic, type View } from "../../store/traffic";
 import { useShortcuts } from "../shortcuts/store";
 import { useRoutes } from "../routes/store";
@@ -132,7 +133,7 @@ export function buildPaletteCommands(handlers: PaletteHandlers): PaletteCommand[
       label: "Clear Requests",
       section: "Actions",
       icon: Trash2,
-      run: () => useTraffic.getState().clear(),
+      run: clearTraffic,
     },
     {
       id: "connect-services",

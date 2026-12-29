@@ -322,7 +322,10 @@ fn route(store: &AgentStore, target: &str) -> (u16, Value) {
     };
     match path {
         "/focus" => (200, store.focus()),
-        "/metrics" => (200, store.metrics_json()),
+        "/metrics" => match metrics_query(&query).and_then(|asked| store.metrics(&asked)) {
+            Ok(report) => (200, json!(report)),
+            Err(error) => (400, json!({ "error": error })),
+        },
         "/lab" => match store.lab() {
             Some(mut lab) => {
                 let param = |name: &str| query.get(name).map(|s| s.as_str()).filter(|s| !s.is_empty());
@@ -452,6 +455,24 @@ pub fn detail_json(ex: &bh_core::types::HttpExchange, full: bool, max_chars: usi
     v
 }
 
+fn metrics_query(query: &HashMap<String, String>) -> Result<crate::metrics::Query, String> {
+    let text = |name: &str| query.get(name).filter(|v| !v.is_empty());
+    let number = |name: &str| {
+        text(name)
+            .map(|v| v.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or(format!("{name} must be a number")))
+            .transpose()
+    };
+    let (from, to) = (number("from_ms")?, number("to_ms")?);
+    let range = (from.is_some() || to.is_some()).then(|| (from.unwrap_or(0.0), to.unwrap_or(f64::MAX)));
+    Ok(crate::metrics::Query {
+        device: text("serial").cloned(),
+        screen: text("screen").cloned(),
+        range,
+        last_ms: number("last_ms")?,
+        series: text("series").is_some_and(|v| v == "true"),
+    })
+}
+
 fn parse_query(q: &str) -> HashMap<String, String> {
     q.split('&')
         .filter_map(|pair| {
@@ -557,14 +578,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn metrics_route_reports_session_and_window() {
+    async fn metrics_route_reports_the_session_and_rejects_bad_ranges() {
         let store = store_with_one();
         let server = serve_with(store, "127.0.0.1:0", "tok", None).await.unwrap();
         let (status, body) = get(server.port, "tok", "/metrics").await;
         assert_eq!(status, 200);
         assert_eq!(body["session"]["count"], 1);
-        assert_eq!(body["window"]["count"], 1);
-        assert!(body["window"]["domains"].is_array());
+        assert_eq!(body["network"]["pending"], 1);
+        assert_eq!(body["network"]["hosts"][0]["host"], "a.dev");
+        assert!(body["series"].is_null());
+        let (_, body) = get(server.port, "tok", "/metrics?series=true&last_ms=5000").await;
+        assert_eq!(body["series"]["in_flight"].as_array().unwrap().len(), 120);
+        let (status, body) = get(server.port, "tok", "/metrics?from_ms=soon").await;
+        assert_eq!((status, body["error"].as_str().unwrap()), (400, "from_ms must be a number"));
+        let (status, body) = get(server.port, "tok", "/metrics?screen=HOME").await;
+        assert_eq!(status, 400);
+        assert!(body["error"].as_str().unwrap().contains("screens seen: none"));
         server.shutdown().await;
     }
 

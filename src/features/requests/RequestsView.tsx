@@ -32,6 +32,7 @@ import { DetailPane } from "./DetailPane";
 import { togglePinned } from "./pins";
 import { useMockEditor } from "../mocks/store";
 import { useDeviceFilter } from "../capture/useDeviceTabs";
+import { useDeviceSessions } from "../../queries/deviceSessions";
 import { followTarget, newIdsSince, PROGRAMMATIC_SCROLL_RESET_MS, shouldUnfollow } from "./follow";
 import {
   DEFAULT_DETAIL_WIDTH,
@@ -59,6 +60,7 @@ export function RequestsView({
   const screenFilter = useTraffic((s) => s.screenFilter);
   const clearScreenFilter = useTraffic((s) => s.clearScreenFilter);
   const { device, several, deviceName } = useDeviceFilter();
+  const capturing = useDeviceSessions().some((s) => s.capturing && (device == null || s.device === device));
   const [selected, setSelected] = useState<number | null>(null);
   const [newCount, setNewCount] = useState(0);
   const [flashIds, setFlashIds] = useState<Set<number>>(new Set());
@@ -405,7 +407,7 @@ export function RequestsView({
               ) : rows.length === 0 ? (
                 <EmptyState
                   title={device ? `No requests from ${deviceName(device)}` : "No requests captured"}
-                  hint="Select Capture above, then use your app on the device"
+                  hint={capturing ? "Use your app on the device to see its traffic" : "Select Capture above, then use your app on the device"}
                 />
               ) : (
                 <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>

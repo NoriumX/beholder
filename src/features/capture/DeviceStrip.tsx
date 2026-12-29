@@ -59,7 +59,7 @@ export function DeviceStrip({ tabs, chosen, all, withAll }: {
             aria-selected={selected}
             tabIndex={selected ? 0 : -1}
             onClick={() => pick(tab)}
-            title={app ? `Only ${app} is captured` : session?.test ? `${tab.name} is running ${testName(session.test)}` : undefined}
+            title={app ? `Only ${app} is captured` : session?.test ? `${tab.name} is running ${testName(session.test)}` : tab.name}
             className="device-tab focus-ring"
           >
             <span className="relative">

@@ -17,6 +17,7 @@ import { Badge } from "../../components/ui/primitives";
 import { Button } from "../../components/ui/Button";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 import { useTraffic } from "../../store/traffic";
+import { openEmulator } from "../capture/startCapture";
 import { CreateEmulators, EmulatorProgress } from "./CreateEmulators";
 import { EmulatorDetail } from "./EmulatorDetail";
 import { avdSummary, resolveSelectedAvd } from "./emulatorSelection";
@@ -28,7 +29,6 @@ interface HostCheckLite {
 }
 
 export function EmulatorsView() {
-  const setOnboarding = useTraffic((s) => s.setOnboarding);
   const setSetupOpen = useTraffic((s) => s.setSetupOpen);
   const targetSerial = useTraffic((s) => s.targetSerial);
   const targetAvd = useTraffic((s) => s.targetAvd);
@@ -70,7 +70,7 @@ export function EmulatorsView() {
     setActionError(null);
     try {
       await invoke("launch_avd", { name: avdName });
-      setOnboarding({ avdName, createdNew: false });
+      openEmulator(avdName, false);
       setTimeout(() => void refresh(), 1500);
     } catch (e) {
       setActionError(String(e));

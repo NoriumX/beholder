@@ -15,7 +15,7 @@ Non-invasive network traffic inspector for React Native apps on Android emulator
 - **Mocks** — press Mock on any request to give your app an empty list, an error, no connection or your own JSON, while everything else keeps using the real server ([mocks](https://apps.noriumx.org/beholder/docs/guide/mocks/))
 - **Local routes** — connect a local stack or a route file from the app and send selected path prefixes to your machine without touching the app ([local routes](https://apps.noriumx.org/beholder/docs/guide/routes/))
 - **Screen map** — screens, transitions and the endpoints each screen calls, built from your screen view analytics and optionally your React Native source ([screen map](https://apps.noriumx.org/beholder/docs/guide/screen-map/))
-- **Metrics** — downloaded/uploaded wire bytes per session and per domain, p50/p95 latency, slowest requests, media and download breakdowns, saved snapshots to compare runs
+- **Metrics** — response times, memory, CPU by thread, late frames, app start, crashes and the cost of each screen on one timeline, with the calls worth fixing and saved snapshots to compare runs ([metrics](https://apps.noriumx.org/beholder/docs/guide/metrics/))
 - **SQL console** — pull any app database from the emulator and query it read-only with schema-aware autocomplete
 - **Agent bridge + MCP** — a local API and an MCP server so coding agents can inspect traffic, metrics, and query databases without leaving the terminal. Device controls, Lab actions and database edits require explicit permissions
 - **Emulator management** — create capture-ready emulators and repair broken ones with the built-in [Doctor](https://apps.noriumx.org/beholder/docs/guide/doctor/)

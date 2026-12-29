@@ -116,6 +116,15 @@ Select **Start mapping** for each capture. These options only configure the reco
 - `taps`: while a capture runs, Beholder reads touches and UI snapshots over `adb` to record which element you tapped. Set it to `false` to stop the recorder
 - `ignore`: screen view names that are not screens, such as a cart state reported with the same event. They create no screen and no transition. Names already in a saved map stay until you reset it
 
+## Metrics
+
+```toml
+[metrics]
+sample_device = true
+```
+
+`sample_device` reads the memory, CPU, frames and errors of the captured app over `adb` for the [Metrics](../guide/metrics.md) view. Set it to `false` to stop those reads. It applies live, and network metrics keep working.
+
 ## Android Emulator graphics
 
 ```toml

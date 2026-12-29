@@ -10,7 +10,7 @@ import { canMix, hasTabs, nextTarget, type DeviceTab } from "./deviceTabs";
 import { DeviceStrip } from "./DeviceStrip";
 import { chooseTab, useDeviceTabs } from "./useDeviceTabs";
 import { MappingControl } from "../screenmap/MappingControl";
-import { captureTab, restartTab, stopTab } from "./startCapture";
+import { captureTab, openEmulator, restartTab, stopTab } from "./startCapture";
 import { useDeviceWizard } from "../devices/store";
 import { useCaptureHealthQuery, type CaptureCheckT } from "../../queries/captureHealth";
 import { useMocks } from "../../queries/mocks";
@@ -19,6 +19,7 @@ import { useRoutesStatus } from "../../queries/routes";
 import { useShareStatus } from "../../queries/share";
 import { peerName } from "../routes/share";
 import type { AvdInfo } from "../../store/types";
+import { clearTraffic } from "./clearTraffic";
 import { useTraffic, type View } from "../../store/traffic";
 import { usePalette } from "../palette/store";
 import { ErrorBox } from "../../components/ui/ErrorBox";
@@ -36,9 +37,7 @@ const HEALTH_TONE_CLS: Record<HealthTone, string> = {
 export function CommandBar() {
   const metro = useTraffic((s) => s.metro);
   const view = useTraffic((s) => s.activeView);
-  const setTarget = useTraffic((s) => s.setTarget);
   const setActiveView = useTraffic((s) => s.setActiveView);
-  const setOnboarding = useTraffic((s) => s.setOnboarding);
 
   const adbQ = useAdbDevicesQuery(true);
   const avdsQ = useAvdsQuery();
@@ -72,11 +71,10 @@ export function CommandBar() {
   }, [tabs, target]);
 
   async function openAvd(avd: AvdInfo) {
-    setTarget(null, avd.name, "emulator");
-    useTraffic.getState().setAllDevices(false);
+    setError(null);
     try {
       await invoke("launch_avd", { name: avd.name });
-      setOnboarding({ avdName: avd.name, createdNew: false });
+      openEmulator(avd.name, false);
     } catch (e) {
       setError(String(e));
     }
@@ -96,7 +94,7 @@ export function CommandBar() {
 
   const restart = (tab: DeviceTab) => change(tab, async () => {
     await restartTab(tab);
-    if (!sessions.some((s) => s.capturing && s !== tab.session)) useTraffic.getState().clear();
+    if (!sessions.some((s) => s.capturing && s !== tab.session)) clearTraffic();
   });
 
   const addItems = buildTargetItems({
@@ -118,7 +116,7 @@ export function CommandBar() {
 
   return (
     <header data-tauri-drag-region className="app-toolbar relative z-30 h-[46px] shrink-0">
-      <div data-tauri-drag-region className="flex h-full flex-nowrap items-center gap-3 pl-[76px] pr-3">
+      <div data-tauri-drag-region className="flex h-full flex-nowrap items-center gap-3 pl-[86px] pr-3">
         {hasTabs(view) && (
           <div className="flex h-full min-w-0 items-center gap-1">
             <DeviceStrip tabs={tabs} chosen={chosen} all={showsAll} withAll={several && canMix(view)} />

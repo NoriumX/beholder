@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DeviceSession } from "../../queries/deviceSessions";
 import type { AvdInfo, Device } from "../../store/types";
-import { deviceTabs, isConnected, isFrom, nextTarget, sameDevice, type Target } from "./deviceTabs";
+import { deviceTabs, isConnected, isFrom, keepOrder, nextTarget, sameDevice, type Target } from "./deviceTabs";
 
 const emulator = (serial: string): Device => ({ serial, state: "Online", is_emulator: true, model: "sdk gphone64" });
 const phone: Device = { serial: "R5CT91", state: "Online", is_emulator: false, model: "SM S911B" };
@@ -15,7 +15,7 @@ const nothing: Target = { serial: null, avd: null, name: null, kind: null, chose
 const pixel: Target = { serial: "emulator-5554", avd: "Pixel_9", name: "Pixel_9", kind: "emulator", chosenAt: 0 };
 
 function tabs(patch: Partial<Parameters<typeof deviceTabs>[0]> = {}) {
-  return deviceTabs({ devices: [], avds: [], sessions: [], target: nothing, readAt: 10, ...patch });
+  return deviceTabs({ devices: [], avds: [], sessions: [], target: nothing, booting: null, readAt: 10, ...patch });
 }
 
 describe("deviceTabs", () => {
@@ -58,6 +58,27 @@ describe("deviceTabs", () => {
     expect(tabs({ target: { ...pixel, chosenAt: 20 } })).toHaveLength(1);
     expect(tabs({ target: pixel })).toEqual([]);
   });
+
+  it("shows an emulator that starts behind the chosen one, once", () => {
+    const starting = { avds: [avd("Pixel_9", "emulator-5554")], target: pixel, booting: "Pixel_10" };
+    const before = tabs({ ...starting, devices: [emulator("emulator-5554")] });
+    expect(before.map((t) => [t.id, t.serial])).toEqual([["Pixel_9", "emulator-5554"], ["Pixel_10", null]]);
+    expect(nextTarget(before, pixel)).toBeNull();
+    const after = tabs({
+      ...starting,
+      devices: [emulator("emulator-5554"), emulator("emulator-5556")],
+      avds: [avd("Pixel_9", "emulator-5554"), avd("Pixel_10", "emulator-5556")],
+    });
+    expect(after.map((t) => [t.id, t.serial])).toEqual([["Pixel_9", "emulator-5554"], ["Pixel_10", "emulator-5556"]]);
+  });
+});
+
+it("keeps each tab in its place when adb lists the devices in another order", () => {
+  const seen: string[] = [];
+  const list = (...devices: Device[]) => keepOrder(tabs({ devices }), seen).map((t) => t.id);
+  expect(list(emulator("emulator-5556"), phone)).toEqual(["emulator-5556", "R5CT91"]);
+  expect(list(emulator("emulator-5554"), phone, emulator("emulator-5556"))).toEqual(["emulator-5556", "R5CT91", "emulator-5554"]);
+  expect(list(phone, emulator("emulator-5556"))).toEqual(["emulator-5556", "R5CT91"]);
 });
 
 it("tells apart two emulators that used the same port", () => {

@@ -16,7 +16,11 @@ pub struct SerialSink {
 
 impl SerialSink {
     pub fn new(inner: Arc<BatchSink>, store: Option<Arc<bh_agent::AgentStore>>, serial: &str, avd: Option<&str>) -> Self {
-        SerialSink { inner, store, serial: serial.to_string(), device: avd.unwrap_or(serial).to_string() }
+        let device = avd.unwrap_or(serial).to_string();
+        if let Some(store) = &store {
+            store.name_device(serial, &device);
+        }
+        SerialSink { inner, store, serial: serial.to_string(), device }
     }
 }
 

@@ -214,6 +214,24 @@ impl Default for MetroConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MetricsConfig {
+    #[serde(default = "default_sample_device")]
+    pub sample_device: bool,
+}
+
+fn default_sample_device() -> bool {
+    true
+}
+
+impl Default for MetricsConfig {
+    fn default() -> Self {
+        MetricsConfig {
+            sample_device: default_sample_device(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct WindowConfig {
     #[serde(default)]
@@ -338,6 +356,8 @@ pub struct UiConfig {
     #[serde(default)]
     pub metro: MetroConfig,
     #[serde(default)]
+    pub metrics: MetricsConfig,
+    #[serde(default)]
     pub proxy: ProxyConfig,
     #[serde(default)]
     pub routes: RoutesConfig,
@@ -385,6 +405,7 @@ impl Default for UiConfig {
             agent: AgentConfig::default(),
             apks: ApksConfig::default(),
             metro: MetroConfig::default(),
+            metrics: MetricsConfig::default(),
             proxy: ProxyConfig::default(),
             routes: RoutesConfig::default(),
             screenmap: bh_screenmap::Options::default(),
@@ -430,6 +451,8 @@ pub enum ConfigError {
 const TEMPLATE_HEADER: &str = "# Beholder UI configuration\n# Edit and save - changes apply live.\n# Custom colors are optional: uncomment or add under [colors].\n\n";
 
 const METRO_CAPTURE_DOC: &str = "# capture = true also records Metro traffic to loopback on the metro port;\n# false (default) relays it as a pass-through without recording\n";
+
+const METRICS_DOC: &str = "# sample_device = true reads the captured app's memory, CPU and frames over adb\n# every 2.5 seconds for the Metrics view; false stops those reads\n";
 
 const PROXY_TLS_BYPASS_DOC: &str = "# tls_bypass_hosts = CONNECT tunnels to these hosts are relayed without TLS\n# interception so Android network validation probes see the real certificates;\n# set to an empty list to intercept everything\n# [[proxy.rules]] = per-host rules, one block per host with host, action and\n# enabled; action \"skip\" relays the host without TLS interception and without\n# recording, action \"block\" refuses it with 403 and never dials it, and block\n# wins over skip; a disabled rule has no effect; hosts are exact or\n# \"*.example.com\" (subdomains only), compared case-insensitively; rules and\n# tls_bypass_hosts apply live to new connections while a capture is running\n";
 
@@ -508,6 +531,7 @@ fn template(config: &UiConfig) -> Result<String, ConfigError> {
     let body = toml::to_string_pretty(config).map_err(|e| ConfigError::Parse(e.to_string()))?;
     let body = [
         ("metro", METRO_CAPTURE_DOC),
+        ("metrics", METRICS_DOC),
         ("proxy", PROXY_TLS_BYPASS_DOC),
         ("routes", ROUTES_DOC),
         ("screenmap", SCREENMAP_DOC),
@@ -1204,6 +1228,15 @@ mod tests {
             rule("*.example.com", HostAction::Skip),
         ])
         .is_ok());
+    }
+
+    #[test]
+    fn metrics_switch_is_on_and_documented_in_the_written_template() {
+        let raw = template(&UiConfig::default()).unwrap();
+        assert!(raw.contains("[metrics]\n# sample_device = true reads"));
+        assert!(raw.contains("sample_device = true\n"));
+        assert!(!parse("[metrics]\nsample_device = false").unwrap().metrics.sample_device);
+        assert!(parse("").unwrap().metrics.sample_device);
     }
 
     #[test]

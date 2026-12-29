@@ -33,6 +33,7 @@ export interface MetroStatus {
 export interface OnboardingTarget {
   avdName: string;
   createdNew: boolean;
+  booted?: boolean;
 }
 
 export interface WsFrame {
@@ -51,15 +52,6 @@ export interface WsConnection {
   frames: WsFrame[];
 }
 
-export interface DeviceTotals {
-  requests: number;
-  bytesIn: number;
-  bytesOut: number;
-  failed: number;
-}
-
-export const NO_TOTALS: DeviceTotals = { requests: 0, bytesIn: 0, bytesOut: 0, failed: 0 };
-
 interface TrafficState {
   exchanges: Map<number, HttpExchange>;
   order: number[];
@@ -67,10 +59,6 @@ interface TrafficState {
   seen: Set<number>;
   activeView: View;
   metro: MetroStatus | null;
-  requestCount: number;
-  sessionBytesIn: number;
-  sessionBytesOut: number;
-  sessionFailed: number;
   routedHits: Map<string, number>;
   installLog: string | null;
   uiConfig: UiConfig | null;
@@ -90,7 +78,7 @@ interface TrafficState {
   clearScreenFilter: () => void;
   allDevices: boolean;
   setAllDevices: (all: boolean) => void;
-  deviceTotals: Record<string, DeviceTotals>;
+  seenDevices: string[];
   requestSelect: (id: number) => void;
   setPendingSelectId: (id: number | null) => void;
   setActiveView: (v: View) => void;
@@ -112,10 +100,6 @@ export const useTraffic = create<TrafficState>((set) => ({
   seen: new Set(),
   activeView: "requests",
   metro: null,
-  requestCount: 0,
-  sessionBytesIn: 0,
-  sessionBytesOut: 0,
-  sessionFailed: 0,
   routedHits: new Map(),
   installLog: null,
   uiConfig: null,
@@ -142,7 +126,7 @@ export const useTraffic = create<TrafficState>((set) => ({
   clearScreenFilter: () => set({ screenFilter: null }),
   allDevices: false,
   setAllDevices: (allDevices) => set({ allDevices }),
-  deviceTotals: {},
+  seenDevices: [],
   requestSelect: (id) =>
     set((s) => ({ pendingSelectId: id, activeView: "requests", allDevices: s.allDevices || isElsewhere(s, id) })),
   setPendingSelectId: (id) => set({ pendingSelectId: id }),
@@ -167,13 +151,9 @@ export const useTraffic = create<TrafficState>((set) => ({
       order: [],
       wsConnections: new Map(),
       seen: new Set(),
-      requestCount: 0,
-      sessionBytesIn: 0,
-      sessionBytesOut: 0,
-      sessionFailed: 0,
       routedHits: new Map(),
       screenFilter: null,
-      deviceTotals: {},
+      seenDevices: [],
     }),
   ingest: (events) =>
     set((s) => {
@@ -181,24 +161,10 @@ export const useTraffic = create<TrafficState>((set) => ({
       let order = s.order;
       let orderChanged = false;
       let wsConnections = s.wsConnections;
-      let count = s.requestCount;
-      let sessionBytesIn = s.sessionBytesIn;
-      let sessionBytesOut = s.sessionBytesOut;
-      let sessionFailed = s.sessionFailed;
       let routedHits = s.routedHits;
-      let deviceTotals = s.deviceTotals;
-      const tally = (device: string | undefined, more: Partial<DeviceTotals>) => {
-        if (device == null) return;
-        const last = deviceTotals[device] ?? NO_TOTALS;
-        deviceTotals = {
-          ...deviceTotals,
-          [device]: {
-            requests: last.requests + (more.requests ?? 0),
-            bytesIn: last.bytesIn + (more.bytesIn ?? 0),
-            bytesOut: last.bytesOut + (more.bytesOut ?? 0),
-            failed: last.failed + (more.failed ?? 0),
-          },
-        };
+      let seenDevices = s.seenDevices;
+      const see = (device: string | undefined) => {
+        if (device != null && !seenDevices.includes(device)) seenDevices = [...seenDevices, device];
       };
       const seen = s.seen;
       for (const ev of events) {
@@ -221,8 +187,7 @@ export const useTraffic = create<TrafficState>((set) => ({
               }
               seen.add(ev.id);
               order.push(ev.id);
-              sessionBytesOut += ev.request.body?.size ?? 0;
-              tally(ev.device, { requests: 1, bytesOut: ev.request.body?.size ?? 0 });
+              see(ev.device);
               const routed = ev.request.routed;
               if (routed) {
                 if (routedHits === s.routedHits) routedHits = new Map(s.routedHits);
@@ -230,20 +195,12 @@ export const useTraffic = create<TrafficState>((set) => ({
                 routedHits.set(key, (routedHits.get(key) ?? 0) + 1);
               }
             }
-            count += 1;
             break;
           }
           case "ExchangeCompleted": {
             const ex = exchanges.get(ev.id);
             if (ex) {
               if (exchanges === s.exchanges) exchanges = new Map(s.exchanges);
-              if (ex.response == null) {
-                const bytesIn = ev.response.body?.wire_size ?? ev.response.body?.size ?? 0;
-                const failed = ev.response.status >= 400 ? 1 : 0;
-                sessionBytesIn += bytesIn;
-                sessionFailed += failed;
-                tally(ex.device, { bytesIn, failed });
-              }
               exchanges.set(ev.id, {
                 ...ex,
                 response: ev.response,
@@ -257,10 +214,6 @@ export const useTraffic = create<TrafficState>((set) => ({
             const ex = exchanges.get(ev.id);
             if (ex) {
               if (exchanges === s.exchanges) exchanges = new Map(s.exchanges);
-              if (ex.error == null) {
-                sessionFailed += 1;
-                tally(ex.device, { failed: 1 });
-              }
               exchanges.set(ev.id, { ...ex, error: ev.error });
             }
             break;
@@ -268,7 +221,7 @@ export const useTraffic = create<TrafficState>((set) => ({
           case "Ws": {
             if (wsConnections === s.wsConnections) wsConnections = new Map(s.wsConnections);
             applyWs(wsConnections, ev);
-            if (ev.device != null && !deviceTotals[ev.device]) tally(ev.device, {});
+            see(ev.device);
             break;
           }
         }
@@ -285,11 +238,7 @@ export const useTraffic = create<TrafficState>((set) => ({
       if (
         exchanges === s.exchanges &&
         !orderChanged &&
-        wsConnections === s.wsConnections &&
-        count === s.requestCount &&
-        sessionBytesIn === s.sessionBytesIn &&
-        sessionBytesOut === s.sessionBytesOut &&
-        sessionFailed === s.sessionFailed
+        wsConnections === s.wsConnections
       ) {
         return s;
       }
@@ -297,12 +246,8 @@ export const useTraffic = create<TrafficState>((set) => ({
         exchanges,
         order,
         wsConnections,
-        requestCount: count,
-        sessionBytesIn,
-        sessionBytesOut,
-        sessionFailed,
         routedHits,
-        deviceTotals,
+        seenDevices,
       };
     }),
 }));

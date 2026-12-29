@@ -20,6 +20,24 @@ export async function startCapture(serial: string, command: "capture_start" | "c
   }
 }
 
+function capturingElsewhere(avdName: string): boolean {
+  const sessions = queryClient.getQueryData<DeviceSession[]>(deviceSessionsKey) ?? [];
+  return sessions.some((s) => s.capturing && s.device !== avdName);
+}
+
+export function openEmulator(avdName: string, createdNew: boolean): void {
+  const traffic = useTraffic.getState();
+  if (!capturingElsewhere(avdName)) {
+    traffic.setAllDevices(false);
+    traffic.setTarget(null, avdName, "emulator");
+  }
+  traffic.setOnboarding({ avdName, createdNew });
+}
+
+export async function captureOpened(serial: string, avdName: string): Promise<number | null> {
+  return capturingElsewhere(avdName) ? null : startCapture(serial);
+}
+
 export async function captureTab({ serial, kind }: Pick<DeviceTab, "serial" | "kind">): Promise<void> {
   if (!serial) return;
   const setup = useDeviceWizard.getState();

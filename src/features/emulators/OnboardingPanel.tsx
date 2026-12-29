@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import clsx from "clsx";
-import { AlertCircle, ArrowRight, Check, Loader2, RotateCcw, X } from "lucide-react";
+import { AlertCircle, ArrowRight, Check, Loader2, Play, RotateCcw, X } from "lucide-react";
 import { resolveEmulator } from "./provision";
 import { invoke } from "../../lib/tauri";
 import { useTraffic } from "../../store/traffic";
-import { startCapture } from "../capture/startCapture";
+import { useInvalidateDevices } from "../../queries/devices";
+import { useDeviceSessions } from "../../queries/deviceSessions";
+import { captureOpened, startCapture } from "../capture/startCapture";
+import { spaced } from "../capture/deviceTabs";
 import { Button } from "../../components/ui/Button";
 import { ErrorBox } from "../../components/ui/ErrorBox";
 
 type StepStatus = "pending" | "active" | "done" | "error";
 
-
+const STEP_CREATE = 0;
 const STEP_BOOT = 1;
 const STEP_CAPTURE = 2;
 const STEP_DONE = 3;
@@ -34,6 +37,9 @@ export function OnboardingPanel({
   const [detail, setDetail] = useState<string>("waiting for the emulator to appear in adb");
   const [elapsed, setElapsed] = useState(0);
   const [port, setPort] = useState<number | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const refreshDevices = useInvalidateDevices();
+  const captured = useDeviceSessions().some((s) => s.capturing && s.device === avdName);
   const serialRef = useRef<string | null>(null);
   const runningRef = useRef(false);
 
@@ -48,6 +54,10 @@ export function OnboardingPanel({
     runFrom(STEP_BOOT);
   }, []);
 
+  useEffect(() => {
+    if (waiting && captured) onCancel();
+  }, [waiting, captured, onCancel]);
+
   async function setStatus(idx: number, status: StepStatus) {
     setStatuses((prev) => {
       const next = [...prev];
@@ -56,7 +66,13 @@ export function OnboardingPanel({
     });
   }
 
-  async function runFrom(step: number) {
+  function choose() {
+    const { setAllDevices, setTarget } = useTraffic.getState();
+    setAllDevices(false);
+    setTarget(serialRef.current, avdName, "emulator");
+  }
+
+  async function runFrom(step: number, asked = false) {
     if (runningRef.current) return;
     runningRef.current = true;
     setError(null);
@@ -68,6 +84,9 @@ export function OnboardingPanel({
         serialRef.current = serial;
         setDetail("waiting for Android to finish booting (this takes 30-60s)");
         await invoke("wait_booted", { serial });
+        await refreshDevices();
+        const { onboarding, setOnboarding } = useTraffic.getState();
+        if (onboarding?.avdName === avdName) setOnboarding({ ...onboarding, booted: true });
         setStatus(STEP_BOOT, "done");
         step = STEP_CAPTURE;
       }
@@ -76,8 +95,13 @@ export function OnboardingPanel({
         setDetail("installing CA certificate and starting the proxy");
         const serial = serialRef.current;
         if (!serial) throw new Error(`${avdName} is not running`);
-        useTraffic.getState().setTarget(serial, avdName, "emulator");
-        setPort(await startCapture(serial));
+        const opened = asked ? await startCapture(serial) : await captureOpened(serial, avdName);
+        setWaiting(opened == null);
+        if (opened == null) {
+          setStatus(STEP_CAPTURE, "pending");
+          return;
+        }
+        setPort(opened);
         setStatus(STEP_CAPTURE, "done");
         setStatus(STEP_DONE, "done");
         setDetail("");
@@ -100,7 +124,7 @@ export function OnboardingPanel({
     const failedIdx = statuses.findIndex((s) => s === "error");
     const step = failedIdx === STEP_CAPTURE ? STEP_CAPTURE : STEP_BOOT;
     runningRef.current = false;
-    runFrom(step);
+    runFrom(step, step === STEP_CAPTURE);
   }
 
   const failed = statuses.some((s) => s === "error");
@@ -110,11 +134,15 @@ export function OnboardingPanel({
     <div className="rounded-md border border-line bg-surface p-5">
       <div className="flex items-start justify-between">
         <div>
-          <p className="text-sm font-semibold text-txt">Getting you to live traffic</p>
+          <p className="text-sm font-semibold text-txt">
+            {waiting ? `${spaced(avdName)} is ready` : "Getting you to live traffic"}
+          </p>
           <p className="mt-0.5 text-[12px] text-muted">
-            {finished
-              ? "Beholder is inspecting this emulator."
-              : `Setting up ${avdName} — you can watch the emulator window boot in parallel.`}
+            {waiting
+              ? "Your current capture keeps running. You can capture both at the same time."
+              : finished
+                ? "Beholder is inspecting this emulator."
+                : `Setting up ${avdName} — you can watch the emulator window boot in parallel.`}
           </p>
         </div>
         <Button
@@ -128,9 +156,10 @@ export function OnboardingPanel({
         </Button>
       </div>
 
-      <ol className="mt-4 flex flex-col gap-3">
+      <ol className={clsx("mt-4 flex flex-col gap-3", waiting && "hidden")}>
         {BOOT_STEP_LABELS.map((label, i) => {
           const st = statuses[i];
+          if (i === STEP_CREATE && !createdNew) return null;
           return (
             <li key={label} className="flex items-start gap-3">
               <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center">
@@ -171,6 +200,21 @@ export function OnboardingPanel({
         })}
       </ol>
 
+      {waiting && (
+        <Button
+          variant="primary"
+          className="mt-4"
+          icon={Play}
+          onClick={() => {
+            choose();
+            setWaiting(false);
+            void runFrom(STEP_CAPTURE, true);
+          }}
+        >
+          Capture this one too
+        </Button>
+      )}
+
       {failed && (
         <div className="mt-4 rounded-md border border-danger/40 bg-danger/10 p-3">
           <ErrorBox message={error ?? ""} className="border-0 bg-transparent p-0" />
@@ -191,6 +235,7 @@ export function OnboardingPanel({
           className="mt-4"
           icon={ArrowRight}
           onClick={() => {
+            choose();
             onCancel();
             setActiveView("requests");
           }}

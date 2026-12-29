@@ -70,8 +70,12 @@ fn query_path(path: &str, args: &Value, keys: &[&str]) -> String {
     let pairs: Vec<String> = keys
         .iter()
         .filter_map(|key| {
-            let value = args.get(*key).and_then(Value::as_str).filter(|v| !v.is_empty())?;
-            Some(format!("{key}={}", encode(value)))
+            let value = match args.get(*key)? {
+                Value::String(text) if !text.is_empty() => text.clone(),
+                value @ (Value::Number(_) | Value::Bool(_)) => value.to_string(),
+                _ => return None,
+            };
+            Some(format!("{key}={}", encode(&value)))
         })
         .collect();
     if pairs.is_empty() {
@@ -141,7 +145,10 @@ async fn tool_call(name: &str, args: &Value) -> Result<String, String> {
         }
         "beholder_to_curl" => api_get(&format!("/curl?id={id}")).await.map(|v| v.to_string()),
         "beholder_locate" => locate(id).await.map(|v| v.to_string()),
-        "beholder_metrics" => api_get("/metrics").await.map(|v| v.to_string()),
+        "beholder_metrics" => {
+            let keys = ["serial", "screen", "from_ms", "to_ms", "last_ms", "series"];
+            api_get(&query_path("/metrics", args, &keys)).await.map(|v| v.to_string())
+        }
         "beholder_screenmap" => api_get(&screenmap_path(args)).await.map(|v| v.to_string()),
         "beholder_screenmaps" => api_get("/screenmap/apps").await.map(|v| v.to_string()),
         "beholder_snapshots" => api_get("/snapshots").await.map(|v| v.to_string()),
@@ -575,6 +582,10 @@ mod tests {
             "/lab?matrix=a%20b"
         );
         assert_eq!(query_path("/lab", &json!({ "row": "one", "test": ".argent/e2e/t.yaml" }), &["row", "test"]), "/lab?row=one&test=.argent%2Fe2e%2Ft.yaml");
+        assert_eq!(
+            query_path("/metrics", &json!({ "last_ms": 60000, "series": true, "screen": null }), &["screen", "last_ms", "series"]),
+            "/metrics?last_ms=60000&series=true"
+        );
     }
 
     #[test]
