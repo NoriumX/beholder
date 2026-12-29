@@ -98,6 +98,10 @@ When a button changes its label at each stage, enter its testID and current labe
 
 The map can combine observations from different sessions. It does not reconstruct typing, scrolling or other setup. Edit the test in Lab with **Open test** if those steps are required. Each check waits for a visible ID and then for the UI to settle. Recorded text and accessibility descriptions are never substituted for IDs. Keep private data out of names, labels and expected text.
 
+## Current session
+
+Open **Current session** to inspect the sequence of screen events captured by [Metrics](./metrics.md). This temporary graph shows network activity and available performance readings without requiring screenshots or modifying a saved map. On a saved map, the selected screen also shows current readings when the captured app and screen match. Choose **View in Metrics** to inspect requests for its visits.
+
 ## Screenshots
 
 When a signal arrives while mapping is active, Beholder takes a screenshot of that device with `adb exec-out screencap -p`. It keeps only the latest one per app and screen, shrunk to 360 px wide, in the `screenmap/screens` folder of its app data. Analytics send screen views in batches, so a screenshot can show the next screen when you move fast; visiting the screen again replaces it.

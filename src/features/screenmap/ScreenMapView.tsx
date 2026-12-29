@@ -1,3 +1,7 @@
+import { useTraffic } from "../../store/traffic";
+import { useDeviceFilter } from "../capture/useDeviceTabs";
+import { useReport } from "../metrics/report";
+import { SessionMap } from "./SessionMap";
 import { CrawlImport } from "./CrawlImport";
 import { CrawlMap } from "./CrawlMap";
 import type { Crawl } from "./crawl";
@@ -286,8 +290,15 @@ export function ScreenMapView() {
   const [app, setApp] = useState<string | null>(null);
   const [crawl, setCrawl] = useState<Crawl | null>(null);
   const [open, setOpen] = useState(false);
+  const initial = useTraffic(s => s.activeView === "screenmap" ? s.metricScreen : null);
+  const navigate = useTraffic(s => s.openScreenMetrics);
+  const { device } = useDeviceFilter();
+  const { data } = useReport(device, {}, !!initial || !app);
+  if (initial && data?.screens.length) return <SessionMap key={initial} report={data} initial={initial}
+    onBack={() => navigate("screenmap", null)} />;
   if (open && crawl) return <CrawlMap crawl={crawl} onBack={() => setOpen(false)} />;
   const imports = <>
+    {!!data?.screens.length && <Button onClick={() => navigate("screenmap", data.screens[0].screen)}>Current session</Button>}
     {crawl && <Button icon={Waypoints} className="max-w-40" onClick={() => setOpen(true)}><span className="truncate">{crawl.map.app}</span></Button>}
     <CrawlImport onImport={(value) => { setCrawl(value); setOpen(true); }} />
   </>;

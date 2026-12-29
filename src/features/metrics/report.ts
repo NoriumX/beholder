@@ -1,5 +1,6 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { invoke } from "../../lib/tauri";
+import type { Transition } from "../screenmap/types";
 
 export const SLOTS = 120;
 
@@ -42,7 +43,34 @@ export interface EndpointStat {
 
 export type Kind = "json" | "text" | "image" | "video" | "audio" | "other";
 
+export interface Asset {
+  id: number;
+  path: string;
+  host: string;
+  mime: string;
+  downloads: number;
+  revalidated: number;
+  wire_bytes: number;
+  largest: number;
+  repeated_bytes: number;
+  max_age: number | null;
+  policy: string;
+}
+
+export interface Failure {
+  id: number;
+  at: number;
+  method: string;
+  path: string;
+  host: string;
+  status: number;
+  retry_id: number | null;
+  retry_status: number | null;
+}
+
 export interface Network {
+  assets: Asset[];
+  failures: Failure[];
   count: number;
   failed: number;
   pending: number;
@@ -52,7 +80,7 @@ export interface Network {
   latency: Latency | null;
   first_byte_ms: number | null;
   peak_in_flight: number;
-  answers: { success: number; redirect: number; rejected: number; server: number; none: number };
+  answers: { success: number; revalidated: number; redirect: number; rejected: number; server: number; none: number };
   compressed: Share;
   cacheable: Share;
   kinds: { kind: Kind; count: number; wire_bytes: number }[];
@@ -125,6 +153,7 @@ export interface Series {
 }
 
 export interface Report {
+  build?: { package: string; version: string; code: number };
   started_at: number;
   length_ms: number;
   ranges: [number, number][];
@@ -138,6 +167,19 @@ export interface Report {
   screens: ScreenStat[];
   findings: Finding[];
   series: Series;
+}
+
+export function sessionTransitions(visits: Visit[]) {
+  const transitions = new Map<string, Transition>();
+  visits.forEach(({ screen: to }, i) => {
+    const from = visits[i-1]?.screen;
+    if (!from || from === to) return;
+    const key = JSON.stringify([from,to]);
+    const entry = transitions.get(key);
+    if (entry) entry.count++;
+    else transitions.set(key, { from, to, count: 1, declared: false, via: [] });
+  });
+  return [...transitions.values()];
 }
 
 export interface Choice {
@@ -166,7 +208,7 @@ export function reportKey(device: string | null, scope: { screen?: string; range
   return ["metrics", device, scope.screen ?? null, scope.range ?? null] as const;
 }
 
-export function useReport(device: string | null, scope: { screen?: string; range?: [number, number] } = {}) {
+export function useReport(device: string | null, scope: { screen?: string; range?: [number, number] } = {}, enabled = true) {
   return useQuery({
     queryKey: reportKey(device, scope),
     queryFn: () => invoke<Report>("metrics_report", { device, ...scope }),
@@ -174,7 +216,7 @@ export function useReport(device: string | null, scope: { screen?: string; range
     staleTime: 0,
     gcTime: 60_000,
     retry: 0,
-    placeholderData: keepPreviousData,
+    enabled,
   });
 }
 

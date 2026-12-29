@@ -1,33 +1,26 @@
 import clsx from "clsx";
+import { formatBytes, formatMs } from "../../lib/format";
+import { quantity } from "./insights";
+import type { Report } from "./report";
 
-export type StatTone = "muted" | "ok" | "warn";
+export function Summary({ report, overview }: { report: Report; overview: boolean }) {
+  const { network: net, app } = report;
+  const stats: [string, string, boolean?][] = [
+    ["Requests", quantity(net.count)],
+    ["Failed", quantity(net.failed), net.failed > 0],
 
-const SUB_TONE: Record<StatTone, string> = { muted: "text-muted", ok: "text-ok", warn: "text-warn" };
-
-export function Stat({ label, value, sub, subTone = "muted", danger }: {
-  label: string;
-  value: string;
-  sub?: string;
-  subTone?: StatTone;
-  danger?: boolean;
-}) {
+    ["Downloaded", formatBytes(net.wire_bytes)],
+  ];
+  if (net.latency) stats.splice(2,0,["95% within",formatMs(net.latency.p95)]);
+  if (overview && app?.memory) stats.push(["Peak memory", formatBytes(app.memory.peak)]);
   return (
-    <div className="min-w-0 px-4 py-3">
-      <span className="block truncate text-[11px] text-muted">{label}</span>
-      <span
-        className={clsx(
-          "block truncate font-mono text-[20px] font-semibold leading-7 tabular-nums",
-          danger ? "text-danger" : "text-txt",
-        )}
-      >
-        {value}
-      </span>
-      {sub != null && <span className={clsx("block truncate text-[11px]", SUB_TONE[subTone])} title={sub}>{sub}</span>}
-    </div>
+    <dl className="metric-stats">
+      {stats.map(([label, value, bad]) => (
+        <div key={label} className="min-w-0">
+          <dt className="text-[12px] text-muted">{label}</dt>
+          <dd className={clsx("mt-0.5 text-[19px] font-semibold leading-6 tabular-nums", bad && "text-danger")}>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
-
-export const STATS = "grid shrink-0 grid-cols-5 divide-x divide-line overflow-hidden rounded-[var(--radius-md)] bg-surface-2";
-
-export const ROW =
-  "h-8 transition-colors [transition-duration:var(--dur-fast)] hover:bg-surface-2 [&>td:first-child]:rounded-l-[var(--radius-md)] [&>td:last-child]:rounded-r-[var(--radius-md)]";

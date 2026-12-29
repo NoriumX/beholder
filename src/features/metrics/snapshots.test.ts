@@ -48,6 +48,12 @@ describe("snapshot persistence", () => {
     expect(parsed[0].totals.wireBytesIn).toBe(10);
   });
 
+  it("refuses to overwrite an unreadable or partially recovered list", () => {
+    expect(() => parseSnapshots("invalid", true)).toThrow();
+    expect(() => parseSnapshots(JSON.stringify([makeSnapshot("a", 1), null]), true)).toThrow();
+    expect(parseSnapshots(null, true)).toEqual([]);
+  });
+
   it("caps the stored list and drops garbage", () => {
     expect(parseSnapshots("not json")).toEqual([]);
     expect(parseSnapshots(null)).toEqual([]);
@@ -107,4 +113,32 @@ describe("chooseSides", () => {
     expect(labels(chooseSides([old, recent], current, old.id, recent.id))).toEqual(["old", "recent"]);
     expect(labels(chooseSides([recent], current, old.id, old.id))).toEqual(["recent", "current"]);
   });
+});
+
+describe("release baselines", () => {
+  it("stores aggregate cache data without paths and flags meaningful changes only", async () => {
+    const { regressions, baselineFor } = await import("./snapshots");
+    const base = buildSnapshot(demoReport, { id: "ref", label: "v1", createdAt: 1 });
+    const current = { ...base, id: "now", startedAt: demoReport.started_at + 10, totals: { ...base.totals, failed: base.totals.failed + 1, p95Ms: 500 } };
+    expect(base.resources?.imageBytes).toBe(21168000);
+    expect(base.resources?.repeatedBytes).toBeGreaterThan(0);
+    expect(JSON.stringify(base.resources)).not.toContain("/img/");
+    expect(baselineFor([base], current)?.id).toBe("ref");
+    expect(baselineFor([base], base)).toBeUndefined();
+    expect(regressions(base, current)).toEqual(expect.arrayContaining(["Failed", "95% within"]));
+    expect(regressions(base, { ...current, totals: { ...base.totals, p95Ms: 209 } })).toEqual([]);
+    expect(regressions(base, { ...current, app: { ...base.app!, package: "other" } })).toEqual([]);
+    expect(regressions(base, { ...current, coverage: { captured: 1, total: 900 } })).toEqual([]);
+    expect(regressions(base, { ...current, resources: { ...base.resources!, imageBytes: 50000000 } })).toContain("Image bytes");
+  });
+});
+
+it("keeps an explicit baseline ahead of a more recent run and ignores other versions of the same session", async () => {
+  const { baselineFor, regressions } = await import("./snapshots");
+  const a = { ...makeSnapshot("v1", 100), startedAt: 100, baseline: true };
+  const b = { ...makeSnapshot("v2", 100), startedAt: 200 };
+  const now = { ...makeSnapshot("v3", 100), startedAt: 300 };
+  expect(baselineFor([a, b], now)).toEqual(a);
+  expect(regressions(a, { ...b, startedAt: 100, totals: { ...b.totals, failed: 10 } })).toEqual([]);
+  expect(baselineFor([a], { ...now, domains: [] })).toBeUndefined();
 });
