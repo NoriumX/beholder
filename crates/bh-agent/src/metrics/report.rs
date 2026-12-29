@@ -26,7 +26,16 @@ pub struct Query {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Build {
+    pub package: String,
+    pub version: String,
+    pub code: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Report {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<Build>,
     pub started_at: f64,
     pub length_ms: f64,
     pub ranges: Vec<(f64, f64)>,
@@ -68,6 +77,8 @@ pub struct Share {
 pub struct Answers {
     pub success: usize,
     pub redirect: usize,
+    #[serde(default)]
+    pub revalidated: usize,
     pub rejected: usize,
     pub server: usize,
     pub none: usize,
@@ -87,6 +98,10 @@ pub struct Network {
     pub answers: Answers,
     pub compressed: Share,
     pub cacheable: Share,
+    #[serde(default)]
+    pub assets: Vec<super::Asset>,
+    #[serde(default)]
+    pub failures: Vec<super::Failure>,
     pub kinds: Vec<KindStat>,
     pub hosts: Vec<HostStat>,
     pub slowest: Vec<EndpointStat>,
@@ -300,7 +315,10 @@ impl Recorder {
         let starts = rows.first().map(|r| r.t).into_iter().chain(samples.first().map(|s| s.from));
         let start = starts.fold(f64::INFINITY, f64::min);
         let start = if start.is_finite() { start } else { 0.0 };
-        let ends = rows.iter().map(|r| r.end.unwrap_or(r.t)).chain(samples.iter().map(|s| s.to));
+        let ends = rows.iter().map(|r| {
+            let until = r.end.unwrap_or(r.t);
+            if r.signal { until.max(r.t + 1.0) } else { until }
+        }).chain(samples.iter().map(|s| s.to));
         let end = ends.fold(start + SHORTEST_MS, f64::max);
         let visits = only.map(|device| self.visits(device, start, end)).unwrap_or_default();
         let exact = samples.iter().any(|s| s.exact);
@@ -315,6 +333,7 @@ impl Recorder {
             None => many.then(|| "Choose one device to see its app and screens.".to_string()),
         };
         Ok(Report {
+            build: only.and_then(|d| self.devices[d].build.clone()),
             started_at: start,
             length_ms: (end - start).round(),
             devices: self.devices.iter().map(|d| DeviceName { name: d.name.clone(), serial: d.serial.clone() }).collect(),
@@ -334,7 +353,15 @@ impl Recorder {
     fn visits(&self, device: usize, start: f64, end: f64) -> Vec<Visit> {
         let clock = &self.devices[device].clock;
         let marks = self.marks.iter().filter(|m| m.device == device);
-        let mut marks: Vec<(f64, &str)> = marks.map(|m| (m.at - clock.offset(m.clock), m.name.as_str())).collect();
+        let mut marks: Vec<(f64, &str)> = marks.map(|m| {
+            let offset = clock.offset(m.clock);
+            let offset = if clock.offsets.is_empty() && (0.0..=super::CLOCK_JUMP_MS).contains(&m.batch_lead) {
+                m.batch_lead
+            } else {
+                offset
+            };
+            (m.at - offset, m.name.as_str())
+        }).collect();
         marks.sort_by(|a, b| a.0.total_cmp(&b.0));
         let earlier = marks.iter().filter(|(at, _)| *at <= start).count();
         marks.drain(..earlier.saturating_sub(1));
@@ -353,6 +380,12 @@ impl Recorder {
 
     fn ranges(&self, query: &Query, scope: &Scope) -> Result<Vec<(f64, f64)>, String> {
         let length = scope.end - scope.start;
+        if [query.screen.is_some(), query.last_ms.is_some(), query.range.is_some()].into_iter().filter(|v| *v).count() > 1 {
+            return Err("Choose one of screen, last_ms or a time range".into());
+        }
+        if query.range.is_some_and(|(from, to)| from < 0.0 || to <= from) || query.last_ms.is_some_and(|ms| ms < 0.0) {
+            return Err("Invalid metrics time range".into());
+        }
         if let Some(screen) = &query.screen {
             let ranges: Vec<_> = scope.visits.iter().filter(|v| v.screen == *screen).map(|v| (v.from, v.to)).collect();
             if ranges.is_empty() {
@@ -529,6 +562,7 @@ fn network(rows: &[&Row], ranges: &[(f64, f64)], start: f64, end: f64) -> Networ
         match row.status {
             0 if row.end.is_none() => {}
             0 => answers.none += 1,
+            304 => answers.revalidated += 1,
             300..=399 => answers.redirect += 1,
             400..=499 => answers.rejected += 1,
             500.. => answers.server += 1,
@@ -560,6 +594,8 @@ fn network(rows: &[&Row], ranges: &[(f64, f64)], start: f64, end: f64) -> Networ
             .unwrap_or(0),
         answers,
         compressed: Share { part: texts.clone().filter(|r| r.compressed).count(), of: texts.count() },
+        assets: super::evidence::assets(rows),
+        failures: super::evidence::failures(rows, start),
         cacheable: Share { part: gets.clone().filter(|r| r.max_age.is_some()).count(), of: gets.count() },
         kinds: Kind::ALL
             .into_iter()

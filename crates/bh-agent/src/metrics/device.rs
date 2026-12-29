@@ -136,7 +136,7 @@ pub fn parse(at: f64, app: &str, output: &str) -> Option<Reading> {
     })
 }
 
-fn parse_frames<'a>(lines: impl Iterator<Item = &'a str>) -> Option<Frames> {
+pub fn parse_frames<'a>(lines: impl Iterator<Item = &'a str>) -> Option<Frames> {
     let mut frames = Frames::default();
     let mut found = false;
     for line in lines {

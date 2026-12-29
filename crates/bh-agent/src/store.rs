@@ -1376,6 +1376,10 @@ impl AgentStore {
         self.recorder().name_device(serial, name);
     }
 
+    pub fn lab_build(&self, serial: &str, package: &str, version: &str, code: u32) {
+        self.recorder().lab_build(serial, package, version, code);
+    }
+
     pub fn app_reading(&self, serial: &str, reading: metrics::device::Reading) {
         self.recorder().reading(serial, reading);
     }
